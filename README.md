@@ -1,167 +1,314 @@
-# Solaris Net
+☀️ Solaris Net
+Distributed Low-Power IoT Sensor Network
 
-**A distributed, low-power IoT sensor network using ESP32-S3 and MeshCore.**
+A modular, energy-efficient, and resilient wireless IoT sensor network based on ESP32-S3 microcontrollers and MeshCore communication.
 
-> **Project status:** Requirements and architecture planning (SRS v0.1 draft). The capabilities described below are **project goals**, not completed or verified features.
+Solaris Net aims to provide long-range, multi-hop wireless connectivity between autonomous sensor nodes, enabling distributed environmental monitoring without requiring Wi-Fi connectivity at every node.
 
-## Overview
+The system is designed to collect sensor data, transmit it through a wireless mesh network, and deliver it to a centralized monitoring platform using an ESP32-S3 gateway and Home Assistant.
 
-Solaris Net aims to connect autonomous sensor nodes over a long-range, multi-hop wireless mesh without requiring Wi-Fi on every node. Battery-powered edge nodes collect measurements and health information, active relay nodes forward packets, and a dedicated ESP32-S3 gateway bridges the mesh to a central **Home Assistant** dashboard through **MQTT** (with HTTP/API integration where appropriate).
+📌 Project Information
+Parameter	Description
+Project Name	Solaris Net
+Project Type	Distributed IoT Sensor Network
+Main Controller	ESP32-S3
+Wireless Communication	MeshCore / LoRa
+Gateway	ESP32-S3
+Data Communication	MQTT / HTTP API
+Monitoring Platform	Home Assistant
+Current Version	0.1
+Project Status	Requirements & Architecture Planning
+Development Status: Solaris Net is currently in the requirements and system architecture planning stage. The features and capabilities described in this document represent project objectives and have not yet been fully implemented or experimentally verified.
+👥 Project Team
 
-The design prioritizes:
+Developed by: Oshri Zalman, Weaam Mishleb, Yair Cohen, Ron Perelman, Ariel Swissa.
 
-- **Low power:** deep sleep, sensor power gating, battery-aware reporting, and optional solar energy harvesting.
-- **Resilience:** multi-hop relaying, node rejoin, configurable retries, and gateway buffering during upstream outages.
-- **Modularity:** separate sensor drivers, firmware services, mesh transport, gateway integration, and UI.
-- **Security:** authenticated devices and commands, encrypted payloads where supported, replay protection, and secure credential storage.
-- **Observability:** node health, power status, link quality, telemetry history, and alerts.
+The project is developed as part of an academic engineering project.
 
-The detailed requirements and open decisions are maintained in [SRS.md](./SRS.md).
 
-## Proposed system architecture
 
-```text
-  ESP32-S3 Edge Nodes (sensors, power monitoring, optional solar)
-                 │
-          MeshCore / LoRa RF
-                 │
-       Active Mesh Relay Nodes
-                 │
-          MeshCore / LoRa RF
-                 │
-        ESP32-S3 Gateway
-      (packet validation + buffer)
-                 │
-                MQTT
-                 │
-      Data ingestion and storage
-                 │
-           Home Assistant
-    (dashboard, alerts, commands)
-```
+🎯 Project Overview
 
-The mesh is intended to support **node-to-node communication through relays**; the gateway is a bridge to management services, not a requirement for every mesh packet to travel between nodes. An edge node may sleep to save energy, while a relay must be available to forward traffic. Connectivity and routing behavior will be validated experimentally.
+Solaris Net is designed to address the need for autonomous, low-power sensor networks capable of operating across large areas where conventional Wi-Fi infrastructure may be unavailable, unreliable, or unsuitable.
 
-### Responsibilities by layer
+The network consists of three primary node types:
 
-| Layer | Planned responsibilities |
-| --- | --- |
-| **Edge nodes** | Acquire/validate sensor readings, monitor battery and faults, manage wake/sleep cycles, publish telemetry, receive queued commands. |
-| **MeshCore network** | Node discovery, multi-hop forwarding, retries, duplicate suppression, traffic prioritization, RSSI/SNR monitoring. |
-| **Gateway** | Bridge mesh packets to MQTT, validate and timestamp messages, buffer data through upstream outages, forward commands back to nodes. |
-| **Data layer** | Normalize, store, and audit incoming data; identify missing or abnormal measurements. |
-| **Home Assistant** | Display live/historical telemetry and node health, configure nodes, dispatch commands, and issue alerts. |
+Edge Nodes: Battery-powered devices responsible for collecting sensor measurements and transmitting telemetry.
+Relay Nodes: Continuously active devices that forward messages between nodes, extending network coverage through multi-hop communication.
+Gateway Node: An ESP32-S3-based device that connects the wireless mesh network to external monitoring and management services.
 
-## Hardware concept
+Collected data is forwarded to Home Assistant, where users can monitor sensor readings, track device health, manage network nodes, and receive alerts.
 
-| Component | Purpose |
-| --- | --- |
-| ESP32-S3 microcontroller | Local processing, GPIO/I2C/SPI/UART connectivity, firmware and power management. |
-| MeshCore-compatible LoRa radio and antenna | Long-range wireless communication between nodes and relays. |
-| Application-specific sensors | Measurement inputs through a replaceable sensor interface. |
-| Battery and protection circuitry | Autonomous operation, voltage measurement, and over-discharge protection. |
-| Optional solar panel and charging/power-management circuitry | Energy harvesting for field deployment. |
-| Weather-resistant enclosure | Outdoor mounting and protection against UV, moisture, and condensation. |
+Main Design Goals
+⚡ Low Power Consumption: Deep-sleep operation, optimized wake-up cycles, battery monitoring, and optional solar energy harvesting.
+🌐 Extended Connectivity: Multi-hop wireless communication through MeshCore-compatible relay nodes.
+🧩 Modular Architecture: Independent hardware, firmware, communication, and application layers.
+🛡️ Reliability & Security: Device authentication, secure communication, message validation, and recovery mechanisms.
+📊 Centralized Monitoring: Integration with Home Assistant for telemetry visualization, device management, and alerts.
+🔧 Scalability: Support for additional sensor types and network nodes without redesigning the entire system.
+🏗️ System Architecture
 
-**Hardware choices are not finalized.** The SRS still requires confirmation of the transceiver, antenna, relay power source, node count, operating range, and battery-life targets. RF configuration must match the actual hardware and comply with local spectrum regulations. Battery charging and solar hardware must be designed and validated for the chosen battery chemistry.
+The system is organized into five logical layers:
 
-## Firmware and communication
+text
+       ┌──────────────────────────────┐
+       │       EDGE SENSOR NODES      │
+       │                              │
+       │  ESP32-S3 + Sensors + Battery│
+       └──────────────┬───────────────┘
+                      │
+                 MeshCore / LoRa
+                      │
+       ┌──────────────▼───────────────┐
+       │        MESH NETWORK          │
+       │                              │
+       │    Active Relay Nodes        │
+       │    Multi-Hop Communication   │
+       └──────────────┬───────────────┘
+                      │
+                 MeshCore / LoRa
+                      │
+       ┌──────────────▼───────────────┐
+       │         GATEWAY NODE         │
+       │                              │
+       │  ESP32-S3 + Packet Buffer    │
+       │  Mesh-to-MQTT Bridge         │
+       └──────────────┬───────────────┘
+                      │
+                  MQTT / HTTP
+                      │
+       ┌──────────────▼───────────────┐
+       │      DATA MANAGEMENT         │
+       │                              │
+       │  Data Ingestion & Storage    │
+       │  Validation & Processing     │
+       └──────────────┬───────────────┘
+                      │
+       ┌──────────────▼───────────────┐
+       │       HOME ASSISTANT         │
+       │                              │
+       │  Dashboard / History / Alerts│
+       │  Device & Network Management │
+       └──────────────────────────────┘
 
-Planned edge-node modules:
+System Layers
+Layer	Responsibilities
+Sensor Layer	Sensor acquisition, data validation, power management, and device health monitoring.
+Mesh Network Layer	Multi-hop forwarding, node communication, message delivery, and link monitoring.
+Gateway Layer	Mesh-to-MQTT communication, packet validation, timestamping, and offline buffering.
+Data Management Layer	Data ingestion, normalization, storage, and monitoring.
+Application Layer	Home Assistant dashboards, alerts, telemetry visualization, and remote management.
 
-`System` · `Power` · `Sensor` · `Mesh Comm` · `Data Processing` · `Device ID` · `Config` · `Diagnostics` · `OTA Update`
+Important architectural distinction: Edge nodes are optimized for low-power operation and may spend most of their time in deep sleep. Relay nodes are intended to remain available for message forwarding. The gateway provides connectivity to external services but is not intended to be a mandatory intermediary for all communication between mesh nodes.
 
-Sensor processing is layered as **Driver → Acquisition → Processing → Transmission** so new sensors can be integrated without rewriting the network layer.
+🔌 Hardware & Technologies
+Core Hardware
+Component	Purpose
+ESP32-S3	Main processing and control unit
+LoRa Transceiver	Long-range wireless communication
+Sensors	Environmental and application-specific measurements
+Battery System	Autonomous power supply
+Power Management Circuit	Voltage monitoring and power regulation
+Optional Solar Panel	Renewable energy harvesting
+Antenna	Wireless communication and coverage
+Protective Enclosure	Environmental protection for outdoor deployment
 
-Typical low-power operation:
+Final hardware selections and specifications are subject to validation.
 
-1. Wake and check system/battery health.
-2. Read, validate, and process sensor measurements.
-3. Evaluate thresholds and reporting policy.
-4. Transmit the payload over the mesh.
-5. Check for queued commands during a defined receive window.
-6. Enter deep sleep.
+Software & Communication Technologies
+Technology	Application
+ESP32-S3	Embedded processing
+MeshCore	Wireless mesh communication
+LoRa	Long-range RF communication
+MQTT	Telemetry and command communication
+HTTP / API	External service integration where required
+Home Assistant	Monitoring and device management
+ESP-IDF / Arduino Framework	Firmware development (to be finalized)
+💻 Firmware Architecture
 
-### Proposed payload
+The firmware is planned as a modular system composed of independent services:
 
-The SRS calls for compact **binary** packets to minimize radio airtime:
+System Manager: Initialization and system-level control.
+Power Manager: Battery monitoring and sleep management.
+Sensor Manager: Sensor configuration and data acquisition.
+Mesh Communication: Wireless communication and message handling.
+Data Processing: Validation and processing of sensor measurements.
+Device Identity: Unique device identification.
+Configuration Manager: Local and remote configuration.
+Diagnostics: Error reporting and device health monitoring.
+OTA Update: Firmware update management.
+Sensor Data Flow
 
-```text
-Device ID | Msg ID | Msg Type | Timestamp | Seq Num |
-Sensor ID | Sensor Value | Battery V | FW Ver | Status Code
-```
+The sensor processing pipeline follows a layered architecture:
 
-Message types: `SENSOR_DATA`, `DEVICE_STATUS`, `BATTERY_STATUS`, `HEARTBEAT`, `CONFIG_UPDATE`, `COMMAND`, `ACK`, `ERROR`, and `NETWORK_STATUS`.
+text
+Sensor Driver
+     |
+     v
+Data Acquisition
+     |
+     v
+Data Processing
+     |
+     v
+Data Validation
+     |
+     v
+Mesh Transmission
 
-Reliability features to define and test include acknowledgment policies, retry limits, message time-to-live, and higher priority for critical alerts. **The byte-level schema, routing configuration, and command-wake strategy are not yet finalized.**
 
-## Gateway and dashboard
+This separation allows additional sensor types to be integrated without modifying the communication infrastructure.
 
-The planned gateway runs on an ESP32-S3 and connects the RF mesh to Home Assistant over MQTT. It should:
+Typical Edge Node Operation
+Wake up from deep sleep.
+Check system health and battery status.
+Acquire sensor measurements.
+Validate and process the collected data.
+Evaluate reporting conditions and thresholds.
+Transmit telemetry through the mesh network.
+Check for pending commands during the configured receive window.
+Return to deep sleep.
+📡 Communication & Data Management
 
-- Publish normalized telemetry and gateway diagnostics.
-- Buffer incoming packets in non-volatile storage during upstream disconnections, then flush them when connectivity returns.
-- Support authenticated, bidirectional commands to edge nodes.
-- Report active-node count, packet receive/failure counters, uptime, memory usage, and mesh health.
+The system is designed to use compact binary messages to minimize wireless transmission time and energy consumption.
 
-The **Home Assistant dashboard** is intended to show node name/ID, sensor readings, battery voltage/charge state, RSSI/SNR, last-seen time, and firmware version. Planned controls include provisioning, grouping, reporting interval adjustments, and commands. Planned alerts cover low battery, missed check-ins, out-of-range readings, and hardware faults.
+Planned Message Types
+Message Type	Description
+SENSOR_DATA	Sensor measurements
+DEVICE_STATUS	General device health
+BATTERY_STATUS	Battery voltage and status
+HEARTBEAT	Periodic node availability
+CONFIG_UPDATE	Configuration updates
+COMMAND	Remote control instructions
+ACK	Message acknowledgment
+ERROR	Error and fault reporting
+NETWORK_STATUS	Network and connection information
 
-These features are **requirements**, not a claim that a working dashboard or gateway is already available.
+Additional communication requirements include message acknowledgment policies, retry mechanisms, duplicate suppression, message prioritization, and time-to-live management.
 
-## Security and reliability
+The final packet structure and communication policies will be defined in the SRS.
 
-The SRS specifies unique device identities, controlled onboarding, command authentication, payload encryption (subject to verification of MeshCore capabilities), replay protection using sequence numbers/timestamps, and secure key storage in ESP32-S3 NVS.
+🖥️ Gateway & Home Assistant Integration
 
-Validation will cover:
-- Sensor accuracy, deep-sleep current, RF TX/RX, wake reliability, and fault recovery.
-- Multi-hop relay forwarding, failed-node recovery, high-traffic behavior, deduplication, and node onboarding.
-- MQTT publishing, offline buffering/replay, and reverse command delivery.
-- Long-duration power consumption, weak-signal operation, environmental durability, and end-to-end data integrity.
+The gateway is responsible for connecting the wireless mesh network to the central monitoring platform.
 
-### Planned performance metrics
+Gateway Responsibilities
+Receive and validate incoming mesh messages.
+Translate mesh messages into MQTT-compatible data.
+Forward telemetry to the central platform.
+Temporarily store messages during upstream connectivity failures.
+Forward queued messages after connectivity is restored.
+Support bidirectional communication and remote commands.
+Monitor gateway health and network statistics.
+Home Assistant Dashboard
 
-- Maximum supported nodes and hop depth
-- Point-to-point radio range
-- Packet Delivery Ratio (PDR)
-- End-to-end latency and recovery time
-- Daily energy use (`mWh/day`) and battery lifetime
+Home Assistant will provide a centralized interface for monitoring and managing the network.
 
-No benchmark results or target thresholds have been established yet.
+Planned dashboard capabilities include:
 
-## Roadmap
+Real-time sensor measurements.
+Historical sensor data and trends.
+Device identification and status.
+Battery voltage and power monitoring.
+RSSI / SNR and communication quality.
+Last-seen timestamps.
+Firmware version tracking.
+Node configuration and management.
+Alerts for low battery, communication failures, abnormal measurements, and hardware faults.
+🔐 Security & Reliability
 
-| Phase | Goal |
-| --- | --- |
-| **A — Specification** | Finalize radio hardware, power budget, topology, and binary packet format. |
-| **B — Node prototype** | Bring up ESP32-S3, radio, and sensor; integrate MeshCore; measure sleep current. |
-| **C — Mesh prototype** | Demonstrate multi-node routing, relays, failover, and range. |
-| **D — Gateway** | Build the ESP32-S3 MQTT bridge, local buffer, and command forwarding. |
-| **E — Home Assistant** | Integrate entities, historical views, link/battery monitoring, and alerts. |
-| **F — Field pilot** | Validate the complete deployment and tune it for real-world conditions. |
+Security and reliability are important design considerations throughout the system.
 
-## Getting started
+Planned mechanisms include:
 
-**This repository currently contains the SRS and project documentation; it does not yet provide a complete firmware build, simulator, or dashboard deployment.**
+Unique device identification.
+Controlled device onboarding.
+Authentication of remote commands.
+Encrypted communication where supported by the selected MeshCore implementation.
+Replay protection using sequence numbers and timestamps.
+Secure storage of device credentials.
+Message validation and duplicate detection.
+Recovery and node rejoining mechanisms.
 
-1. Read [SRS.md](./SRS.md) for the requirements and design decisions.
-2. Confirm the exact ESP32-S3/LoRa board revision, radio band, antenna, and power architecture.
-3. Select and validate the MeshCore configuration for the chosen hardware.
-4. Begin with basic board communication, then two-node RF tests, before developing relays and gateway services.
-5. Add reproducible firmware build and Home Assistant setup instructions as those components are implemented.
+The exact security implementation will be determined after evaluating the capabilities and limitations of the selected communication stack.
 
-## Open decisions
+🧪 Testing & Validation
 
-- Exact RF transceiver, antenna, and power arrangement for relay nodes
-- Intended number of nodes, range, deployment environment, and battery lifetime
-- Sleeping-node receive windows vs. always-listening commands
-- Offline behavior and the final binary packet schema
+The system will undergo several validation stages to verify its functionality and performance.
 
-These remain tracked in the [SRS open decisions and milestones](./SRS.md#7-open-decisions--project-roadmap).
+Test Category	Validation Objectives
+Hardware	Sensor operation, RF communication, power consumption, and hardware stability
+Power Management	Deep-sleep current, wake-up reliability, and battery lifetime
+Mesh Network	Multi-hop forwarding, packet delivery, relay behavior, and node recovery
+Communication	Message integrity, acknowledgments, retries, and duplicate suppression
+Gateway	MQTT publishing, offline buffering, and command forwarding
+Home Assistant	Telemetry visualization, device management, and alert functionality
+Field Testing	Long-term stability, RF coverage, and environmental durability
+Planned Performance Metrics
+Maximum supported number of nodes.
+Maximum practical hop depth.
+Wireless communication range.
+Packet Delivery Ratio (PDR).
+End-to-end message latency.
+Network recovery time.
+Daily energy consumption (mWh/day).
+Estimated battery lifetime.
 
-## Documentation
+Performance targets will be established after the initial hardware and network experiments.
 
-- [System Requirements Specification (SRS)](./SRS.md) — source of truth for project scope, architecture, requirements, validation, and roadmap.
+🗺️ Development Roadmap
+Phase	Description	Main Deliverables
+A	Requirements & Specification	Finalized SRS, hardware selection, architecture, and communication design
+B	Edge Node Prototype	ESP32-S3, LoRa, sensor integration, and power measurements
+C	Mesh Network Prototype	Multi-node communication, relay forwarding, and range testing
+D	Gateway Development	MQTT bridge, local buffering, and command handling
+E	Home Assistant Integration	Dashboard, telemetry, device management, and alerts
+F	Field Testing	Complete system integration, long-term validation, and optimization
+📚 Documentation
 
----
+The project documentation is maintained separately from the main README.
 
-**Solaris Net** — planning a modular, resilient, energy-aware mesh sensor network.
+Document	Description
+SRS.md	System Requirements Specification, including system requirements, architecture, communication specifications, validation, and open decisions.
+README.md	Project overview, technologies, architecture, and development roadmap.
+
+The SRS is the primary reference for detailed system requirements and technical design decisions.
+
+🚀 Getting Started
+
+The repository currently focuses on system requirements, architecture, and project documentation.
+
+A complete firmware implementation, simulator, and Home Assistant deployment are not yet available.
+
+To begin development:
+
+Review the System Requirements Specification.
+Finalize the ESP32-S3 and LoRa hardware configuration.
+Verify MeshCore compatibility with the selected hardware.
+Establish basic communication between two nodes.
+Develop and test the edge-node firmware.
+Extend the system with relay nodes and multi-hop communication.
+Implement the gateway and MQTT integration.
+Integrate the system with Home Assistant.
+📌 Current Open Decisions
+
+The following design decisions remain under investigation:
+
+Exact LoRa transceiver and antenna selection.
+Relay node power architecture.
+Target network size and communication range.
+Required battery lifetime and power budget.
+Sleeping-node communication and command reception strategy.
+Final binary message format.
+Offline operation and message recovery policies.
+Security implementation and key management.
+
+These decisions are tracked and will be finalized throughout the specification and prototyping phases.
+
+📄 Project Summary
+
+Solaris Net aims to demonstrate a distributed, energy-efficient IoT sensor network combining ESP32-S3 embedded systems, MeshCore wireless mesh communication, and Home Assistant integration.
+
+The project focuses on developing a modular and resilient infrastructure for autonomous sensing, long-range communication, centralized monitoring, and intelligent device management.
+
+Solaris Net — Connecting Sensors, Extending Possibilities.
