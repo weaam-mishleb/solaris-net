@@ -1,6 +1,6 @@
 # 📄 System Requirements Specification (SRS)
 
-## Distributed Low-Power Sensor Network Based on MeshCore and ESP32-S3
+## Distributed Low-Power Sensor Network (MeshCore & ESP32-S3)
 
 
 
@@ -8,17 +8,11 @@
 
 ![Status](https://img.shields.io/badge/Status-Working_Document-orange)
 
-![Platform](https://img.shields.io/badge/MCU-ESP32--S3-green)
+![MCU](https://img.shields.io/badge/MCU-ESP32--S3-green)
 
-![Protocol](https://img.shields.io/badge/Network-MeshCore-purple)
+![Network](https://img.shields.io/badge/Protocol-MeshCore-purple)
 
-
-
----
-
-
-
-## 📋 Document Metadata
+![Platform](https://img.shields.io/badge/UI-Home_Assistant-03a9f4)
 
 
 
@@ -26,19 +20,13 @@
 
 | :--- | :--- |
 
-| **Document Version** | `0.1` – Initial Draft |
-
-| **Status** | Working Document |
-
 | **System Type** | Distributed Low-Power IoT Sensor Network |
 
-| **Communication Technology** | MeshCore |
+| **Communication** | MeshCore (Multi-Hop Wireless Mesh) |
 
-| **Edge Node Main Controller** | ESP32-S3 |
+| **Edge & Gateway MCU** | ESP32-S3 |
 
-| **Gateway System** | ESP32-S3 |
-
-| **Visualization & Management** | Home Assistant |
+| **Management & UI** | Home Assistant (via MQTT / HTTP API) |
 
 
 
@@ -46,39 +34,21 @@
 
 
 
-## 📑 Table of Contents
+## 1. Overview & Design Principles
 
-1. [Project Purpose](#1-project-purpose)
 
-2. [Core Design Principles](#2-core-design-principles)
 
-3. [System Architecture](#3-system-architecture)
+A modular, battery-powered sensor network based on **ESP32-S3** nodes and **MeshCore** routing, operating across wide areas without per-node Wi-Fi connectivity.
 
-4. [Hardware Requirements – Edge Nodes](#4-hardware-requirements--edge-nodes)
 
-5. [Software Requirements – Edge Node](#5-software-requirements--edge-node)
 
-6. [Communication and Network Requirements](#6-communication-and-network-requirements)
+* ⚡ **Ultra-Low Power:** Deep-sleep duty cycles, sensor power gating, and adaptive reporting based on battery level.
 
-7. [Gateway Requirements](#7-gateway-requirements)
+* 🕸️ **Distributed Mesh:** Multi-hop routing via active Relay nodes; no single point of failure or star-topology dependency.
 
-8. [Dashboard and System Management](#8-dashboard-and-system-management)
+* 🧩 **Modular & Scalable:** Strict decoupling across hardware drivers, mesh transport, gateway bridging, and UI.
 
-9. [Information Security](#9-information-security)
-
-10. [Performance Requirements](#10-performance-requirements)
-
-11. [Testing and Validation](#11-testing-and-validation)
-
-12. [Maintenance and Upgrade Requirements](#12-maintenance-and-upgrade-requirements)
-
-13. [Future Extensions](#13-future-extensions)
-
-14. [Open Issues for Decision](#14-open-issues-for-decision)
-
-15. [Proposed Milestones](#15-proposed-milestones)
-
-16. [Summary](#16-summary)
+* 🛡️ **Resilient & Secure:** Local gateway buffering during outages, auto-rejoin, node authentication, and encrypted payloads.
 
 
 
@@ -86,249 +56,51 @@
 
 
 
-## 1. Project Purpose
+## 2. System Architecture
 
 
 
-The goal of this project is to design, develop, and implement a distributed, low-power sensor network system based on **MeshCore** communication and **ESP32-S3** family microcontrollers.
+    [ 3.1 Sensor Layer: ESP32-S3 Edge Nodes ]
+
+                       | (MeshCore RF)
+
+                       v
+
+    [ 3.2 Mesh Layer: Multi-Hop Routing & Relays ]
+
+                       | (MeshCore RF)
+
+                       v
+
+    [ 3.3 Gateway Layer: ESP32-S3 Bridge + Local Buffer ]
+
+                       | (MQTT / HTTP)
+
+                       v
+
+    [ 3.4 & 3.5 Data & UI Layer: Home Assistant ]
 
 
 
-The system will enable the deployment of numerous autonomous sensing nodes across a geographical area or physical facility, without relying on Wi-Fi or permanent network connectivity for each individual sensing node.
-
-
-
-### Key Capabilities
-
-* 📊 **Data Collection:** Acquire telemetry from various sensor types.
-
-* 🕸️ **Mesh Routing:** Transmit data between network nodes via Mesh communication.
-
-* 🌉 **Gateway Aggregation:** Forward data from the distributed network to a central Gateway.
-
-* 🖥️ **Visualization:** Display real-time and historical data on a Dashboard system.
-
-* 📡 **Remote Control:** Dispatch commands from the central system to edge nodes.
-
-* 🔋 **Health Monitoring:** Track node status, link quality, and power state.
-
-* ⚡ **Power Autonomy:** Support continuous long-term battery-powered operation.
-
-* 📈 **Scalability:** Enable gradual network expansion without modifying the core architecture.
-
-
-
-> [!NOTE]
-
-> The system will be designed modularly, allowing the future addition of new sensor types, edge nodes, communication gateways, and services.
-
-
-
----
-
-
-
-## 2. Core Design Principles
-
-
-
-| Principle | Description |
+| Layer | Core Responsibilities |
 
 | :--- | :--- |
 
-| **2.1 Minimal Power Consumption** | Power consumption is a primary design parameter. Edge nodes will enter deep sleep modes, wake up to perform measurements at defined intervals, transmit data according to communication policies, and immediately return to a low-power state. |
+| **1. Sensor Layer** | Autonomous sensing, local data validation, sleep/wake management, battery & fault monitoring. |
 
-| **2.2 Distributed Communication** | The system does not rely on a star topology where every edge node must connect directly to the Gateway. Nodes relay data over a Mesh infrastructure, subject to MeshCore implementation capabilities and network configuration. |
+| **2. MeshCore Layer** | Node discovery, multi-hop forwarding, retries, deduplication, QoS prioritization, link monitoring (RSSI/SNR). |
 
-| **2.3 Modularity** | Strict decoupling between the hardware layer, communication layer, data management layer, and visualization layer. |
+| **3. Gateway Layer** | Dedicated ESP32-S3 bridging MeshCore to MQTT, packet validation, timestamping, store-and-forward buffering. |
 
-| **2.4 Resilience** | A failure in a single edge node must not cause a full network outage. The system will handle temporary communication loss, Gateway disconnection, power loss, and nodes rejoining the network. |
+| **4. Data Management** | Ingestion, normalization, historical storage, anomaly/missing-data detection, and audit logging. |
 
-| **2.5 Information Security** | The system incorporates mechanisms for node identification, authorization, encrypted communication, and secure command execution. |
-
-| **2.6 Scalability** | The architecture supports adding sensing nodes seamlessly without requiring fundamental changes to the core infrastructure. |
-
-
-
----
-
-
-
-## 3. System Architecture
-
-
-
-The system is divided into **five logical layers**:
-
-
-
-    +-------------------------------------------------------------------+
-
-    | 3.5 Visualization & Management Layer (Home Assistant) |
-
-    +-------------------------------------------------------------------+
-
-                                     ^
-
-                                     | (MQTT / HTTP API)
-
-                                     v
-
-    +-------------------------------------------------------------------+
-
-    | 3.4 Data Management Layer (Ingestion, Validation, Storage, Alerts)|
-
-    +-------------------------------------------------------------------+
-
-                                     ^
-
-                                     |
-
-                                     v
-
-    +-------------------------------------------------------------------+
-
-    | 3.3 Gateway Layer (ESP32-S3) |
-
-    +-------------------------------------------------------------------+
-
-                                     ^
-
-                                     | (MeshCore Wireless Protocol)
-
-                                     v
-
-    +-------------------------------------------------------------------+
-
-    | 3.2 Communication Layer – MeshCore (Multi-Hop Routing & Relays)   |
-
-    +-------------------------------------------------------------------+
-
-                                     ^
-
-                                     |
-
-                                     v
-
-    +-------------------------------------------------------------------+
-
-    | 3.1 Sensor Layer (Distributed ESP32-S3 Edge Nodes & Sensors)      |
-
-    +-------------------------------------------------------------------+
-
-
-
-### 3.1 Sensor Layer
-
-Comprises the distributed edge nodes. Each edge node is identified by a **Unique ID** and includes:
-
-
-
-* **Hardware Components:**
-
-  * ESP32-S3 microcontroller
-
-  * MeshCore-compatible communication module & suitable antenna
-
-  * One or more sensors
-
-  * Power supply system, battery, and power management circuitry
-
-  * Electrical protection components
-
-  * Weatherproof enclosure suitable for environmental conditions
-
-* **Core Responsibilities:**
-
-  * Performing measurements and initial local processing
-
-  * Data validation
-
-  * Managing sleep and active duty cycles
-
-  * Transmitting data to the network & receiving commands
-
-  * Monitoring battery status and detecting local faults
-
-
-
-### 3.2 Communication Layer – MeshCore Layer
-
-Responsible for transferring data between edge nodes and the Gateway.
-
-
-
-* **Requirements:**
-
-  * Mesh networking and multi-hop forwarding via intermediate nodes
-
-  * Node identification and message routing
-
-  * Packet loss handling, retry mechanisms, and duplicate message filtering
-
-  * Support for telemetry, status, and command messages
-
-  * Link quality monitoring (RSSI / SNR)
+| **5. Dashboard (HA)** | Real-time/historical views, node health & battery tracking, remote config, command dispatch, and alerts. |
 
 
 
 > [!IMPORTANT]
 
-> A distinction must be made between low-power sensing nodes (sleeping endpoints) and active **Relay** nodes that forward messages. Not every sensing node will act as a router.
-
-
-
-### 3.3 Gateway Layer
-
-Serves as the bridge between the MeshCore network and external management systems.
-
-
-
-* **Hardware Options:**
-
-  1. Dedicated ESP32-S3 Gateway
-
-* **Responsibilities:**
-
-  * Receiving, decoding, and validating messages from the Mesh network
-
-  * Associating messages with edge nodes and adding timestamps
-
-  * Forwarding data to the management system (with **MQTT** as a primary candidate)
-
-  * Dispatching commands in the reverse direction
-
-  * Temporary local data buffering during upstream disconnections
-
-  * Monitoring network health and exposing diagnostic metrics
-
-
-
-### 3.4 Data Management Layer
-
-Manages incoming sensor data (residing within the Gateway, Home Assistant, or an independent service).
-
-
-
-* **Requirements:** Data ingestion, validation, normalization, node association, historical storage, missing data detection, anomaly detection, alert management, and system audit logging.
-
-
-
-### 3.5 Visualization & Management Layer – Dashboard Layer
-
-Supports **Home Assistant** or a standalone Dashboard interface providing:
-
-
-
-* Real-time and historical data visualization for all sensor nodes
-
-* Communication status, battery voltage, last measurement, and last seen timestamps
-
-* Offline/unavailable node indicators
-
-* Remote configuration of measurement intervals and alert thresholds
-
-* Direct command dispatch to edge nodes and system event log viewing
+> **Node Roles:** The network distinguishes between battery-optimized **Sleeping Edge Nodes** (endpoints) and powered **Relay Nodes** (active routers).
 
 
 
@@ -336,65 +108,29 @@ Supports **Home Assistant** or a standalone Dashboard interface providing:
 
 
 
-## 4. Hardware Requirements – Edge Nodes
+## 3. Edge Node Specification
 
 
 
-### 4.1 Main Controller (`ESP32-S3`)
+### 3.1 Hardware Stack
 
-* Ultra-low-power sleep modes
+* **MCU:** ESP32-S3 (`GPIO`, `I2C`, `SPI`, `UART`, hardware interrupts, NVS flash, OTA support).
 
-* Interfaces: `GPIO`, `I2C`, `SPI`, `UART`, and hardware interrupts
+* **RF Module:** MeshCore-compatible transceiver (e.g., LoRa) compliant with local spectrum regulations.
 
-* Non-volatile configuration storage (NVS / Flash)
+* **Power System:** Li-Ion / LiPo / Primary Lithium / Solar harvesting, with voltage monitoring and over-discharge protection.
 
-* OTA / Serial firmware upgrade support
-
-* Interfacing with the MeshCore radio module
+* **Enclosure:** Weatherproof (IP-rated), UV/condensation protected, accessible for battery service, wall/pole mountable.
 
 
 
-### 4.2 Communication Module
+### 3.2 Firmware Architecture & Duty Cycle
 
-Compatible with the selected MeshCore implementation. If **LoRa** is used, the following parameters must be defined:
+* **Modular Managers:** `System` | `Power` | `Sensor` | `Mesh Comm` | `Data Processing` | `Device ID` | `Config` | `Diagnostics` | `OTA Update`.
 
-* Transceiver model, frequency band, bandwidth, and spreading/transmission parameters
+* **Layered Sensor Interface:** `Driver` -> `Acquisition` -> `Processing` -> `Transmission` (allows swapping sensors without altering comm logic).
 
-* Transmit power and receiver sensitivity
-
-* Antenna type and ESP32-S3 interface (`SPI` / `UART`)
-
-* Power consumption profiles (TX, RX, Standby/Sleep)
-
-* Compliance with local spectrum regulations
-
-
-
-### 4.3 Sensor Interfaces
-
-Standardized interfaces with strict architectural separation between:
-
-1. **Driver Layer**
-
-2. **Data Acquisition Layer**
-
-3. **Data Processing Layer**
-
-4. **Data Transmission Layer**
-
-
-
-### 4.4 Power Supply System
-
-* **Evaluated Sources:** Li-Ion, LiPo, AA, primary Lithium batteries, or Solar harvesting with rechargeable storage.
-
-* **Defined Metrics:** Operating voltage, capacity (mAh), sleep/measurement/TX/RX currents, voltage monitoring, over-discharge protection, and replacement/charging ergonomics.
-
-
-
-### 4.5 Enclosure and Environmental Conditions
-
-Defined according to deployment environment: IP rating (water/dust resistance), operating temperature range, UV protection, condensation protection, mechanical durability, battery access, and mounting provisions (wall, pole, surface).
+* **Duty Cycle:** `Wake` -> `Health/Battery Check` -> `Read & Process Sensors` -> `Evaluate Thresholds` -> `TX Payload` -> `RX Queued Commands` -> `Deep Sleep`.
 
 
 
@@ -402,63 +138,37 @@ Defined according to deployment environment: IP rating (water/dust resistance), 
 
 
 
-## 5. Software Requirements – Edge Node
+## 4. Network & Protocol Requirements
 
 
 
-### 5.1 Modular Firmware Architecture
+### 4.1 Binary Payload Structure
+
+Compact binary framing to minimize airtime:
+
+`Device ID` | `Msg ID` | `Msg Type` | `Timestamp` | `Seq Num` | `Sensor ID` | `Sensor Value` | `Battery V` | `FW Ver` | `Status Code`
 
 
 
-    +---------------------------------------------------------------+
-
-    |                        System Manager                         |
-
-    +---------------+---------------+---------------+---------------+
-
-    | Power Manager | Sensor Mgr    | Mesh Comm Mgr | Data Proc Mgr |
-
-    +---------------+---------------+---------------+---------------+
-
-    | Device ID Mgr | Config Mgr    | Diagnostics   | FW Update Mgr |
-
-    +---------------+---------------+---------------+---------------+
+### 4.2 Message Types & Traffic Management
 
 
 
-### 5.2 Operational Duty Cycle
+| Type | Purpose | Type | Purpose |
 
-1. **Wake up** from sleep mode
+| :--- | :--- | :--- | :--- |
 
-2. **Health check** (system & battery verification)
+| `SENSOR_DATA` | Telemetry payload | `CONFIG_UPDATE` | Remote parameter/interval update |
 
-3. **Acquire** sensor readings
+| `DEVICE_STATUS` | Node health state | `BATTERY_STATUS` | Voltage & charge level |
 
-4. **Process** measurements & evaluate event thresholds
+| `HEARTBEAT` | Keep-alive announcement | `COMMAND` | Control instruction to edge node |
 
-5. **Construct** data payload
-
-6. **Transmit** according to communication policy
-
-7. **Receive** incoming queued commands (if applicable)
-
-8. **Update** internal status metrics
-
-9. **Return** to deep sleep mode
+| `ACK` / `ERROR` | Delivery receipt / Fault report | `NETWORK_STATUS`| Mesh routing & link quality metrics |
 
 
 
-### 5.3 Power Management Strategies
-
-* Deep sleep utilization between cycles
-
-* Selective sensor power gating (powering sensors only during acquisition)
-
-* Disabling unused MCU peripherals
-
-* Minimizing active MCU time, transmission frequency, and payload size
-
-* Adaptive reporting frequency based on battery voltage state
+* **Reliability:** Configurable ACK policies, retry limits, message TTL (Time-To-Live), and QoS priority for critical alerts over routine telemetry.
 
 
 
@@ -466,59 +176,21 @@ Defined according to deployment environment: IP rating (water/dust resistance), 
 
 
 
-## 6. Communication and Network Requirements
+## 5. Gateway & Home Assistant Integration
 
 
 
-### 6.1 Network Topology
+* **ESP32-S3 Gateway:** Translates MeshCore packets to MQTT topics; buffers messages locally in non-volatile storage if upstream connectivity drops, flushing upon reconnection.
 
-Combines sleeping edge nodes, always-on Relay nodes, and Gateways.
+* **Gateway Self-Diagnostics:** Reports mesh link state, active node count, RX/fail counters, uptime, and memory usage.
 
+* **Home Assistant UI:**
 
+  * **Entity Views:** Name, ID, sensor values, battery voltage, RSSI/SNR, last seen, and firmware version.
 
-### 6.2 Message Types
+  * **Controls:** Node provisioning, grouping, interval tuning, and bidirectional command dispatch.
 
-
-
-| Message Type | Description |
-
-| :--- | :--- |
-
-| `SENSOR_DATA` | Periodic or event-driven sensor telemetry |
-
-| `DEVICE_STATUS` | General node health and operational state |
-
-| `BATTERY_STATUS` | Battery voltage and charge level report |
-
-| `HEARTBEAT` | Keep-alive / network presence announcement |
-
-| `CONFIG_UPDATE` | Remote parameter and duty-cycle update |
-
-| `COMMAND` | Direct control instruction to an edge node |
-
-| `ACK` | Message receipt acknowledgment (where supported) |
-
-| `ERROR` | Local hardware or software fault report |
-
-| `NETWORK_STATUS` | Routing, link quality, and mesh health metrics |
-
-
-
-### 6.3 Payload Data Structure
-
-A compact binary format will be evaluated to minimize airtime. Proposed fields:
-
-* `Device ID` | `Message ID` | `Message Type` | `Timestamp` | `Sequence Number`
-
-* `Sensor ID` | `Sensor Value` | `Battery Voltage` | `Firmware Version` | `Status Code`
-
-
-
-### 6.4 Reliability & Traffic Management
-
-* Handling packet loss, duplicates, delayed packets, temporary disconnections, and network congestion.
-
-* Policies for ACKs, retry counts, message TTL (Time-To-Live), and QoS prioritization (e.g., emergency alerts vs. routine periodic telemetry).
+  * **Alerts:** Low battery, node offline / missed check-in, out-of-bounds sensor values, and hardware faults.
 
 
 
@@ -526,41 +198,27 @@ A compact binary format will be evaluated to minimize airtime. Proposed fields:
 
 
 
-## 7. Gateway Requirements
+## 6. Security, QA & Operations
 
 
 
-* **7.1 Core Role:** Protocol bridge between the MeshCore wireless network and the upstream IoT infrastructure.
+* **Security:** Unique hardware/crypto IDs, controlled onboarding, command authentication, payload encryption (verified against MeshCore capabilities), replay protection (sequence/timestamps), and secure NVS key storage.
 
-* **7.2 Interfaces:** MeshCore (wireless side), MQTT (IoT broker side), optional HTTP API, local management interface, and local storage.
+* **Key Performance Indicators (KPIs):** Max nodes, hop depth, point-to-point range, Packet Delivery Ratio (PDR), latency, recovery time, and daily energy budget (mWh/day).
 
-* **7.3 Store-and-Forward Buffering:** Local message retention during upstream network/server outages, flushing automatically upon reconnection.
-
-* **7.4 Self-Monitoring:** Reports MeshCore link status, active node count, RX/failed packet counters, uptime, memory/storage usage, and broker connection state.
+* **Maintenance:** OTA/serial firmware updates, fleet version tracking, remote config backup/restore, and plug-and-play node replacement.
 
 
 
----
+### Validation Checklist
 
+- [ ] **Edge Node:** Sensor accuracy, deep-sleep current profiling, RF TX/RX, wake reliability, and fault recovery.
 
+- [ ] **Mesh Network:** Multi-hop relay routing, node-loss failover, high-traffic load, deduplication, and live onboarding.
 
-## 8. Dashboard and System Management
+- [ ] **Gateway:** MQTT publishing, offline local buffering & flush recovery, and reverse command dispatch.
 
-
-
-* **8.1 Node Entity View:** Displays Node Name, ID, Type, attached sensors, current readings, battery voltage, link status, last seen timestamp, and firmware version.
-
-* **8.2 Administration:** Provisioning/adding nodes, naming, grouping, parameter tuning, offline node detection, decommissioning, and historical charting.
-
-* **8.3 Alerting Engine:** Configurable triggers for:
-
-  * 🪫 Low battery warning
-
-  * 🔌 Communication loss / missed reporting window
-
-  * ⚠️ Out-of-bounds sensor values
-
-  * 🛠️ Node or Gateway hardware/software faults
+- [ ] **Field Pilot:** Long-term battery drain, weak-signal resilience, environmental durability, and end-to-end data integrity.
 
 
 
@@ -568,197 +226,21 @@ A compact binary format will be evaluated to minimize airtime. Proposed fields:
 
 
 
-## 9. Information Security
+## 7. Open Decisions & Project Roadmap
 
 
 
-> [!CAUTION]
+### Open Architectural Questions
 
-> Built-in security capabilities of the chosen MeshCore implementation must be verified rather than assuming they automatically cover all system requirements.
+- [ ] **RF & Hardware:** Confirm LoRa transceiver model, antenna type, and whether Relays require dedicated power.
 
+- [ ] **Power & Scale:** Define target battery lifetime (months/years), sleep strategy, total node count, and required range (indoor/outdoor).
 
+- [ ] **Bidirectional Comms:** Define whether commands use wake-window polling or real-time listening, and confirm offline-only operation requirements.
 
-* Unique cryptographic or hardware ID per node
 
-* Node authentication and controlled onboarding/provisioning workflow
 
-* Command verification and protection against unauthorized dispatch
-
-* Payload encryption (aligned with MeshCore capabilities)
-
-* Replay attack protection (sequence numbers / timestamps)
-
-* Secure key storage in non-volatile memory
-
-* Administrative audit logging
-
-
-
----
-
-
-
-## 10. Performance Requirements
-
-
-
-Target thresholds will be quantified during detailed engineering design across the following KPIs:
-
-* Maximum supported edge nodes per network
-
-* Point-to-point range and maximum multi-hop depth
-
-* End-to-end message delivery latency and Packet Delivery Ratio (PDR)
-
-* Network recovery time post-outage
-
-* Battery operational lifetime and average daily energy consumption (mWh/day)
-
-* Command response latency
-
-* Hourly message throughput and daily data volume
-
-
-
----
-
-
-
-## 11. Testing and Validation
-
-
-
-### 11.1 Edge Node Testing
-
-- [ ] Sensor reading accuracy and validation
-
-- [ ] Sleep mode current draw and power profiling
-
-- [ ] RF transmission and reception verification
-
-- [ ] Wake-from-sleep reliability and fault recovery
-
-
-
-### 11.2 Network Testing
-
-- [ ] Point-to-point and multi-node communication
-
-- [ ] Multi-hop Relay forwarding and node-loss failover
-
-- [ ] High-traffic load testing and packet loss handling
-
-- [ ] New node onboarding under live conditions
-
-
-
-### 11.3 Gateway Testing
-
-- [ ] Packet ingestion and MQTT publishing
-
-- [ ] Upstream disconnection local buffering and recovery flush
-
-- [ ] Bidirectional command dispatch to edge nodes
-
-
-
-### 11.4 Full System Field Testing
-
-- [ ] Continuous long-term operation and battery drain validation
-
-- [ ] Weak-signal and varying environmental condition resilience
-
-- [ ] High node-count scalability and end-to-end data integrity
-
-
-
----
-
-
-
-## 12. Maintenance and Upgrade Requirements
-
-
-
-* OTA / Field firmware upgrade capability and version tracking
-
-* Outdated firmware detection across the fleet
-
-* Remote configuration updates, backup, and restore
-
-* Fault logging and plug-and-play replacement of defective nodes without network redesign
-
-
-
----
-
-
-
-## 13. Future Extensions
-
-
-
-* Additional sensor types and microcontroller families
-
-* Multi-Gateway and multi-zone deployments
-
-* Solar energy harvesting integration and predictive power management
-
-* Automated anomaly detection and advanced analytics
-
-* Third-party integrations and centralized fleet management portal
-
-
-
----
-
-
-
-## 14. Open Issues for Decision
-
-
-
-The following architectural questions must be resolved prior to finalizing the detailed engineering specification:
-
-
-
-- [ ] **1.** Will communication strictly use LoRa via MeshCore?
-
-- [ ] **2.** Which specific RF transceiver module will interface with the ESP32-S3?
-
-- [ ] **3.** Will all edge nodes be based exclusively on the ESP32-S3?
-
-- [ ] **4.** Can any edge node act as a Relay, or will Relay nodes use dedicated hardware/power?
-
-- [ ] **5.** Will all battery-powered sensing nodes utilize Deep Sleep?
-
-- [ ] **6.** What is the exact target battery operational lifetime (e.g., months/years)?
-
-- [ ] **7.** How many total edge nodes are expected in the initial and final network?
-
-- [ ] **8.** What is the required line-of-sight and obstructed communication range?
-
-- [ ] **9.** Will the deployment be indoor, outdoor, or mixed?
-
-- [ ] **10.** Will the Gateway be an ESP32-S3, a Raspberry Pi, or a combined architecture?
-
-- [ ] **11.** Will Home Assistant serve as the primary management platform?
-
-- [ ] **12.** Is a custom standalone Dashboard required instead of (or alongside) Home Assistant?
-
-- [ ] **13.** Is bidirectional command dispatch from the Dashboard to sleeping sensors required?
-
-- [ ] **14.** Is real-time bidirectional communication required, or is polling/wake-window reception sufficient?
-
-- [ ] **15.** Must the system operate and retain data locally without an active internet connection?
-
-
-
----
-
-
-
-## 15. Proposed Milestones
+### Milestones
 
 
 
@@ -766,30 +248,14 @@ The following architectural questions must be resolved prior to finalizing the d
 
 | :--- | :--- | :--- |
 
-| **Phase A** | **Specification** | Use cases, network topology, hardware selection, power budget, and interface protocols. |
+| **Phase A** | **Specification** | Finalize RF hardware, power budget, network topology, and binary payload schema. |
 
-| **Phase B** | **Single Node Prototype** | ESP32-S3 bring-up, sensor & RF module integration, MeshCore implementation, and power profiling. |
+| **Phase B** | **Node Prototype** | ESP32-S3 + RF + sensor bring-up, MeshCore integration, and sleep current profiling. |
 
-| **Phase C** | **Network Prototype** | Multi-node mesh connectivity, Relay forwarding, stability testing, and link-loss recovery. |
+| **Phase C** | **Mesh Prototype** | Multi-node routing, Relay forwarding, failover stability, and range testing. |
 
-| **Phase D** | **Gateway** | Gateway bridge firmware/software, MQTT integration, local buffering, and bidirectional comms. |
+| **Phase D** | **Gateway** | ESP32-S3 Gateway firmware, MQTT bridge, local outage buffering, and command dispatch. |
 
-| **Phase E** | **Dashboard** | Home Assistant / standalone UI integration, telemetry views, battery monitoring, and alerting. |
+| **Phase E** | **Home Assistant** | Dashboard entities, historical charts, battery/link monitoring, and alert automations. |
 
-| **Phase F** | **Pilot Deployment** | Field installation, range validation, long-term battery testing, and pre-production refinement. |
-
-
-
----
-
-
-
-## 16. Summary
-
-
-
-The system is designed as a distributed, modular, and ultra-low-power sensor network in which autonomous **ESP32-S3** edge nodes perform local measurements and route telemetry via **MeshCore** to a central **Gateway**, which bridges the data to a management and visualization platform.
-
-
-
-This document serves as the baseline specification for detailed engineering design, quantification, implementation, and system validation.
+| **Phase F** | **Field Pilot** | Real-world deployment, long-term battery validation, and pre-production tuning. |
