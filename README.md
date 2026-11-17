@@ -18,14 +18,14 @@ Data Communication	MQTT / HTTP API
 Monitoring Platform	Home Assistant
 Current Version	0.1
 Project Status	Requirements & Architecture Planning
+
 Development Status: Solaris Net is currently in the requirements and system architecture planning stage. The features and capabilities described in this document represent project objectives and have not yet been fully implemented or experimentally verified.
+
 👥 Project Team
 
 Developed by: Oshri Zalman, Weaam Mishleb, Yair Cohen, Ron Perelman, Ariel Swissa.
 
 The project is developed as part of an academic engineering project.
-
-
 
 🎯 Project Overview
 
@@ -50,6 +50,7 @@ Main Design Goals
 
 The system is organized into five logical layers:
 
+System Architecture Diagram
 text
        ┌──────────────────────────────┐
        │       EDGE SENSOR NODES      │
@@ -236,6 +237,7 @@ The exact security implementation will be determined after evaluating the capabi
 
 The system will undergo several validation stages to verify its functionality and performance.
 
+Test Categories
 Test Category	Validation Objectives
 Hardware	Sensor operation, RF communication, power consumption, and hardware stability
 Power Management	Deep-sleep current, wake-up reliability, and battery lifetime
@@ -311,4 +313,8 @@ Solaris Net aims to demonstrate a distributed, energy-efficient IoT sensor netwo
 
 The project focuses on developing a modular and resilient infrastructure for autonomous sensing, long-range communication, centralized monitoring, and intelligent device management.
 
+<p align="center">
+
 Solaris Net — Connecting Sensors, Extending Possibilities.
+
+</p>
