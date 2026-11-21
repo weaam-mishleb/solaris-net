@@ -1,0 +1,1 @@
+{"description": "Unix epoch number instead of an ISO-8601 UTC string.", "expect_error": "timestamp", "topic": "solaris/nodes/node-01/heartbeat", "retain": true, "payload": {"device_id": "node-01", "type": "heartbeat", "timestamp": 1795281845}}

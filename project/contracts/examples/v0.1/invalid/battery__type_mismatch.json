@@ -1,0 +1,1 @@
+{"description": "Battery payload published on the heartbeat topic.", "expect_error": "type", "topic": "solaris/nodes/node-01/heartbeat", "retain": true, "payload": {"device_id": "node-01", "type": "battery", "timestamp": "2026-11-21T15:04:05Z", "voltage": 3.71, "percentage": 64}}

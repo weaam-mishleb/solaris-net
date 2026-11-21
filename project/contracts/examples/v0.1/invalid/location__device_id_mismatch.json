@@ -1,0 +1,1 @@
+{"description": "Payload device_id differs from the topic device_id.", "expect_error": "device_id", "topic": "solaris/nodes/node-01/location", "retain": true, "payload": {"device_id": "node-02", "type": "location", "timestamp": "2026-11-21T15:04:05Z", "lat": 32.7767, "lon": 35.0231}}

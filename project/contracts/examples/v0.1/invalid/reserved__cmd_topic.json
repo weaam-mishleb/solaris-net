@@ -1,0 +1,1 @@
+{"description": "Publishing on the reserved downlink topic is forbidden in v0.1.", "expect_error": "topic", "topic": "solaris/nodes/node-01/cmd", "retain": true, "payload": {"device_id": "node-01", "type": "heartbeat", "timestamp": "2026-11-21T15:04:05Z"}}

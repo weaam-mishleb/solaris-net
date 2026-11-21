@@ -1,0 +1,183 @@
+"""Validate the Solaris Net MQTT v0.1 contract fixtures.
+
+Usage (from project/):
+    python contracts/validate_examples.py            # check all fixtures + contract doc examples
+    python contracts/validate_examples.py --strict   # also WARN on fields the schema does not define
+
+Rules (contracts/mqtt-v0.1.md):
+  * every file in examples/v0.1/valid/ MUST pass;
+  * every file in examples/v0.1/invalid/ MUST fail, and an error MUST name its "expect_error";
+  * every ```json payload in section 3 of mqtt-v0.1.md MUST pass.
+Exit code 0 only if everything behaved as expected.
+
+This module is also imported by simulator/publish_fixture.py, so the topic rules below are
+the single source of truth for Python tooling (constitution III). Importing has no side effects.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+from pathlib import Path
+
+from jsonschema import Draft202012Validator
+
+# --- Contract constants (single source for Python tooling) ---------------------------------
+CONTRACT_DIR = Path(__file__).resolve().parent
+SCHEMA_PATH = CONTRACT_DIR / "schemas" / "mqtt-v0.1.schema.json"
+EXAMPLES_DIR = CONTRACT_DIR / "examples" / "v0.1"
+CONTRACT_DOC = CONTRACT_DIR / "mqtt-v0.1.md"
+
+TOPIC_RE = re.compile(r"^solaris/nodes/(?P<device_id>[^/]+)/(?P<type>[^/]+)$")
+TOPIC_TEMPLATE = "solaris/nodes/{device_id}/{type}"
+V01_TYPES = ("battery", "heartbeat", "location")
+RESERVED_TOPIC_RES = (
+    re.compile(r"^solaris/nodes/[^/]+/cmd$"),           # downlink commands (v0.2+)
+    re.compile(r"^solaris/gateway/[^/]+/status$"),      # gateway status (v0.2+)
+    re.compile(r"^solaris/v\d+(/.*)?$"),                # future major versions
+)
+# --------------------------------------------------------------------------------------------
+
+_REQUIRED_RE = re.compile(r"'([^']+)' is a required property")
+
+
+def load_schema() -> dict:
+    with SCHEMA_PATH.open(encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def _type_schema(root: dict, msg_type: str) -> dict:
+    """Root schema narrowed to one message type, so errors point at the exact field."""
+    sub = {k: v for k, v in root.items() if k not in ("oneOf", "properties", "required")}
+    sub["$ref"] = f"#/$defs/{msg_type}"
+    return sub
+
+
+def _error_field(err) -> str:
+    if err.validator == "required":
+        m = _REQUIRED_RE.search(err.message)
+        if m:
+            return m.group(1)
+    return ".".join(str(p) for p in err.absolute_path) or "(root)"
+
+
+def validate_message(topic: str, payload, retain: bool = True, root: dict | None = None):
+    """Return a list of (field, message) errors; empty list means valid."""
+    root = root or load_schema()
+    errors: list[tuple[str, str]] = []
+
+    m = TOPIC_RE.match(topic or "")
+    if any(r.match(topic or "") for r in RESERVED_TOPIC_RES):
+        errors.append(("topic", f"'{topic}' is reserved for v0.2+ and must not be published"))
+    elif not m:
+        errors.append(("topic", f"'{topic}' does not match {TOPIC_TEMPLATE}"))
+    elif m.group("type") not in V01_TYPES:
+        errors.append(("topic", f"topic type '{m.group('type')}' is not a v0.1 type {V01_TYPES}"))
+
+    if retain is not True:
+        errors.append(("retain", "v0.1 messages must be published with retain=true"))
+
+    if not isinstance(payload, dict):
+        errors.append(("(root)", "payload must be a JSON object"))
+        return errors
+
+    msg_type = payload.get("type")
+    if msg_type not in V01_TYPES:
+        errors.append(("type", f"type {msg_type!r} must be one of {V01_TYPES}"))
+    else:
+        validator = Draft202012Validator(_type_schema(root, msg_type))
+        for err in sorted(validator.iter_errors(payload), key=lambda e: list(e.absolute_path)):
+            errors.append((_error_field(err), err.message))
+
+    if m:
+        if payload.get("device_id") != m.group("device_id"):
+            errors.append(("device_id", f"payload device_id {payload.get('device_id')!r} != topic "
+                                        f"device_id {m.group('device_id')!r}"))
+        if msg_type in V01_TYPES and msg_type != m.group("type"):
+            errors.append(("type", f"payload type {msg_type!r} != topic type {m.group('type')!r}"))
+    return errors
+
+
+def unknown_fields(payload: dict, root: dict) -> list[str]:
+    """Fields not defined by the schema (allowed by the tolerant-reader rule; --strict warns)."""
+    known = set(root["$defs"]["base"]["properties"])
+    t = payload.get("type")
+    if t in V01_TYPES:
+        known |= set(root["$defs"][t].get("properties", {}))
+    return sorted(k for k in payload if k not in known)
+
+
+def _doc_payloads() -> list[tuple[str, dict]]:
+    """Every ```json block in section 3 of the contract document."""
+    text = CONTRACT_DOC.read_text(encoding="utf-8")
+    start = text.find("## 3.")
+    end = text.find("## 4.", start)
+    section = text[start:end] if start != -1 else ""
+    blocks = re.findall(r"```json\s*\n(.*?)```", section, flags=re.S)
+    return [(f"mqtt-v0.1.md section 3 example {i + 1}", json.loads(b)) for i, b in enumerate(blocks)]
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--strict", action="store_true",
+                    help="warn about payload fields the schema does not define")
+    args = ap.parse_args(argv)
+
+    root = load_schema()
+    ok = True
+    counts = {"valid": 0, "invalid": 0, "doc": 0}
+
+    for kind in ("valid", "invalid"):
+        for path in sorted((EXAMPLES_DIR / kind).glob("*.json")):
+            counts[kind] += 1
+            try:
+                fx = json.loads(path.read_text(encoding="utf-8"))
+            except json.JSONDecodeError as exc:
+                print(f"UNEXPECTED {kind}/{path.name}: not valid JSON ({exc})")
+                ok = False
+                continue
+            errs = validate_message(fx.get("topic"), fx.get("payload"), fx.get("retain"), root)
+            if kind == "valid":
+                if errs:
+                    ok = False
+                    print(f"UNEXPECTED valid/{path.name}: " + "; ".join(f"{f}: {m}" for f, m in errs))
+                else:
+                    print(f"PASS valid/{path.name}")
+                if args.strict and isinstance(fx.get("payload"), dict):
+                    for f in unknown_fields(fx["payload"], root):
+                        print(f"  WARN valid/{path.name}: field '{f}' is not defined in v0.1 (ignored by consumers)")
+            else:
+                expect = fx.get("expect_error")
+                fields = [f for f, _ in errs]
+                if not expect:
+                    ok = False
+                    print(f"UNEXPECTED invalid/{path.name}: missing 'expect_error'")
+                elif not errs:
+                    ok = False
+                    print(f"UNEXPECTED invalid/{path.name}: passed, but must fail on '{expect}'")
+                elif expect not in fields:
+                    ok = False
+                    print(f"UNEXPECTED invalid/{path.name}: failed on {fields}, expected '{expect}'")
+                else:
+                    msg = next(m for f, m in errs if f == expect)
+                    print(f"FAIL (expected) invalid/{path.name}: {expect}: {msg}")
+
+    for label, payload in _doc_payloads():
+        counts["doc"] += 1
+        topic = TOPIC_TEMPLATE.format(device_id=payload.get("device_id"), type=payload.get("type"))
+        errs = validate_message(topic, payload, True, root)
+        if errs:
+            ok = False
+            print(f"UNEXPECTED {label}: " + "; ".join(f"{f}: {m}" for f, m in errs))
+        else:
+            print(f"PASS {label}")
+
+    print(f"\n{counts['valid']} valid, {counts['invalid']} invalid, {counts['doc']} doc examples -> "
+          + ("OK" if ok else "FAILED"))
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

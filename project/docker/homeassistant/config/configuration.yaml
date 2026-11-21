@@ -1,0 +1,7 @@
+# Solaris Net - Home Assistant configuration (committed; everything else in this folder is
+# runtime state and git-ignored). Solaris logic lives in ../../ha/packages/, mounted read-only
+# at /config/packages.
+default_config:
+
+homeassistant:
+  packages: !include_dir_named packages

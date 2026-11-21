@@ -1,0 +1,8 @@
+.env
+mosquitto/config/passwd
+mosquitto/data/*
+!mosquitto/data/.gitkeep
+homeassistant/config/*
+!homeassistant/config/configuration.yaml
+.mqtt-credentials
+.ha-token

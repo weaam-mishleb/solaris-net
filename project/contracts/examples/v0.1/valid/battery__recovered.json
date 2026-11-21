@@ -1,0 +1,1 @@
+{"description": "23 % / 3.80 V -> clears (>= 20+2 % and >= 3.40+0.05 V).", "topic": "solaris/nodes/node-01/battery", "retain": true, "payload": {"device_id": "node-01", "type": "battery", "timestamp": "2026-11-21T15:50:00Z", "voltage": 3.80, "percentage": 23}}
