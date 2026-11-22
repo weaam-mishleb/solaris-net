@@ -56,6 +56,12 @@ static void halt(const char* why) {
 
 static void storeEpoch(uint16_t epoch) { saveEpoch(prefs, epoch); }
 
+// Round trip from the end of a transmission to its ACK (Edge question E-1).
+struct RoundTrips {
+  uint32_t count, last_ms, max_ms, sum_ms;
+};
+static RoundTrips rtt = {0, 0, 0, 0};
+
 // Saved only when a different path is learned, so flash writes stay rare.
 static void storeRoute(const RouteTable::Snapshot& snap) { prefs.putBytes("route", &snap, sizeof(snap)); }
 
@@ -110,6 +116,11 @@ static void printStats() {
         r.useDirect(millis()) ? "direct" : "flood", (unsigned)r.hopCount(), (unsigned long)rs.learned,
         (unsigned long)rs.dropped, (unsigned long)rs.direct_sends, (unsigned long)rs.flood_sends,
         (unsigned long)rs.probes);
+  }
+  if (rtt.count > 0) {
+    Serial.printf("{\"event\":\"rtt\",\"count\":%lu,\"last_ms\":%lu,\"avg_ms\":%lu,\"max_ms\":%lu}\n",
+                  (unsigned long)rtt.count, (unsigned long)rtt.last_ms, (unsigned long)(rtt.sum_ms / rtt.count),
+                  (unsigned long)rtt.max_ms);
   }
 }
 
@@ -182,8 +193,25 @@ static void onFrame(const Frame& f, const RxInfo& info) {
 }
 
 static void onDelivery(uint32_t device_id, uint16_t msg_id, bool ok) {
-  Serial.printf("{\"event\":\"delivery\",\"device_id\":\"%08lx\",\"msg_id\":%u,\"ok\":%s}\n",
-                (unsigned long)device_id, (unsigned)msg_id, ok ? "true" : "false");
+  // Called while the ACK is processed, right after it came off the radio.
+  uint32_t sent_at = 0;
+  uint8_t attempt = 0;
+  if (!ok || !comm->lastSentAt(msg_id, sent_at, attempt)) {
+    Serial.printf("{\"event\":\"delivery\",\"device_id\":\"%08lx\",\"msg_id\":%u,\"ok\":%s}\n",
+                  (unsigned long)device_id, (unsigned)msg_id, ok ? "true" : "false");
+    return;
+  }
+  uint32_t ms = millis() - sent_at;
+  rtt.count++;
+  rtt.last_ms = ms;
+  rtt.sum_ms += ms;
+  if (ms > rtt.max_ms) rtt.max_ms = ms;
+  // route/hops: how this node sends now (direct with n relays, or flood).
+  Serial.printf(
+      "{\"event\":\"delivery\",\"device_id\":\"%08lx\",\"msg_id\":%u,\"ok\":true,\"rtt_ms\":%lu,"
+      "\"attempt\":%u,\"route\":\"%s\",\"hops\":%u}\n",
+      (unsigned long)device_id, (unsigned)msg_id, (unsigned long)ms, (unsigned)attempt,
+      comm->route().useDirect(millis()) ? "direct" : "flood", (unsigned)comm->route().hopCount());
 }
 
 static void printId() {
@@ -254,8 +282,15 @@ static void updateDisplay() {
            (unsigned long)s.delivery_failures);
   display.setCursor(0, 24);
   display.print(buf);
-  snprintf(buf, sizeof(buf), "rx %lu miss %lu dup %lu", (unsigned long)s.rx_frames, (unsigned long)s.rx_missing,
-           (unsigned long)s.rx_duplicates);
+  if (kIsSink) {
+    snprintf(buf, sizeof(buf), "rx %lu miss %lu dup %lu", (unsigned long)s.rx_frames, (unsigned long)s.rx_missing,
+             (unsigned long)s.rx_duplicates);
+  } else if (rtt.count > 0) {
+    // A node's own rx count is downlinks only; the ACK round trip says more.
+    snprintf(buf, sizeof(buf), "rtt %lu max %lums", (unsigned long)rtt.last_ms, (unsigned long)rtt.max_ms);
+  } else {
+    snprintf(buf, sizeof(buf), "rtt - (no ACK yet)");
+  }
   display.setCursor(0, 36);
   display.print(buf);
   char hops[8];

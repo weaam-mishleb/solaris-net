@@ -75,7 +75,20 @@ bool MeshCoreComm::transmit(const uint8_t* data, size_t len, uint32_t delay_ms, 
     sendFlood(pkt, delay_ms);
   }
   if (direct_routing_) route_.noteSent(info.msg_id, direct, info.ack_req);
+  if (info.ack_req) tx_times_.queued(pkt, info.msg_id, info.attempt);
   return true;
+}
+
+// MeshCore's Dispatcher calls these when a packet has left the radio (or the
+// radio gave up). Forwarded packets are not in the table and are ignored.
+void MeshCoreComm::logTx(mesh::Packet* packet, int len) {
+  (void)len;
+  tx_times_.sent(packet, millis());
+}
+
+void MeshCoreComm::logTxFail(mesh::Packet* packet, int len) {
+  (void)len;
+  tx_times_.failed(packet);
 }
 
 bool MeshCoreComm::transportWantsAck(uint8_t msg_type) {

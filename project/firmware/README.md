@@ -25,7 +25,7 @@ brew install platformio
 cd project/firmware && pio test -e native
 ```
 
-Expect `61 test cases: 61 succeeded`.
+Expect `67 test cases: 67 succeeded`.
 
 ## Two-board test (Phase B)
 
@@ -77,6 +77,14 @@ What you see on the node:
 - Relays count direct forwards as `fwd` too, and log them with `"route":"direct"`.
 
 The path is saved in NVS when it changes and reused after a reset, so the first send checks it.
+
+**Round trip to the ACK** (Edge question E-1, how long a sleeping node must listen): the node measures
+from the moment its transmission left the radio until the ACK arrived.
+- Each `delivery` line gets `rtt_ms`, the try that was ACKed (`attempt`) and how the node sent it
+  (`route`, `hops`).
+- `status` prints `"event":"rtt"` with count, last, average and maximum.
+- OLED line 4 on the node shows `rtt <last> max <max>ms`.
+- Expected from airtime alone: ~0.4 s direct, 1.2–2.0 s through one relay.
 Settings: `SOLARIS_DIRECT_ROUTING` (1), `SOLARIS_ROUTE_CONFIRM_S` (300), `SOLARIS_ROUTE_PROBE_GAP_S` (60).
 
 ## Relay (Phase C)

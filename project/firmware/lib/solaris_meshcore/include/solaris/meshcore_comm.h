@@ -16,6 +16,7 @@
 #include "solaris/mesh_comm.h"
 #include "solaris/neighbor_table.h"
 #include "solaris/routing.h"
+#include "solaris/tx_times.h"
 
 namespace solaris {
 
@@ -57,6 +58,12 @@ class MeshCoreComm : public mesh::Mesh, public MeshCommBase {
   // Called when a different path is learned, so the app can save it.
   void (*route_saver)(const RouteTable::Snapshot& snap);
 
+  // When the last transmission of an ACKed send finished on air, and which try
+  // it was. In onDelivery(), millis() minus this is the round trip to the ACK.
+  bool lastSentAt(uint16_t msg_id, uint32_t& at_ms, uint8_t& attempt) const {
+    return tx_times_.lastSent(msg_id, at_ms, attempt);
+  }
+
   // Persists the boot counter when seq wraps (set by main.cpp).
   void (*epoch_saver)(uint16_t epoch);
 
@@ -72,6 +79,8 @@ class MeshCoreComm : public mesh::Mesh, public MeshCommBase {
 
   mesh::DispatcherAction onRecvPacket(mesh::Packet* pkt) override;
   bool allowPacketForward(const mesh::Packet* packet) override;
+  void logTx(mesh::Packet* packet, int len) override;
+  void logTxFail(mesh::Packet* packet, int len) override;
   int searchChannelsByHash(const uint8_t* hash, mesh::GroupChannel channels[], int max_matches) override;
   void onGroupDataRecv(mesh::Packet* packet, uint8_t type, const mesh::GroupChannel& channel, uint8_t* data,
                        size_t len) override;
@@ -87,6 +96,7 @@ class MeshCoreComm : public mesh::Mesh, public MeshCommBase {
   bool direct_routing_;
   RouteTable route_;
   HopTable hop_table_;  // Gateway: hop count of each node's last flood
+  TxTimeTable tx_times_;
 };
 
 }  // namespace solaris
