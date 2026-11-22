@@ -1,0 +1,46 @@
+# Who reviews which files. GitHub asks them for a review automatically when a pull
+# request touches their files. Source: constitution IV (layer folders) and its
+# contract reviewer table. The LAST matching line wins, so general lines come first.
+#
+# Each line names the owner first, then a reviewer from the neighbouring layer.
+# GitHub never counts the author's own approval, so a folder with one owner
+# could never pass "Require review from Code Owners" on that owner's own PRs.
+#
+# Limits:
+# - GitHub needs only ONE listed owner to approve. A contract needs ALL of its
+#   reviewers (constitution I), so check that by hand before merging.
+# - Enforced only with branch protection on main (see CONTRIBUTING.md).
+# - TODO: Oshri (Edge) is missing because his GitHub username is not known yet.
+#   Add him to the Edge folders (when they exist) and to the binary-protocol,
+#   Mesh Comm API and command-channel lines.
+
+# ---- Team-wide: CI, review rules, constitution (amendments need a majority) ----
+/.github/                                  @weaam-mishleb @YairCohen3 @09RonPerelman
+/CONTRIBUTING.md                           @weaam-mishleb @YairCohen3 @09RonPerelman
+/project/.specify/memory/constitution.md   @weaam-mishleb @YairCohen3 @09RonPerelman
+
+# ---- Data & Home Assistant: Ron (neighbour: Yair, Gateway) ---------------------
+/project/ha/                               @09RonPerelman @YairCohen3
+/project/simulator/                        @09RonPerelman @YairCohen3
+/project/docker/                           @09RonPerelman @YairCohen3
+/project/docs/                             @09RonPerelman @YairCohen3
+/project/specs/002-phase-a-mqtt-mvp/       @09RonPerelman @YairCohen3
+# MQTT v0.1 contract and its fixtures: reviewers Yair and Ron
+/project/contracts/                        @09RonPerelman @YairCohen3
+
+# ---- Gateway & Security: Yair (neighbour: Weaam, Mesh) -------------------------
+/project/gateway/                          @YairCohen3 @weaam-mishleb
+
+# ---- Mesh: Weaam (neighbour: Yair, Gateway) ------------------------------------
+/project/firmware/                         @weaam-mishleb @YairCohen3
+/project/firmware/lib/solaris_mesh/        @weaam-mishleb @YairCohen3
+/project/firmware/lib/solaris_meshcore/    @weaam-mishleb @YairCohen3
+/project/firmware/src/mesh_test/           @weaam-mishleb @YairCohen3
+/project/firmware/src/relay/               @weaam-mishleb @YairCohen3
+/project/tools/                            @weaam-mishleb @YairCohen3
+
+# ---- Contracts in specs/001 (reviewers from the constitution) -----------------
+/project/specs/001-sensor-mesh-network/contracts/binary-protocol.md   @weaam-mishleb @YairCohen3
+/project/specs/001-sensor-mesh-network/contracts/mesh-comm-api.md     @weaam-mishleb @YairCohen3
+/project/specs/001-sensor-mesh-network/contracts/mqtt-topics.md       @YairCohen3 @09RonPerelman
+/project/specs/001-sensor-mesh-network/contracts/home-assistant.md    @09RonPerelman @YairCohen3

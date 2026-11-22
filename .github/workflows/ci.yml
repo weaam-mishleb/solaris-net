@@ -1,0 +1,93 @@
+# Checks every pull request to main (task T006, constitution "Development Workflow":
+# tests against mocks MUST pass before merge). Each step is a command from a layer
+# README, so CONTRIBUTING.md shows how to run the same checks locally.
+#
+# Versions are exact on purpose (constitution V).
+
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to the same branch cancels the run that is still going.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  firmware:
+    name: firmware
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+        working-directory: project/firmware
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.12.8"
+
+      # Toolchains and library downloads. The key changes whenever platformio.ini
+      # (versions, envs) changes, so a stale cache is never used.
+      - uses: actions/cache@v6.1.0
+        with:
+          path: |
+            ~/.platformio
+            project/firmware/.pio/libdeps
+          key: pio-${{ runner.os }}-${{ hashFiles('project/firmware/platformio.ini') }}
+
+      - name: Install PlatformIO
+        run: pip install platformio==6.2.0
+
+      # The git downloads (MeshCore, RadioLib) sometimes drop halfway. Up to 3
+      # tries here, so a network hiccup does not look like broken code.
+      - name: Download toolchains and libraries
+        run: for try in 1 2 3; do pio pkg install && exit 0; echo "download failed (try $try)"; sleep 15; done; exit 1
+
+      - name: Unit tests on the PC (protocol, Mesh Comm API, mocks)
+        run: pio test -e native
+
+      # Every [env:...] except native, so new envs (edge, gateway, relay) are
+      # built as soon as they are added to platformio.ini. The same line works in
+      # bash and zsh (CONTRIBUTING.md).
+      - name: Build every board firmware
+        run: pio run $(sed -n 's/^\[env:\([^]]*\)\]$/-e \1/p' platformio.ini | grep -vx -- '-e native')
+
+  python:
+    name: python
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+        working-directory: project
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.12.8"
+
+      - name: Install pinned dependencies
+        run: pip install -r contracts/requirements.txt -r simulator/requirements.txt -r gateway/requirements.txt
+
+      # Catches syntax errors in every script, including the ones with no tests.
+      # Folders starting with "." (.specify, .claude, .venv) are skipped.
+      - name: Compile every Python file
+        run: python -m compileall -q -x '/\.' .
+
+      - name: Binary protocol, Python codec against the golden frames
+        run: python tools/tests/test_proto_vectors.py
+
+      - name: MQTT v0.1 contract examples
+        run: python contracts/validate_examples.py
