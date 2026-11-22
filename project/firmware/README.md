@@ -57,6 +57,9 @@ What you should see:
 
 Serial commands: `id`, `status` (all counters as JSON), `send` (node: battery report now), `time <unix>`.
 
+Results so far: [2026-11-22 bench test](../docs/validation/2026-11-22-phase-b-two-board-bench.md). The
+link works, with no loss at 1 m. Range and relay are not tested yet.
+
 ## Relay (Phase C)
 
 Flash MeshCore's stock repeater firmware: env `T_Beam_S3_Supreme_SX1262_repeater` in a MeshCore checkout
