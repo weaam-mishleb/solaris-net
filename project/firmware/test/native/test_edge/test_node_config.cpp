@@ -7,9 +7,6 @@
 using namespace solaris;
 using namespace solaris::edge;
 
-void setUp() {}
-void tearDown() {}
-
 static void test_defaults_match_data_model() {
   NodeConfig c = defaultNodeConfig();
   TEST_ASSERT_EQUAL_UINT16(1, c.config_version);
@@ -122,8 +119,7 @@ static void test_effective_interval() {
   TEST_ASSERT_EQUAL_UINT32(1382400, effectiveIntervalS(c, true));  // largest case, no overflow
 }
 
-int main(int, char**) {
-  UNITY_BEGIN();
+void run_node_config_tests() {
   RUN_TEST(test_defaults_match_data_model);
   RUN_TEST(test_defaults_are_valid);
   RUN_TEST(test_report_interval_bounds);
@@ -132,5 +128,4 @@ int main(int, char**) {
   RUN_TEST(test_radio_bounds);
   RUN_TEST(test_field_names);
   RUN_TEST(test_effective_interval);
-  return UNITY_END();
 }
