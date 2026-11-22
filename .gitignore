@@ -1,0 +1,6 @@
+.pio/
+.vscode/
+platformio.local.ini
+__pycache__/
+*.pyc
+.DS_Store
