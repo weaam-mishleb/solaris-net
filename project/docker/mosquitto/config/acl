@@ -13,3 +13,8 @@ user homeassistant
 topic read solaris/nodes/#
 topic readwrite solaris/ha/#
 topic readwrite homeassistant/#
+
+# Observer: read-only monitoring (debugging, dashboards, team members). Writes nothing.
+user observer
+topic read solaris/#
+topic read homeassistant/#

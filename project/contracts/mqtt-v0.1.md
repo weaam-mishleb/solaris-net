@@ -148,6 +148,7 @@ Example config (`battery_voltage` for `node-01`):
 |---|---|---|
 | `publisher` (Gateway, simulator, developers) | `solaris/nodes/+/battery`, `…/heartbeat`, `…/location` | – |
 | `homeassistant` | `homeassistant/#`, `solaris/ha/#` | `solaris/nodes/#`, `solaris/ha/#`, `homeassistant/#` |
+| `observer` (read-only monitoring, debugging) | – | `solaris/#`, `homeassistant/#` |
 
 Passwords are never in the repository. Each developer creates them locally (see
 `docker/README.md`).

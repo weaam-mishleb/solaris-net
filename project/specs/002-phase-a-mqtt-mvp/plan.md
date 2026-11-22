@@ -127,7 +127,7 @@ docker/                                 # Ron
 ├── .gitignore                          # .env, mosquitto/config/passwd, mosquitto/data/*, homeassistant/config/* except configuration.yaml
 ├── mosquitto/
 │   ├── config/mosquitto.conf           # 1883, persistence, password_file, acl_file
-│   ├── config/acl                      # users: homeassistant, publisher (no secrets)
+│   ├── config/acl                      # users: homeassistant, publisher, observer (no secrets)
 │   └── data/.gitkeep
 └── homeassistant/config/
     └── configuration.yaml              # default_config + packages: !include_dir_named packages
