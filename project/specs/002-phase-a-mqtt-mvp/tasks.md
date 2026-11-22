@@ -450,7 +450,7 @@ value changes, and `publisher` cannot write to reserved topics.
 - [X] T043 [P] Check that every new top-level folder (`contracts/`, `docker/`, `ha/`,
   `simulator/`, `docs/`) has a README with what it is, how to run it and how to test it
   (constitution VII). Fix any gaps in the respective `README.md`.
-- [ ] T044 Run the full quickstart Q1–Q11 from a fresh clone, timing setup for SC-001. Finalize
+- [X] T044 Run the full quickstart Q1–Q11 from a fresh clone, timing setup for SC-001. Finalize
   `docs/validation/2026-11-21-phase-a-mvp.md` with every result, the timings and a device-page
   screenshot (constitution VIII).
 - [ ] T045 Constitution follow-up. Once all reviewers have signed §8 of

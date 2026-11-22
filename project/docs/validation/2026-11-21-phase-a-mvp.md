@@ -3,9 +3,9 @@
 **Guide**: `../../specs/002-phase-a-mqtt-mvp/quickstart.md`
 **Host**: Windows 11 Pro, Docker Engine 28.0.4 (Docker Desktop), Python 3.13.9. The plan
 targets 3.12, and the tooling uses no features newer than 3.12.
-**Status**: Q1–Q11 all pass on this machine. Still open: T044 (a full run from a fresh clone,
-timing setup for SC-001). HA-side checks were run through the HA REST and websocket API with a
-long-lived token. Alert events were captured by subscribing to `solaris_alert`.
+**Status**: ✅ Q1–Q11 pass on the dev machine and again from a fresh clone (T044, below).
+HA-side checks were run through the HA REST and websocket API with a long-lived token. Alert
+events were captured by subscribing to `solaris_alert`.
 
 | # | Check | Result | Evidence |
 |---|---|---|---|
@@ -92,6 +92,52 @@ and the HA log shows 0 errors.
 - **Timestamps in `solaris_alert`** (`raised_at` and `cleared_at`) use HA's local offset
   (`+02:00`), not `Z`. They are valid ISO-8601. The contract's UTC rule applies to node
   messages only.
+
+## T044: full run from a fresh clone (SC-001)
+
+`git clone --branch 002-phase-a-mqtt-mvp` of commit `f128c9d` into an empty directory. The dev
+stack was stopped first, because container names and ports are shared. The clone contained no
+secrets or state. New random MQTT passwords were generated. The browser steps (HA onboarding
+and the MQTT integration) were driven through HA's onboarding and config-flow APIs with a
+throwaway owner account. Docker images were already cached locally.
+
+| Step | Elapsed from clone |
+|---|---|
+| Clone, `.env`, create MQTT users, `up -d`: both services healthy | 63 s |
+| HA onboarding plus the MQTT integration `loaded` | 101 s |
+| HA restart, Solaris package active (see issue 1) | **220 s** (3 min 40 s) |
+| `.venv` and `pip install` (not in the timing above; it ran in parallel with the UI steps) | 21 s |
+
+**SC-001 (< 15 min): ✅ met with margin.** Two caveats: a human needs a few minutes for the
+browser steps, and a first-time `docker pull` of the HA image adds download time on top.
+
+| # | Fresh-clone result |
+|---|---|
+| Q1 | `8 valid, 8 invalid, 3 doc examples -> OK`, exit 0 |
+| Q2 | both `healthy` |
+| Q3 | `check_config` exit 0; 8 helpers at their defaults |
+| Q4 | node-05: 5 entities within 2.5 s (polling granularity); node-01 registered from retained messages |
+| Q5 | node-05 a separate device; node-01 unchanged |
+| Q6 | warning → critical (same notification, count 1) → dismissed; 3 `solaris_alert` events |
+| Q7 | 1 min × 2: offline after **143.6 s**, cleared within **2.4 s** |
+| Q8 | entity count 11 → 11; battery 62 %; 0 HA errors or warnings |
+| Q9 | `…/cmd` and `solaris/gateway/gw1/status` not delivered; anonymous publish refused (exit 5) |
+| Q10 | full restart healthy in 15 s; helper edit kept; MQTT `loaded`; values kept; 0 alert events and 0 notifications over 2 sweeps |
+| Q11 | `../docs/README.md`: "Oshri Zalman, Weaam Mishleb, Yair Cohen, Ron Perelman" |
+
+**Issues found and fixed in the docs** (`docker/README.md`, `quickstart.md`, `ha/README.md`):
+1. **The ingest automation was inactive until HA restarted.** When the MQTT integration was
+   added after HA had started, no node was registered. The automation's MQTT trigger had failed
+   at startup (`mqtt_not_setup_cannot_subscribe`), and HA does not retry it. Fix: a documented
+   step to restart HA once after adding the integration.
+2. **Creating the broker users failed** with `install: can't stat '/mosquitto/config/passwd'`.
+   The service's custom entrypoint took over the `mosquitto_passwd` arguments. Fix:
+   `docker compose run --rm --no-deps --entrypoint mosquitto_passwd mosquitto …`.
+3. **The fixture publisher rejected a password beginning with `-`.** That is standard
+   argparse behaviour, so the troubleshooting table now says to use `--password=<pw>`.
+
+The test stack and the clone were removed afterwards, and the dev stack was restarted
+(healthy, node-01 intact).
 
 ## Cleanup
 

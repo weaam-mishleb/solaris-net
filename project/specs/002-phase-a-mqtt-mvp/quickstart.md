@@ -20,15 +20,17 @@ pip install -r contracts/requirements.txt -r simulator/requirements.txt
 
 # 2. Stack
 cp docker/.env.example docker/.env
-docker compose -f docker/docker-compose.yml run --rm mosquitto \
-  mosquitto_passwd -c -b /mosquitto/config/passwd homeassistant <ha-password>
-docker compose -f docker/docker-compose.yml run --rm mosquitto \
-  mosquitto_passwd -b /mosquitto/config/passwd publisher <pub-password>
+docker compose -f docker/docker-compose.yml run --rm --no-deps --entrypoint mosquitto_passwd \
+  mosquitto -c -b /mosquitto/config/passwd homeassistant <ha-password>
+docker compose -f docker/docker-compose.yml run --rm --no-deps --entrypoint mosquitto_passwd \
+  mosquitto -b /mosquitto/config/passwd publisher <pub-password>
 docker compose -f docker/docker-compose.yml up -d
 ```
 
 Then open `http://localhost:8123` and finish HA onboarding. Add the MQTT integration with
-broker `mosquitto`, port `1883`, user `homeassistant`.
+broker `mosquitto`, port `1883`, user `homeassistant`. Then restart HA once
+(`docker compose -f docker/docker-compose.yml restart homeassistant`), so the Solaris ingest
+automation can subscribe.
 
 ## Validation scenarios
 

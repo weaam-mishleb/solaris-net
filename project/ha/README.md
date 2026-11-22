@@ -22,8 +22,9 @@ logbook or in Developer Tools → Events. Rules and defaults are in `../docs/ale
 
 ## Prerequisite
 
-The MQTT integration must be added once in the HA UI (`../docker/README.md`). Until then, the
-HA log shows `mqtt_not_setup_cannot_subscribe` for the ingest automation.
+The MQTT integration must be added once in the HA UI, followed by **one HA restart**
+(`../docker/README.md`). Until then, the HA log shows `mqtt_not_setup_cannot_subscribe` for the
+ingest automation, and no nodes are registered.
 
 ## Removing a node
 

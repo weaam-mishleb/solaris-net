@@ -17,13 +17,16 @@ All commands below run from `project/`.
 cp docker/.env.example docker/.env
 
 # Create the two MQTT users (pick your own passwords; they stay on your machine).
-docker compose -f docker/docker-compose.yml run --rm --no-deps mosquitto \
-  mosquitto_passwd -c -b /mosquitto/config/passwd homeassistant '<ha-password>'
-docker compose -f docker/docker-compose.yml run --rm --no-deps mosquitto \
-  mosquitto_passwd -b /mosquitto/config/passwd publisher '<publisher-password>'
+docker compose -f docker/docker-compose.yml run --rm --no-deps --entrypoint mosquitto_passwd \
+  mosquitto -c -b /mosquitto/config/passwd homeassistant '<ha-password>'
+docker compose -f docker/docker-compose.yml run --rm --no-deps --entrypoint mosquitto_passwd \
+  mosquitto -b /mosquitto/config/passwd publisher '<publisher-password>'
 
 docker compose -f docker/docker-compose.yml up -d
 ```
+
+`--entrypoint mosquitto_passwd` is required because the service's own entrypoint starts the
+broker (see [Why the custom Mosquitto entrypoint?](#why-the-custom-mosquitto-entrypoint)).
 
 > **Git Bash on Windows**: put `MSYS_NO_PATHCONV=1` in front of the `run` commands.
 > Otherwise Git Bash rewrites `/mosquitto/...` into a Windows path.
@@ -43,6 +46,9 @@ SOLARIS_MQTT_PASSWORD=<publisher-password>
 1. Open <http://localhost:8123> and create your HA owner account (onboarding).
 2. Go to **Settings → Devices & services → Add integration → MQTT**.
 3. Enter broker `mosquitto`, port `1883`, username `homeassistant`, and your HA password.
+4. Restart HA once: `docker compose -f docker/docker-compose.yml restart homeassistant`.
+   The Solaris ingest automation subscribes to MQTT only at startup. Before this restart,
+   nodes are not registered, and the log shows `mqtt_not_setup_cannot_subscribe`.
 
 HA no longer reads broker settings from YAML, so this step can't be scripted. HA stores it
 under `homeassistant/config/.storage/`, and it survives restarts.
@@ -121,4 +127,5 @@ in `docker-compose.yml`, update this table, and test (constitution V).
 | `port is already allocated` | Change `MQTT_PORT`/`HA_PORT` in `docker/.env` |
 | Mosquitto exits with `install: can't stat '/mosquitto/config/passwd'` | Create the users (First-time setup) |
 | Clients get `not authorised` | Wrong user or password, or the topic isn't allowed by the ACL table above |
-| HA log: `mqtt_not_setup_cannot_subscribe` | The MQTT integration isn't added yet (see above) |
+| HA log: `mqtt_not_setup_cannot_subscribe` | Add the MQTT integration (see above), then restart HA once |
+| Fixture publisher: `--password: expected one argument` | The password starts with `-`. Write it as `--password=<pw>` |
