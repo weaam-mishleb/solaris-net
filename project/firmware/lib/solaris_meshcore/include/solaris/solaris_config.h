@@ -1,4 +1,4 @@
-// Build-time settings for the T-Beam Supreme mesh firmware. Every value can
+// Build-time settings for the T-Beam Supreme firmwares (test node/sink, relay). Every value can
 // be overridden with -D in platformio.ini (or platformio.local.ini).
 #pragma once
 
@@ -37,6 +37,33 @@
 // drift apart instead of colliding every cycle.
 #ifndef SOLARIS_INTERVAL_JITTER_PCT
 #define SOLARIS_INTERVAL_JITTER_PCT 10
+#endif
+
+// ---- Relay -----------------------------------------------------------------
+// NodeConfiguration.ttl_hops (data-model.md): default 6, range 1..16. A flood
+// packet that already passed this many relays is not forwarded again.
+#ifndef SOLARIS_RELAY_MAX_HOPS
+#define SOLARIS_RELAY_MAX_HOPS 6
+#endif
+// A relay never sleeps (it has to listen), so its own reports cost little.
+#ifndef SOLARIS_RELAY_HEARTBEAT_S
+#define SOLARIS_RELAY_HEARTBEAT_S 60
+#endif
+#ifndef SOLARIS_RELAY_BATTERY_S
+#define SOLARIS_RELAY_BATTERY_S 300
+#endif
+#ifndef SOLARIS_RELAY_NETSTAT_S
+#define SOLARIS_RELAY_NETSTAT_S 300
+#endif
+// 1 = print one JSON line per forwarded packet (bench and range tests).
+#ifndef SOLARIS_RELAY_LOG_FORWARDS
+#define SOLARIS_RELAY_LOG_FORWARDS 1
+#endif
+
+// A device counts as a neighbour while heard directly within this window. Keep
+// it at least twice the slowest report interval of the nodes around it.
+#ifndef SOLARIS_NEIGHBOR_WINDOW_S
+#define SOLARIS_NEIGHBOR_WINDOW_S 600
 #endif
 
 // Sets the low_battery status bit (contract status bitfield).

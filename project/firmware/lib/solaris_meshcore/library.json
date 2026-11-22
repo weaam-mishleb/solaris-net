@@ -1,0 +1,14 @@
+{
+  "name": "solaris_meshcore",
+  "version": "0.1.0",
+  "description": "Solaris Net Mesh Comm API over MeshCore (radio transport, relay forwarding) and start-up helpers for the T-Beam firmwares.",
+  "frameworks": "arduino",
+  "platforms": "espressif32",
+  "dependencies": {
+    "solaris_mesh": "*"
+  },
+  "build": {
+    "includeDir": "include",
+    "srcDir": "src"
+  }
+}

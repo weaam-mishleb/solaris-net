@@ -1,4 +1,4 @@
-#include "meshcore_comm.h"
+#include "solaris/meshcore_comm.h"
 
 #include <Arduino.h>
 #include <Utils.h>
@@ -12,8 +12,20 @@ static const uint32_t kMinValidUnixTime = 1700000000;
 MeshCoreComm::MeshCoreComm(mesh::Radio& radio, mesh::MillisecondClock& ms, mesh::RNG& rng, mesh::RTCClock& rtc,
                            mesh::PacketManager& mgr, mesh::MeshTables& tables, uint32_t device_id,
                            const MeshConfig& cfg)
-    : mesh::Mesh(radio, ms, rng, rtc, mgr, tables), MeshCommBase(device_id, cfg), epoch_saver(0), radio_(radio) {
+    : mesh::Mesh(radio, ms, rng, rtc, mgr, tables),
+      MeshCommBase(device_id, cfg),
+      epoch_saver(0),
+      radio_(radio),
+      forwarding_(false),
+      max_hops_(0),
+      neighbors_(device_id) {
   memset(&channel_, 0, sizeof(channel_));
+  memset(&relay_stats_, 0, sizeof(relay_stats_));
+}
+
+void MeshCoreComm::setForwarding(bool enabled, uint8_t max_hops) {
+  forwarding_ = enabled;
+  max_hops_ = max_hops;
 }
 
 void MeshCoreComm::setChannelKey(const uint8_t key[16]) {
@@ -66,6 +78,34 @@ void MeshCoreComm::onGatewayTime(uint32_t unix_time) {
   if (unix_time >= kMinValidUnixTime) getRTCClock()->setCurrentTime(unix_time);
 }
 
+// MeshCore asks this before it forwards a packet: flood packets in
+// routeRecvPacket() after its own duplicate check, direct ones when our hash is
+// the next hop. Each flood packet reaches here once, so the drop count is exact.
+bool MeshCoreComm::allowPacketForward(const mesh::Packet* packet) {
+  if (!forwarding_) return false;
+  if (packet->isRouteFlood() && packet->getPathHashCount() >= max_hops_) {
+    relay_stats_.dropped_hop_limit++;
+    return false;
+  }
+  return true;
+}
+
+// Every retransmit action MeshCore returns is a forward: our own packets go
+// out through sendFlood() and never come back here (they are marked as seen).
+mesh::DispatcherAction MeshCoreComm::onRecvPacket(mesh::Packet* pkt) {
+  bool flood = pkt->isRouteFlood();
+  mesh::DispatcherAction action = mesh::Mesh::onRecvPacket(pkt);
+  if (action != ACTION_RELEASE && action != ACTION_MANUAL_HOLD) {
+    if (flood) {
+      relay_stats_.forwarded_flood++;
+    } else {
+      relay_stats_.forwarded_direct++;
+    }
+    if (forward_handler_) forward_handler_(*pkt, flood);
+  }
+  return action;
+}
+
 int MeshCoreComm::searchChannelsByHash(const uint8_t* hash, mesh::GroupChannel channels[], int max_matches) {
   if (max_matches < 1 || hash[0] != channel_.hash[0]) return 0;
   channels[0] = channel_;
@@ -80,7 +120,9 @@ void MeshCoreComm::onGroupDataRecv(mesh::Packet* packet, uint8_t type, const mes
   size_t frame_len = data[2];
   if (frame_len > len - 3) return;  // decrypted data is padded to 16 bytes; never read past it
   uint8_t hops = packet->isRouteFlood() ? packet->getPathHashCount() : 0;
-  handleIncoming(&data[3], frame_len, radio_.getLastRSSI(), packet->getSNR(), hops);
+  float rssi = radio_.getLastRSSI();
+  neighbors_.note(&data[3], frame_len, hops, rssi, packet->getSNR(), millis());
+  handleIncoming(&data[3], frame_len, rssi, packet->getSNR(), hops);
 }
 
 }  // namespace solaris
