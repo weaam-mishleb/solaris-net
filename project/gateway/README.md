@@ -38,16 +38,17 @@ python gateway/tools/watch.py
 Against the team Docker stack (`../docker/README.md`), which requires a username and password:
 
 ```bash
-python gateway/tools/watch.py --user homeassistant --password '<ha-password>'
+python gateway/tools/watch.py --user observer --password '<observer-password>'
 ```
 
-Or set `SOLARIS_WATCH_USER` and `SOLARIS_WATCH_PASSWORD` in the environment.
+`observer` is the broker's read-only user (`../docker/README.md`). The tool also reads
+`MQTT_OBSERVER_USER` and `MQTT_OBSERVER_PASSWORD`, the names used in `docker/.mqtt-credentials`.
 
 | Option | Meaning |
 |---|---|
 | `--topic X` | Topic filter to watch (default `solaris/#`; try `homeassistant/#` to see discovery) |
 | `--host`, `--port` | Broker address (default `localhost:1883`, or `SOLARIS_MQTT_HOST/PORT`) |
-| `--user`, `--password` | Broker credentials (or `SOLARIS_WATCH_USER/PASSWORD`) |
+| `--user`, `--password` | Broker credentials (or `MQTT_OBSERVER_USER/PASSWORD`) |
 
 ## Test
 
@@ -62,4 +63,4 @@ Manual, against any running broker:
 
 | # | Owner | Date | Question | Proposal |
 |---|---|---|---|---|
-| G1 | Yair | 2026-11-22 | The v0.1 ACL has no read-only user. `publisher` may not subscribe, so watching traffic needs the Home Assistant password. | Add an `observer` user with `topic read solaris/#` and `topic read homeassistant/#` to `docker/mosquitto/config/acl`. Owned by Ron (Data & HA); raised in the v0.1 contract review. |
+| G1 | Yair | 2026-11-22 | The v0.1 ACL had no read-only user, so watching traffic needed the Home Assistant password. | **Resolved** by PR #5 (Ron): `observer` user with read on `solaris/#` and `homeassistant/#`. |
