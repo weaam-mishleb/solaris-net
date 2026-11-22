@@ -1,7 +1,8 @@
 # firmware/
 
 PlatformIO project for every ESP32-S3 role. Today it has the shared protocol and mesh libraries, the
-Mesh layer's test firmware and the relay. The `edge` and `gateway` envs (Oshri, Yair) get added here.
+Mesh layer's test firmware, the relay and the Edge firmware. The `gateway` env (Yair) gets added
+here.
 
 | Path | What | Owner |
 |---|---|---|
@@ -10,6 +11,8 @@ Mesh layer's test firmware and the relay. The `edge` and `gateway` envs (Oshri, 
 | `lib/solaris_meshcore/` | `MeshCoreComm` (the API over the radio, relay forwarding), start-up helpers (device ID, boot counter, saved identity), `solaris_config.h` settings. Every T-Beam firmware uses it. | Weaam |
 | `src/mesh_test/` | Two-board test firmware: node and sink roles | Weaam |
 | `src/relay/` | Relay firmware (T043, T061) | Weaam |
+| `lib/solaris_edge/` | Edge logic without Arduino: node configuration (defaults and ranges from data-model.md), Sensor Manager (Acquisition → Processing → Validation) | Oshri |
+| `src/edge/` | Edge Node firmware, env `edge`: BME280 driver, sensor power rail; no radio or sleep yet | Oshri |
 | `test/native/` | Unity tests, run on the PC | per library |
 | `test/vectors/frames.json` | Golden frames shared with `tools/solaris_proto` | contract reviewers |
 | `boards/` | T-Beam Supreme board file, copied from MeshCore | Weaam |
@@ -25,7 +28,31 @@ brew install platformio
 cd project/firmware && pio test -e native
 ```
 
-Expect `39 test cases: 39 succeeded`.
+Expect `57 test cases: 57 succeeded`.
+
+On Windows, the `native` tests need a host `gcc`/`g++`, and long include paths can break the board
+builds (`CreateProcess: No such file or directory`). Running the same commands in WSL (Ubuntu 24.04,
+like CI) avoids both.
+
+## Edge firmware
+
+```bash
+pio run -e edge -t upload
+```
+
+```bash
+pio device monitor -e edge
+```
+
+Expect a `boot` line with `"role":"edge"`, the default configuration with `"config_error":"none"`,
+`"pmu":true` and `"sensors_found":1`. Then every 30 s a `reading` line with the SENSOR_DATA frame the
+node would send: temperature, humidity and pressure from the on-board BME280.
+
+- `"pmu":false`: the AXP2101 did not answer on Wire1 (GPIO 42/41), so the sensor rail (ALDO1) is off.
+- `"sensors_found":0`, readings `null` and `"failed":3`: the BME280 did not answer at 0x77. Check that
+  it is fitted on this board (an I²C scan on GPIO 17/18).
+
+No radio or deep sleep yet.
 
 ## Two-board test (Phase B)
 
