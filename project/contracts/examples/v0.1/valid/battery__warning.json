@@ -1,0 +1,1 @@
+{"description": "15 % -> low-battery warning (warn_pct 20).", "topic": "solaris/nodes/node-01/battery", "retain": true, "payload": {"device_id": "node-01", "type": "battery", "timestamp": "2026-11-21T15:20:00Z", "voltage": 3.60, "percentage": 15}}

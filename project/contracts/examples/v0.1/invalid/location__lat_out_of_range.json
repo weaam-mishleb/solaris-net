@@ -1,0 +1,1 @@
+{"description": "Latitude outside -90..90.", "expect_error": "lat", "topic": "solaris/nodes/node-01/location", "retain": true, "payload": {"device_id": "node-01", "type": "location", "timestamp": "2026-11-21T15:04:05Z", "lat": 132.7767, "lon": 35.0231}}

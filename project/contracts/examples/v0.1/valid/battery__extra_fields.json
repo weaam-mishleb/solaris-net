@@ -1,0 +1,1 @@
+{"description": "Tolerant reader: reserved and unknown fields must be ignored.", "topic": "solaris/nodes/node-01/battery", "retain": true, "payload": {"device_id": "node-01", "type": "battery", "timestamp": "2026-11-21T16:05:00.250Z", "voltage": 3.70, "percentage": 62, "rssi": -97, "seq_num": 42, "x_future": "ignored"}}

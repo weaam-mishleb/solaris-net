@@ -1,0 +1,179 @@
+# Solaris Net MQTT Contract v0.1
+
+**Status**: DRAFT for sign-off (see §8).
+**Author**: Ron Perelman (Data & HA) · **Reviewers**: Yair Cohen (Gateway & Security), Oshri
+Zalman (Edge Node), Weaam Mishleb (Mesh)
+**Machine-checkable form**: `contracts/schemas/mqtt-v0.1.schema.json` · examples
+`contracts/examples/v0.1/` · check `python contracts/validate_examples.py`
+
+## 1. What v0.1 covers
+
+v0.1 has 3 message types that any publisher (the Gateway, a simulator, or a developer) sends
+upward to the platform:
+
+| Type | Topic | Purpose |
+|---|---|---|
+| `battery` | `solaris/nodes/<device_id>/battery` | Battery voltage and charge |
+| `heartbeat` | `solaris/nodes/<device_id>/heartbeat` | "I'm alive", optional uptime |
+| `location` | `solaris/nodes/<device_id>/location` | Node position for the map |
+
+Every message: **JSON object, UTF-8, QoS 1, retain = true.** The broker requires a username
+and password, so there is no anonymous access.
+
+## 2. Common fields (all types)
+
+| Field | Type | Required | Rule |
+|---|---|---|---|
+| `device_id` | string | ✔ | 1–32 chars, lowercase `a-z 0-9 _ -`, must start with a letter or digit. **Must equal the `<device_id>` in the topic.** |
+| `type` | string | ✔ | `battery`, `heartbeat` or `location`. **Must equal the last topic level.** |
+| `timestamp` | string | ✔ | Time of measurement, UTC ISO-8601 with `Z`: `2026-11-21T15:04:05Z` or `2026-11-21T15:04:05.123Z` |
+
+## 3. Message payloads
+
+### 3.1 `battery`
+
+| Field | Type | Required | Unit / range |
+|---|---|---|---|
+| `voltage` | number | ✔ | volts, 0 – 10 (send **V**, not mV) |
+| `percentage` | number | ✔ | %, 0 – 100 |
+
+```json
+{"device_id": "node-01", "type": "battery", "timestamp": "2026-11-21T15:04:05Z",
+ "voltage": 3.71, "percentage": 64}
+```
+
+### 3.2 `heartbeat`
+
+| Field | Type | Required | Unit / range |
+|---|---|---|---|
+| `uptime_sec` | integer | – | seconds since last boot, ≥ 0 |
+
+```json
+{"device_id": "node-01", "type": "heartbeat", "timestamp": "2026-11-21T15:04:05Z",
+ "uptime_sec": 86400}
+```
+
+### 3.3 `location`
+
+| Field | Type | Required | Unit / range |
+|---|---|---|---|
+| `lat` | number | ✔ | decimal degrees WGS-84, −90 – 90 |
+| `lon` | number | ✔ | decimal degrees WGS-84, −180 – 180 |
+
+```json
+{"device_id": "node-01", "type": "location", "timestamp": "2026-11-21T15:04:05Z",
+ "lat": 32.7767, "lon": 35.0231}
+```
+
+`location` is a v0.1 addition and is not an SRS message type. It may later move into
+`device_status`, following the rules in §5.
+
+### 3.4 Invalid messages
+
+Consumers ignore a message that breaks any rule above: a missing required field, a wrong type,
+an out-of-range value, or a `device_id`/`type` that does not match the topic. Previous values
+stay displayed and no alert is raised from it.
+
+## 4. Home Assistant registration (MQTT Discovery)
+
+**Who publishes**: Home Assistant itself. The first time it sees a message from a new
+`device_id`, it publishes 5 retained configs. Publishers do **not** need to send discovery. A
+Gateway MAY send identical configs, and HA de-duplicates them by `unique_id`.
+
+**Removal**: the HA script `solaris_remove_node` clears the configs (empty retained payloads).
+The next message from that `device_id` registers it again.
+
+Config topic: `homeassistant/<component>/<device_id>/<object>/config`
+
+| Object | Component | Reads from | Shows |
+|---|---|---|---|
+| `battery_voltage` | sensor | `…/battery` → `voltage` | V |
+| `battery_percentage` | sensor | `…/battery` → `percentage` | % |
+| `last_seen` | sensor (timestamp) | `…/heartbeat` → `timestamp` | last heartbeat time |
+| `location` | device_tracker (gps) | `…/location` → `lat`, `lon` | map pin |
+| `online` | binary_sensor (connectivity) | `solaris/ha/nodes/<device_id>/online` | online/offline (set by HA alerts) |
+
+Example config (`battery_voltage` for `node-01`):
+
+```json
+{
+  "name": "Battery voltage",
+  "unique_id": "solaris_node-01_battery_voltage",
+  "state_topic": "solaris/nodes/node-01/battery",
+  "value_template": "{{ value_json.voltage }}",
+  "device_class": "voltage",
+  "unit_of_measurement": "V",
+  "state_class": "measurement",
+  "device": {"identifiers": ["solaris_node-01"], "name": "Solaris node-01",
+             "manufacturer": "Solaris Net", "model": "node (contract v0.1)"}
+}
+```
+
+`solaris/ha/#` is written by Home Assistant only.
+
+## 5. Extending the contract (v0.2+)
+
+1. **New message types become new sub-topics**: `solaris/nodes/<device_id>/<new_type>`.
+   Planned types from the SRS are `sensor_data`, `device_status`, `error`, `network_status`
+   and `ack`. Each one keeps the 3 common fields.
+2. **Tolerant reader**: consumers MUST ignore fields and sub-topics they don't know. Producers
+   MAY add optional fields at any minor version.
+3. **Minor version (0.1 → 0.2)**: additive changes only. These are new optional fields, new
+   sub-topics, and new optional enum values. The topic root stays the same. A message MAY
+   state `"contract_version": "0.2"`, and when the field is absent the message is 0.1.
+4. **Major version (breaking)**: removing or renaming a field, changing a type or unit, or
+   making an optional field required. A major version moves to `solaris/v<MAJOR>/nodes/…`.
+   Publishers send both versions during the migration.
+5. **Reserved optional fields.** Their meaning is fixed now, but no consumer depends on them
+   in v0.1:
+
+   | Field | Type | Meaning |
+   |---|---|---|
+   | `seq_num` | integer 0 – 2³²−1 | per-node counter, +1 per message of any type. **Planned to become required in v0.2** (needed for delivery-ratio KPIs) |
+   | `rssi` | integer, dBm | last-hop signal strength (Gateway-measured) |
+   | `snr` | number, dB | last-hop signal-to-noise ratio |
+   | `fw_ver` | string `M.m.p` | node firmware version |
+
+6. **Reserved topics.** Nothing may publish on these in v0.1, and the broker ACL blocks them:
+
+   | Topic | For |
+   |---|---|
+   | `solaris/nodes/<device_id>/cmd` | downlink commands (v0.2+) |
+   | `solaris/gateway/<gateway_id>/status` | gateway status (v0.2+) |
+   | `solaris/v<N>/…` | future major versions |
+
+## 6. Broker users
+
+| User | May publish | May subscribe |
+|---|---|---|
+| `publisher` (Gateway, simulator, developers) | `solaris/nodes/+/battery`, `…/heartbeat`, `…/location` | – |
+| `homeassistant` | `homeassistant/#`, `solaris/ha/#` | `solaris/nodes/#`, `solaris/ha/#`, `homeassistant/#` |
+
+Passwords are never in the repository. Each developer creates them locally (see
+`docker/README.md`).
+
+## 7. Open questions
+
+| # | Owner | Date | Question | Proposal |
+|---|---|---|---|---|
+| Q1 | Ron | 2026-11-21 | Should `last_seen` reflect any message, not only heartbeat? | v0.1: heartbeat only (spec US3). Offline detection already uses any message |
+
+## 8. Sign-off
+
+Approve by filling in your row in the pull request that adds this file, or by leaving an
+approving review that names this version. Before approving, check:
+
+- [ ] Topics: `solaris/nodes/<device_id>/<type>` with `battery`, `heartbeat`, `location` (§1)
+- [ ] Common fields and the 3 payloads, with types, units and ranges (§2, §3)
+- [ ] Invalid-message handling (§3.4)
+- [ ] Home Assistant registers nodes itself; publishers send no discovery (§4)
+- [ ] Extensibility rules, reserved fields and reserved topics (§5)
+- [ ] Broker users and what each may publish (§6)
+- [ ] `python contracts/validate_examples.py` exits 0 on your machine
+
+| Reviewer | Layer | Decision | Date |
+|---|---|---|---|
+| Yair Cohen | Gateway & Security | | |
+| Oshri Zalman | Edge Node | | |
+| Weaam Mishleb | Mesh | | |
+| Ron Perelman (author) | Data & HA | | |

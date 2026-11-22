@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://solaris-net.local/contracts/mqtt-v0.1.schema.json",
+  "title": "Solaris Net MQTT contract v0.1 - uplink payloads",
+  "description": "Payloads published on solaris/nodes/<device_id>/<type>. Human-readable contract: contracts/mqtt-v0.1.md. Tolerant reader: unknown fields are allowed (additionalProperties true).",
+  "type": "object",
+  "required": ["type"],
+  "properties": {
+    "type": { "enum": ["battery", "heartbeat", "location"] }
+  },
+  "oneOf": [
+    { "$ref": "#/$defs/battery" },
+    { "$ref": "#/$defs/heartbeat" },
+    { "$ref": "#/$defs/location" }
+  ],
+  "$defs": {
+    "base": {
+      "type": "object",
+      "required": ["device_id", "type", "timestamp"],
+      "additionalProperties": true,
+      "properties": {
+        "device_id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$",
+          "description": "Node id; must equal the <device_id> topic level."
+        },
+        "type": {
+          "type": "string",
+          "description": "Message type; must equal the last topic level."
+        },
+        "timestamp": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,3})?Z$",
+          "description": "UTC ISO-8601 time of measurement, 'Z' suffix, optional milliseconds."
+        },
+        "contract_version": {
+          "type": "string",
+          "pattern": "^\\d+\\.\\d+$",
+          "description": "Optional. Absent means \"0.1\"."
+        },
+        "seq_num": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "description": "Reserved (v0.2: required). Per-node counter, +1 per message."
+        },
+        "rssi": {
+          "type": "integer",
+          "minimum": -200,
+          "maximum": 0,
+          "description": "Reserved. Last-hop RSSI in dBm."
+        },
+        "snr": {
+          "type": "number",
+          "minimum": -50,
+          "maximum": 50,
+          "description": "Reserved. Last-hop SNR in dB."
+        },
+        "fw_ver": {
+          "type": "string",
+          "pattern": "^\\d+\\.\\d+\\.\\d+$",
+          "description": "Reserved. Node firmware MAJOR.MINOR.PATCH."
+        }
+      }
+    },
+    "battery": {
+      "allOf": [{ "$ref": "#/$defs/base" }],
+      "required": ["voltage", "percentage"],
+      "properties": {
+        "type": { "const": "battery" },
+        "voltage": { "type": "number", "minimum": 0, "maximum": 10, "description": "Volts (not mV)." },
+        "percentage": { "type": "number", "minimum": 0, "maximum": 100, "description": "Percent, 0-100." }
+      }
+    },
+    "heartbeat": {
+      "allOf": [{ "$ref": "#/$defs/base" }],
+      "properties": {
+        "type": { "const": "heartbeat" },
+        "uptime_sec": { "type": "integer", "minimum": 0, "description": "Seconds since last boot." }
+      }
+    },
+    "location": {
+      "allOf": [{ "$ref": "#/$defs/base" }],
+      "required": ["lat", "lon"],
+      "properties": {
+        "type": { "const": "location" },
+        "lat": { "type": "number", "minimum": -90, "maximum": 90, "description": "Decimal degrees, WGS-84." },
+        "lon": { "type": "number", "minimum": -180, "maximum": 180, "description": "Decimal degrees, WGS-84." }
+      }
+    }
+  }
+}

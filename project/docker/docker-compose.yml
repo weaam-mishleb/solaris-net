@@ -1,0 +1,62 @@
+# Solaris Net - Phase A team dev stack (specs/002-phase-a-mqtt-mvp, research D1).
+# Start:  docker compose -f docker/docker-compose.yml up -d   (from project/)
+# Images are pinned exactly (constitution V). Bump deliberately and record in README.md.
+name: solaris
+
+services:
+  mosquitto:
+    # ":2" tag pinned to the digest it resolved to on 2026-11-21 (Mosquitto 2.1.4).
+    image: eclipse-mosquitto:2@sha256:fa12172a051310efe5bcb7a6a11b77bd5faacb82cbacd7742aa758bf024fd8e4
+    container_name: solaris-mosquitto
+    restart: unless-stopped
+    env_file: .env
+    # Mosquitto 2.x requires passwd/acl owned by the mosquitto user and not world-readable.
+    # Bind-mounted files can't guarantee that on every host OS, so copy them into a private
+    # tmpfs with the right owner/mode on each start (research D10), then run the normal entrypoint.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - >-
+        install -o mosquitto -g mosquitto -m 0600 /mosquitto/config/passwd /mosquitto/secrets/passwd &&
+        install -o mosquitto -g mosquitto -m 0600 /mosquitto/config/acl /mosquitto/secrets/acl &&
+        exec /docker-entrypoint.sh /usr/sbin/mosquitto -c /mosquitto/config/mosquitto.conf
+    tmpfs:
+      - /mosquitto/secrets:uid=1883,gid=1883,mode=0700
+    ports:
+      - "${MQTT_PORT:-1883}:1883"
+    volumes:
+      - ./mosquitto/config:/mosquitto/config
+      - ./mosquitto/data:/mosquitto/data
+    networks: [solaris-net]
+    healthcheck:
+      # Anonymous access is disabled, so check that the listener accepts TCP connections.
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 1883"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+
+  homeassistant:
+    image: ghcr.io/home-assistant/home-assistant:2026.11.2
+    container_name: solaris-homeassistant
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "${HA_PORT:-8123}:8123"
+    volumes:
+      - ./homeassistant/config:/config
+      - ../ha/packages:/config/packages:ro
+    networks: [solaris-net]
+    depends_on:
+      mosquitto:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8123/manifest.json', timeout=3)\""]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 60s
+
+networks:
+  solaris-net:
+    name: solaris-net
+    driver: bridge
