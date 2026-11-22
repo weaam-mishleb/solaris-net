@@ -1,0 +1,415 @@
+#include "solaris/frame.h"
+
+#include <string.h>
+
+namespace solaris {
+namespace proto {
+
+namespace {
+
+// Little-endian writer that refuses to overflow.
+class Writer {
+ public:
+  Writer(uint8_t* buf, size_t cap) : buf_(buf), cap_(cap), pos_(0), ok_(true) {}
+  void u8(uint8_t v) {
+    if (room(1)) buf_[pos_++] = v;
+  }
+  void u16(uint16_t v) {
+    u8((uint8_t)(v & 0xFF));
+    u8((uint8_t)(v >> 8));
+  }
+  void u32(uint32_t v) {
+    for (int i = 0; i < 4; i++) u8((uint8_t)(v >> (8 * i)));
+  }
+  void bytes(const uint8_t* src, size_t n) {
+    if (!room(n)) return;
+    memcpy(buf_ + pos_, src, n);
+    pos_ += n;
+  }
+  bool ok() const { return ok_; }
+  size_t size() const { return pos_; }
+
+ private:
+  bool room(size_t n) {
+    if (!ok_ || pos_ + n > cap_) ok_ = false;
+    return ok_;
+  }
+  uint8_t* buf_;
+  size_t cap_;
+  size_t pos_;
+  bool ok_;
+};
+
+class Reader {
+ public:
+  Reader(const uint8_t* buf, size_t len) : buf_(buf), len_(len), pos_(0) {}
+  uint8_t u8() { return pos_ < len_ ? buf_[pos_++] : 0; }
+  uint16_t u16() {
+    uint16_t lo = u8();
+    return (uint16_t)(lo | ((uint16_t)u8() << 8));
+  }
+  uint32_t u32() {
+    uint32_t v = 0;
+    for (int i = 0; i < 4; i++) v |= (uint32_t)u8() << (8 * i);
+    return v;
+  }
+  void bytes(uint8_t* dst, size_t n) {
+    memcpy(dst, buf_ + pos_, n);
+    pos_ += n;
+  }
+  size_t remaining() const { return len_ - pos_; }
+
+ private:
+  const uint8_t* buf_;
+  size_t len_;
+  size_t pos_;
+};
+
+// Fixed body sizes; -1 = variable (checked per type).
+int fixedBodySize(uint8_t t) {
+  switch (t) {
+    case MSG_DEVICE_STATUS: return 10;
+    case MSG_BATTERY_STATUS: return 4;
+    case MSG_HEARTBEAT: return 0;
+    case MSG_ERROR: return 6;
+    case MSG_NETWORK_STATUS: return 8;
+    default: return -1;
+  }
+}
+
+const SensorTypeInfo kSensorTypes[] = {
+    {0x01, "temperature", "C", -2, -40.0, 85.0},
+    {0x02, "humidity", "%RH", -2, 0.0, 100.0},
+    {0x03, "pressure", "hPa", -2, 300.0, 1100.0},
+    {0x04, "illuminance", "lx", 0, 0.0, 120000.0},
+    {0x05, "soil_moisture", "%", -1, 0.0, 100.0},
+    {0x06, "voltage", "V", -3, 0.0, 30.0},
+};
+
+bool tlvWellFormed(const uint8_t* tlv, size_t len) {
+  size_t i = 0;
+  while (i < len) {
+    if (i + 2 > len) return false;
+    size_t item_len = tlv[i + 1];
+    if (i + 2 + item_len > len) return false;
+    i += 2 + item_len;
+  }
+  return true;
+}
+
+}  // namespace
+
+const SensorTypeInfo* sensorTypeInfo(uint8_t code) {
+  for (size_t i = 0; i < sizeof(kSensorTypes) / sizeof(kSensorTypes[0]); i++) {
+    if (kSensorTypes[i].code == code) return &kSensorTypes[i];
+  }
+  return 0;
+}
+
+uint8_t defaultPriority(uint8_t t) {
+  switch (t) {
+    case MSG_ERROR: return 0;
+    case MSG_CONFIG_UPDATE:
+    case MSG_COMMAND:
+    case MSG_ACK: return 1;
+    case MSG_HEARTBEAT:
+    case MSG_NETWORK_STATUS: return 3;
+    default: return 2;
+  }
+}
+
+bool defaultAck(uint8_t t) { return t == MSG_CONFIG_UPDATE || t == MSG_COMMAND || t == MSG_ERROR; }
+
+bool requiresAuth(uint8_t t) { return t == MSG_CONFIG_UPDATE || t == MSG_COMMAND; }
+
+uint16_t defaultAckPolicy() {
+  uint16_t mask = 0;
+  for (uint8_t t = 1; t <= kMaxMsgType; t++) {
+    if (defaultAck(t)) mask |= (uint16_t)(1u << t);
+  }
+  return mask;
+}
+
+bool isUplinkType(uint8_t t) {
+  return t == MSG_SENSOR_DATA || t == MSG_DEVICE_STATUS || t == MSG_BATTERY_STATUS || t == MSG_HEARTBEAT ||
+         t == MSG_NETWORK_STATUS;
+}
+
+void initFrame(Frame& f, MsgType type) {
+  memset(&f, 0, sizeof(f));
+  f.header.version = kVersion;
+  f.header.msg_type = (uint8_t)type;
+  f.header.priority = defaultPriority(type);
+  f.header.ack_req = defaultAck(type);
+  f.header.auth = requiresAuth(type);
+}
+
+int encode(const Frame& f, uint8_t* out, size_t out_cap) {
+  const Header& h = f.header;
+  if (h.msg_type < 1 || h.msg_type > kMaxMsgType) return ERR_UNKNOWN_TYPE;
+  if (h.priority > 3) return ERR_FIELD_RANGE;
+  if (requiresAuth(h.msg_type) && !h.auth) return ERR_AUTH_REQUIRED;
+  if (out_cap > kMaxFrameSize) out_cap = kMaxFrameSize;
+
+  // Build into a full-size scratch buffer so "too large" and "caller's buffer
+  // too small" are reported separately.
+  uint8_t scratch[kMaxFrameSize + 64];
+  Writer w(scratch, sizeof(scratch));
+  w.u8((uint8_t)((kVersion << kVersionShift) | (h.ack_req ? kFlagAckReq : 0) | (h.auth ? kFlagAuth : 0) |
+                 (h.priority & kPriorityMask)));
+  w.u8(h.msg_type);
+  w.u32(h.device_id);
+  w.u16(h.msg_id);
+  w.u16(h.epoch);
+  w.u16(h.seq);
+  w.u32(h.timestamp);
+  w.u8(h.status);
+  w.u16(h.battery_mv);
+  w.bytes(h.fw_ver, 3);
+
+  switch (h.msg_type) {
+    case MSG_SENSOR_DATA: {
+      const SensorData& b = f.body.sensor;
+      if (b.count > kMaxSensorRecords) return ERR_FIELD_RANGE;
+      w.u8(b.count);
+      for (uint8_t i = 0; i < b.count; i++) {
+        w.u8(b.records[i].sensor_id);
+        w.u8(b.records[i].sensor_type);
+        w.u32((uint32_t)b.records[i].value);
+      }
+      break;
+    }
+    case MSG_DEVICE_STATUS:
+      w.u8(f.body.device.reset_reason);
+      w.u32(f.body.device.uptime_s);
+      w.u32(f.body.device.free_heap);
+      w.u8(f.body.device.state);
+      break;
+    case MSG_BATTERY_STATUS:
+      if (f.body.battery.pct > 100) return ERR_FIELD_RANGE;
+      w.u8(f.body.battery.pct);
+      w.u8(f.body.battery.charging);
+      w.u16(f.body.battery.solar_mv);
+      break;
+    case MSG_HEARTBEAT:
+      break;
+    case MSG_CONFIG_UPDATE: {
+      const ConfigUpdate& b = f.body.config;
+      if (b.tlv_len > sizeof(b.tlv) || !tlvWellFormed(b.tlv, b.tlv_len)) return ERR_FIELD_RANGE;
+      w.u16(b.config_version);
+      w.bytes(b.tlv, b.tlv_len);
+      break;
+    }
+    case MSG_COMMAND: {
+      const Command& b = f.body.command;
+      if (b.params_len > sizeof(b.params)) return ERR_FIELD_RANGE;
+      w.u16(b.cmd_id);
+      w.u32(b.gw_seq);
+      w.u8(b.cmd);
+      w.bytes(b.params, b.params_len);
+      break;
+    }
+    case MSG_ACK: {
+      const Ack& b = f.body.ack;
+      if (b.embedded_len > 0 && (!b.has_gw_time || b.embedded_len < kHeaderSize)) return ERR_FIELD_RANGE;
+      if (b.embedded_len > sizeof(b.embedded)) return ERR_FIELD_RANGE;
+      w.u16(b.acked_msg_id);
+      w.u8(b.result);
+      if (b.has_gw_time) w.u32(b.gw_time);
+      w.bytes(b.embedded, b.embedded_len);
+      break;
+    }
+    case MSG_ERROR:
+      w.u16(f.body.error.ref_msg_id);
+      w.u16(f.body.error.code);
+      w.u16(f.body.error.detail);
+      break;
+    case MSG_NETWORK_STATUS: {
+      const NetworkStatus& b = f.body.network;
+      w.u8(b.hops);
+      w.u8((uint8_t)b.rssi);
+      w.u8((uint8_t)b.snr_q4);
+      w.u8(b.neighbor_count);
+      w.u16(b.tx_retries);
+      w.u16(b.tx_drops);
+      break;
+    }
+  }
+  if (h.auth) w.bytes(f.auth_tag, kAuthTagSize);
+
+  if (!w.ok() || w.size() > kMaxFrameSize) return ERR_TOO_LARGE;
+  if (w.size() > out_cap) return ERR_BUFFER_TOO_SMALL;
+  memcpy(out, scratch, w.size());
+  return (int)w.size();
+}
+
+Result decode(const uint8_t* in, size_t len, Frame& f) {
+  memset(&f, 0, sizeof(f));
+  if (len < kHeaderSize) return ERR_TRUNCATED;
+  if (len > kMaxFrameSize) return ERR_TOO_LARGE;
+
+  Reader r(in, len);
+  Header& h = f.header;
+  uint8_t vf = r.u8();
+  h.version = (uint8_t)(vf >> kVersionShift);
+  if (h.version != kVersion) return ERR_BAD_VERSION;
+  h.ack_req = (vf & kFlagAckReq) != 0;
+  h.auth = (vf & kFlagAuth) != 0;
+  h.priority = (uint8_t)(vf & kPriorityMask);
+  h.msg_type = r.u8();
+  if (h.msg_type < 1 || h.msg_type > kMaxMsgType) return ERR_UNKNOWN_TYPE;
+  h.device_id = r.u32();
+  h.msg_id = r.u16();
+  h.epoch = r.u16();
+  h.seq = r.u16();
+  h.timestamp = r.u32();
+  h.status = r.u8();
+  h.battery_mv = r.u16();
+  r.bytes(h.fw_ver, 3);
+
+  size_t tag = h.auth ? kAuthTagSize : 0;
+  if (len < kHeaderSize + tag) return ERR_TRUNCATED;
+  size_t body_len = len - kHeaderSize - tag;
+  if (requiresAuth(h.msg_type) && !h.auth) return ERR_AUTH_REQUIRED;
+
+  int fixed = fixedBodySize(h.msg_type);
+  if (fixed >= 0 && body_len != (size_t)fixed) return ERR_BAD_LENGTH;
+
+  switch (h.msg_type) {
+    case MSG_SENSOR_DATA: {
+      SensorData& b = f.body.sensor;
+      if (body_len < 1) return ERR_BAD_LENGTH;
+      b.count = r.u8();
+      if (b.count > kMaxSensorRecords) return ERR_FIELD_RANGE;
+      if (body_len != 1 + 6u * b.count) return ERR_BAD_LENGTH;
+      for (uint8_t i = 0; i < b.count; i++) {
+        b.records[i].sensor_id = r.u8();
+        b.records[i].sensor_type = r.u8();
+        b.records[i].value = (int32_t)r.u32();
+      }
+      break;
+    }
+    case MSG_DEVICE_STATUS:
+      f.body.device.reset_reason = r.u8();
+      f.body.device.uptime_s = r.u32();
+      f.body.device.free_heap = r.u32();
+      f.body.device.state = r.u8();
+      break;
+    case MSG_BATTERY_STATUS:
+      f.body.battery.pct = r.u8();
+      f.body.battery.charging = r.u8();
+      f.body.battery.solar_mv = r.u16();
+      if (f.body.battery.pct > 100) return ERR_FIELD_RANGE;
+      break;
+    case MSG_HEARTBEAT:
+      break;
+    case MSG_CONFIG_UPDATE: {
+      ConfigUpdate& b = f.body.config;
+      if (body_len < 2) return ERR_BAD_LENGTH;
+      b.config_version = r.u16();
+      b.tlv_len = (uint8_t)(body_len - 2);
+      r.bytes(b.tlv, b.tlv_len);
+      if (!tlvWellFormed(b.tlv, b.tlv_len)) return ERR_BAD_LENGTH;
+      break;
+    }
+    case MSG_COMMAND: {
+      Command& b = f.body.command;
+      if (body_len < 7) return ERR_BAD_LENGTH;
+      b.cmd_id = r.u16();
+      b.gw_seq = r.u32();
+      b.cmd = r.u8();
+      b.params_len = (uint8_t)(body_len - 7);
+      r.bytes(b.params, b.params_len);
+      break;
+    }
+    case MSG_ACK: {
+      // 3 bytes: node->Gateway. 7+: Gateway->node with gw_time, then an optional
+      // embedded frame (see the contract's open question on this layout).
+      Ack& b = f.body.ack;
+      if (body_len != 3 && body_len < 7) return ERR_BAD_LENGTH;
+      b.acked_msg_id = r.u16();
+      b.result = r.u8();
+      if (body_len >= 7) {
+        b.has_gw_time = true;
+        b.gw_time = r.u32();
+        b.embedded_len = (uint8_t)(body_len - 7);
+        if (b.embedded_len > 0 && b.embedded_len < kHeaderSize) return ERR_BAD_LENGTH;
+        r.bytes(b.embedded, b.embedded_len);
+      }
+      break;
+    }
+    case MSG_ERROR:
+      f.body.error.ref_msg_id = r.u16();
+      f.body.error.code = r.u16();
+      f.body.error.detail = r.u16();
+      break;
+    case MSG_NETWORK_STATUS: {
+      NetworkStatus& b = f.body.network;
+      b.hops = r.u8();
+      b.rssi = (int8_t)r.u8();
+      b.snr_q4 = (int8_t)r.u8();
+      b.neighbor_count = r.u8();
+      b.tx_retries = r.u16();
+      b.tx_drops = r.u16();
+      break;
+    }
+  }
+  if (h.auth) r.bytes(f.auth_tag, kAuthTagSize);
+  return OK;
+}
+
+bool nextConfigItem(const ConfigUpdate& cfg, size_t& offset, ConfigItem& item) {
+  if (offset + 2 > cfg.tlv_len) return false;
+  item.tag = cfg.tlv[offset];
+  item.len = cfg.tlv[offset + 1];
+  if (offset + 2 + item.len > cfg.tlv_len) return false;
+  item.value = &cfg.tlv[offset + 2];
+  offset += 2 + item.len;
+  return true;
+}
+
+bool addConfigItem(ConfigUpdate& cfg, uint8_t tag, const void* value, uint8_t len) {
+  if ((size_t)cfg.tlv_len + 2 + len > sizeof(cfg.tlv)) return false;
+  cfg.tlv[cfg.tlv_len] = tag;
+  cfg.tlv[cfg.tlv_len + 1] = len;
+  memcpy(&cfg.tlv[cfg.tlv_len + 2], value, len);  // values are little-endian on the wire
+  cfg.tlv_len = (uint8_t)(cfg.tlv_len + 2 + len);
+  return true;
+}
+
+const char* msgTypeName(uint8_t t) {
+  switch (t) {
+    case MSG_SENSOR_DATA: return "SENSOR_DATA";
+    case MSG_DEVICE_STATUS: return "DEVICE_STATUS";
+    case MSG_BATTERY_STATUS: return "BATTERY_STATUS";
+    case MSG_HEARTBEAT: return "HEARTBEAT";
+    case MSG_CONFIG_UPDATE: return "CONFIG_UPDATE";
+    case MSG_COMMAND: return "COMMAND";
+    case MSG_ACK: return "ACK";
+    case MSG_ERROR: return "ERROR";
+    case MSG_NETWORK_STATUS: return "NETWORK_STATUS";
+    default: return "UNKNOWN";
+  }
+}
+
+const char* resultName(int r) {
+  switch (r) {
+    case OK: return "ok";
+    case ERR_BUFFER_TOO_SMALL: return "buffer_too_small";
+    case ERR_TRUNCATED: return "truncated";
+    case ERR_TOO_LARGE: return "too_large";
+    case ERR_BAD_VERSION: return "bad_version";
+    case ERR_UNKNOWN_TYPE: return "unknown_type";
+    case ERR_BAD_LENGTH: return "bad_length";
+    case ERR_FIELD_RANGE: return "field_range";
+    case ERR_AUTH_REQUIRED: return "auth_required";
+    default: return r > 0 ? "ok" : "unknown_error";
+  }
+}
+
+uint16_t errorCodeFor(Result r) {
+  return (r == ERR_BAD_VERSION || r == ERR_UNKNOWN_TYPE) ? E_UNSUPPORTED : E_MALFORMED;
+}
+
+}  // namespace proto
+}  // namespace solaris

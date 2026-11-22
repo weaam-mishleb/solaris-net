@@ -1,0 +1,11 @@
+{
+  "name": "solaris_protocol",
+  "version": "0.1.0",
+  "description": "Solaris Net application frame codec (protocol v1). No Arduino or heap dependencies.",
+  "frameworks": "*",
+  "platforms": "*",
+  "build": {
+    "includeDir": "include",
+    "srcDir": "src"
+  }
+}

@@ -107,3 +107,20 @@ info = device_id || gateway_device_id, L = 32)`.
 Protocol version in `ver_flags`. Additive changes (new types, new TLV tags, new sensor
 types) keep v1. Any change to header layout or existing field semantics → v2, with Gateway
 supporting v1+v2 during migration.
+
+## Open questions
+
+Recorded under constitution I by the implementer of `firmware/lib/solaris_protocol`. Code follows the
+contract above until each item is agreed by the reviewers (Oshri, Weaam, Yair).
+
+| ID | Owner · date | Finding | Proposed change |
+|---|---|---|---|
+| OQ-1 | Weaam · 2026-11-22 | **Max frame size, measured** against MeshCore source (commit `75b04ef`): a Solaris frame can be at most **165 B** inside a channel `GRP_DATA` packet (184 − 1 channel hash − 15 padding − 3 data-type/length) and **167 B** inside a peer datagram. "~184 B" above is too high. | Set max frame = 165 B. Then SENSOR_DATA holds at most 23 records, or 22 with an auth tag. Implemented as `kMaxFrameSize`. |
+| OQ-2 | Weaam · 2026-11-22 | **Cipher mode, for Yair.** MeshCore encrypts with AES-128 in **ECB** mode with zero padding (`Utils::encrypt`), not CBC as research R3 says. The MAC is HMAC-SHA256 truncated to 2 bytes, as R3 says. | Correct R3. Since ECB maps equal 16-byte blocks to equal ciphertext, the security design should not rely on MeshCore for confidentiality of repeated content. The 8-byte app auth tag decision stands. |
+| OQ-3 | Weaam · 2026-11-22 | **Location.** `contracts/mqtt-v0.1.md` has a `location` message (lat/lon), but no frame type carries a position. | Add `0x0A LOCATION`: `lat_e7:i32, lon_e7:i32, alt_m:i16, satellites:u8` (11 B), node→gw, priority 3, no ACK. Additive, so v1 stays. **Not implemented until agreed.** |
+| OQ-4 | Weaam · 2026-11-22 | **Phase B transport.** "MeshCore encrypted datagram between a node and the Gateway" (peer datagrams, research R2/R4) needs per-node identities and onboarding, which are not built yet. | Phase B uses MeshCore `GRP_DATA` on one private channel (data-type `0xFF53`, MeshCore test range), flooded. Phase C moves to peer datagrams + direct routing. Only `MeshCoreComm` changes, see mesh-comm-api.md §8. |
+| OQ-5 | Weaam · 2026-11-22 | **ACK body length rules.** The body is "`acked_msg_id, result, gw_time (gw→node only)` + optional embedded frame", but the receiver cannot tell the cases apart without a rule. | Decide by length: exactly 3 B = node→gw; ≥ 7 B = gw→node with `gw_time`, and any bytes after it are one complete embedded frame (≥ 22 B). 4–6 B, or 1–21 trailing bytes = malformed. Implemented this way. |
+| OQ-6 | Weaam · 2026-11-22 | **Truncation of variable bodies.** CONFIG_UPDATE, COMMAND and ACK have no length field, so a frame cut short can still parse (rule 5 cannot catch it). | Accept: CONFIG_UPDATE and COMMAND always carry the auth tag, which fails on truncation, and an embedded frame carries its own tag. Telemetry types are fixed-size or counted and do catch it. |
+| OQ-7 | Weaam · 2026-11-22 | **Retry semantics.** Rule 3 rejects a repeated `(epoch, seq)`, so a retry cannot reuse `seq`. | State it explicitly: a retry keeps `msg_id` and takes a new `seq`. Receivers de-duplicate retries by `msg_id`. Implemented (mesh-comm-api.md §4). |
+| OQ-8 | Weaam · 2026-11-22 | **Framework version (research R1 / T002).** R1 picks Arduino-ESP32 3.x, but MeshCore builds its ESP32-S3 boards (T-Beam Supreme included) on `platformio/espressif32 6.11.0`, which is Arduino-ESP32 2.0.x. Its only 3.x build (ESP32-C6) is marked experimental. | Use espressif32 6.11.0 (Arduino 2.0.x) to match MeshCore, and revisit when MeshCore moves. `firmware/platformio.ini` pins it. |
+| OQ-9 | Weaam · 2026-11-22 | **Radio (OD-1).** The team's boards are LilyGO T-Beam Supreme, **433 MHz** version. MeshCore has no 433 MHz preset. | Test radio settings: 433.875 MHz, BW 62.5 kHz, SF8, CR 4/5, 10 dBm, until the allowed power and duty cycle for 433.05–434.79 MHz in Israel are confirmed. |

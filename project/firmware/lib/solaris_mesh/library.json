@@ -1,0 +1,14 @@
+{
+  "name": "solaris_mesh",
+  "version": "0.1.0",
+  "description": "Solaris Net Mesh Comm API: reliability over MeshCore group data, plus an in-memory mock mesh.",
+  "frameworks": "*",
+  "platforms": "*",
+  "dependencies": {
+    "solaris_protocol": "*"
+  },
+  "build": {
+    "includeDir": "include",
+    "srcDir": "src"
+  }
+}
