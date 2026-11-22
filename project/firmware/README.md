@@ -11,6 +11,7 @@ the Mesh layer's two-board test firmware. The `edge` and `gateway` envs (Oshri, 
 | `test/native/` | Unity tests, run on the PC | per library |
 | `test/vectors/frames.json` | Golden frames shared with `tools/solaris_proto` | contract reviewers |
 | `boards/` | T-Beam Supreme board file, copied from MeshCore | Weaam |
+| `lib/ed25519/` | Unmodified copy from MeshCore (zlib license); PlatformIO can't reach it inside the MeshCore dependency | Weaam |
 
 ## Run the tests (no boards)
 
