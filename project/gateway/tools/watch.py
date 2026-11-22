@@ -12,16 +12,16 @@ Each message is marked:
 Usage (from project/):
     python gateway/tools/watch.py                        # solaris/#, localhost:1883
     python gateway/tools/watch.py --topic "homeassistant/#"
-    python gateway/tools/watch.py --user homeassistant --password ...
+    python gateway/tools/watch.py --user observer --password ...
 
-Credentials: --user/--password, or env SOLARIS_WATCH_USER / SOLARIS_WATCH_PASSWORD.
+Credentials: --user/--password, or env MQTT_OBSERVER_USER / MQTT_OBSERVER_PASSWORD
+(the names docker/README.md uses for docker/.mqtt-credentials).
 Broker: --host/--port, or env SOLARIS_MQTT_HOST / SOLARIS_MQTT_PORT (same as the
 simulator). With no credentials it connects anonymously, which works on a local
 Mosquitto that allows it and is refused by the team Docker stack.
 
-Note: the v0.1 broker ACL has no read-only user. "publisher" may not subscribe,
-so against the team stack this tool needs the "homeassistant" credentials for
-now. See gateway/README.md, open question G1.
+Against the team stack, use the read-only "observer" user. "publisher" may not
+subscribe, and "homeassistant" is Home Assistant's own account.
 
 Stop with Ctrl+C.
 """
@@ -43,8 +43,8 @@ def parse_args():
                     help=f"topic filter to watch (default {DEFAULT_TOPIC})")
     ap.add_argument("--host", default=os.getenv("SOLARIS_MQTT_HOST", "localhost"))
     ap.add_argument("--port", type=int, default=int(os.getenv("SOLARIS_MQTT_PORT", "1883")))
-    ap.add_argument("--user", default=os.getenv("SOLARIS_WATCH_USER"))
-    ap.add_argument("--password", default=os.getenv("SOLARIS_WATCH_PASSWORD"))
+    ap.add_argument("--user", default=os.getenv("MQTT_OBSERVER_USER"))
+    ap.add_argument("--password", default=os.getenv("MQTT_OBSERVER_PASSWORD"))
     return ap.parse_args()
 
 
