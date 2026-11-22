@@ -1,6 +1,9 @@
 # Solaris Net MQTT Contract v0.1
 
-**Status**: DRAFT for sign-off (see §8).
+**Status**: DRAFT for sign-off (see §8). This file is the normative MQTT contract; it supersedes
+`specs/001-sensor-mesh-network/contracts/mqtt-topics.md`.
+**Amended 2026-11-22**: reserved fields `gw_received_at` and `timestamp_source` (§5.5), from
+the Gateway review (Yair), agreed with Ron.
 **Author**: Ron Perelman (Data & HA) · **Reviewers**: Yair Cohen (Gateway & Security), Oshri
 Zalman (Edge Node), Weaam Mishleb (Mesh)
 **Machine-checkable form**: `contracts/schemas/mqtt-v0.1.schema.json` · examples
@@ -133,6 +136,8 @@ Example config (`battery_voltage` for `node-01`):
    | `rssi` | integer, dBm | last-hop signal strength (Gateway-measured) |
    | `snr` | number, dB | last-hop signal-to-noise ratio |
    | `fw_ver` | string `M.m.p` | node firmware version |
+   | `gw_received_at` | string, same format as `timestamp` | when the Gateway received the frame from the mesh (Mesh Comm API `RxInfo`). Set by the Gateway only. Expected to be at or after `timestamp`; an earlier value means the clocks disagree, and consumers MUST NOT reject the message for it |
+   | `timestamp_source` | `"node"` or `"gateway"` | which clock set `timestamp`. Absent means `"node"`. The Gateway sends `"gateway"` when the node's timestamp is 0 (unknown) or its `clock_unsynced` status bit is set; `timestamp` is then the Gateway receive time. The Gateway MUST NOT replace a node timestamp without this flag |
 
 6. **Reserved topics.** Nothing may publish on these in v0.1, and the broker ACL blocks them:
 
