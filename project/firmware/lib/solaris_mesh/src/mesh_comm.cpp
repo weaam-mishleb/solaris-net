@@ -1,0 +1,309 @@
+#include "solaris/mesh_comm.h"
+
+#include <string.h>
+
+namespace solaris {
+
+using namespace proto;
+
+namespace {
+// Wrap-safe "now is at or after `at`" for millisecond timestamps.
+inline bool reached(uint32_t now, uint32_t at) { return (int32_t)(now - at) >= 0; }
+const uint32_t kGatewayReplayKey = 0;  // a node tracks one sender: the Gateway
+}  // namespace
+
+MeshCommBase::MeshCommBase(uint32_t device_id, const MeshConfig& cfg)
+    : device_id_(device_id),
+      cfg_(cfg),
+      recent_next_(0),
+      next_msg_id_(0),
+      msg_id_initialized_(false),
+      epoch_(0),
+      seq_(0),
+      status_(0),
+      battery_mv_(0) {
+  memset(&stats_, 0, sizeof(stats_));
+  memset(pending_, 0, sizeof(pending_));
+  memset(recent_, 0, sizeof(recent_));
+  memset(fw_ver_, 0, sizeof(fw_ver_));
+}
+
+void MeshCommBase::setNodeState(uint8_t status, uint16_t battery_mv) {
+  status_ = status;
+  battery_mv_ = battery_mv;
+}
+
+void MeshCommBase::setFirmwareVersion(uint8_t major, uint8_t minor, uint8_t patch) {
+  fw_ver_[0] = major;
+  fw_ver_[1] = minor;
+  fw_ver_[2] = patch;
+}
+
+void MeshCommBase::setSequence(uint16_t epoch, uint16_t seq) {
+  epoch_ = epoch;
+  seq_ = seq;
+}
+
+uint16_t MeshCommBase::takeSeq() {
+  uint16_t s = seq_++;
+  if (seq_ == 0) {
+    // seq is per epoch and must keep growing; a wrap starts a new epoch.
+    epoch_++;
+    onEpochAdvanced(epoch_);
+  }
+  return s;
+}
+
+size_t MeshCommBase::pendingCount() const {
+  size_t n = 0;
+  for (size_t i = 0; i < kMaxPending; i++) n += pending_[i].used ? 1 : 0;
+  return n;
+}
+
+uint32_t MeshCommBase::retryDelay(uint8_t attempt) {
+  uint8_t shift = attempt > 0 ? (uint8_t)(attempt - 1) : 0;
+  if (shift > 2) shift = 2;
+  return (cfg_.ack_timeout_ms << shift) + randomUpTo(cfg_.max_jitter_ms);
+}
+
+// Every transmission, first or retry, gets its own seq and timestamp; the
+// msg_id stays the same so the receiver can tell it is the same message.
+int MeshCommBase::encodeForWire(Frame& f, uint8_t* out) {
+  f.header.epoch = epoch_;
+  f.header.seq = takeSeq();
+  f.header.timestamp = unixTimeNow();
+  int len = encode(f, out, kMaxFrameSize);
+  if (len < 0) return len;
+  if (f.header.auth) {
+    if (!computeAuthTag(out, (size_t)len - kAuthTagSize, out + len - kAuthTagSize)) return ERR_AUTH_REQUIRED;
+  }
+  return len;
+}
+
+int32_t MeshCommBase::send(Frame& frame, const SendOptions& opts) {
+  Header& h = frame.header;
+  uint8_t type = h.msg_type;
+  if (type < 1 || type > kMaxMsgType) return ERR_UNKNOWN_TYPE;
+
+  h.version = kVersion;
+  if (cfg_.role == ROLE_NODE) h.device_id = device_id_;  // a Gateway sets the target itself
+  h.status = status_;
+  h.battery_mv = battery_mv_;
+  memcpy(h.fw_ver, fw_ver_, 3);
+  if (requiresAuth(type)) h.auth = true;
+  h.priority = opts.priority >= 0 ? (uint8_t)opts.priority : defaultPriority(type);
+  bool by_policy = ((cfg_.ack_policy >> type) & 1u) != 0;
+  h.ack_req = type != MSG_ACK && (opts.ack >= 0 ? opts.ack == 1 : by_policy);
+
+  if (!msg_id_initialized_) {
+    // Random start, so msg_ids from before a reboot are not mistaken for retries.
+    next_msg_id_ = (uint16_t)randomUpTo(0xFFFF);
+    msg_id_initialized_ = true;
+  }
+  h.msg_id = next_msg_id_++;
+
+  Pending* slot = 0;
+  if (h.ack_req) {
+    for (size_t i = 0; i < kMaxPending && slot == 0; i++) {
+      if (!pending_[i].used) slot = &pending_[i];
+    }
+    if (slot == 0) return ERR_BUFFER_TOO_SMALL;  // too many sends waiting for an ACK
+  }
+
+  uint8_t buf[kMaxFrameSize];
+  int len = encodeForWire(frame, buf);
+  if (len < 0) {
+    stats_.tx_errors++;
+    return len;
+  }
+  uint32_t delay = h.priority <= 1 ? 0 : randomUpTo(cfg_.max_jitter_ms);
+  if (!transmit(buf, (size_t)len, delay)) {
+    stats_.tx_errors++;
+    return ERR_BUFFER_TOO_SMALL;
+  }
+  stats_.tx_frames++;
+
+  if (slot != 0) {
+    slot->used = true;
+    slot->attempt = 0;
+    slot->frame = frame;
+    slot->next_at = millisNow() + delay + retryDelay(1);
+  }
+  return h.msg_id;
+}
+
+void MeshCommBase::loop() {
+  uint32_t now = millisNow();
+  for (size_t i = 0; i < kMaxPending; i++) {
+    Pending& p = pending_[i];
+    if (!p.used || !reached(now, p.next_at)) continue;
+
+    if (p.attempt >= cfg_.retry_limit) {
+      p.used = false;
+      stats_.delivery_failures++;
+      if (delivery_handler_) delivery_handler_(p.frame.header.device_id, p.frame.header.msg_id, false);
+      continue;
+    }
+    p.attempt++;
+    uint8_t buf[kMaxFrameSize];
+    int len = encodeForWire(p.frame, buf);
+    if (len > 0 && transmit(buf, (size_t)len, 0)) {
+      stats_.tx_retries++;
+    } else {
+      stats_.tx_errors++;
+    }
+    p.next_at = now + retryDelay((uint8_t)(p.attempt + 1));
+  }
+}
+
+bool MeshCommBase::acceptsFromRole(const Header& h) const {
+  if (cfg_.role == ROLE_NODE) {
+    // Gateway->node frames carry the target's device_id.
+    return h.device_id == device_id_ && !isUplinkType(h.msg_type);
+  }
+  return h.device_id != device_id_ && h.msg_type != MSG_COMMAND && h.msg_type != MSG_CONFIG_UPDATE;
+}
+
+uint32_t MeshCommBase::replayKey(const Header& h) const {
+  return cfg_.role == ROLE_NODE ? kGatewayReplayKey : h.device_id;
+}
+
+bool MeshCommBase::checkAndRecordMsgId(uint32_t key, uint16_t msg_id) {
+  for (size_t i = 0; i < kRecentMsgIds; i++) {
+    if (recent_[i].used && recent_[i].key == key && recent_[i].msg_id == msg_id) return true;
+  }
+  recent_[recent_next_].used = true;
+  recent_[recent_next_].key = key;
+  recent_[recent_next_].msg_id = msg_id;
+  recent_next_ = (recent_next_ + 1) % kRecentMsgIds;
+  return false;
+}
+
+void MeshCommBase::sendAckFor(const Header& original) {
+  Frame ack;
+  initFrame(ack, MSG_ACK);
+  ack.body.ack.acked_msg_id = original.msg_id;
+  ack.body.ack.result = 0;
+  if (cfg_.role == ROLE_GATEWAY) {
+    ack.header.device_id = original.device_id;
+    ack.body.ack.has_gw_time = true;
+    ack.body.ack.gw_time = unixTimeNow();
+    ack.body.ack.embedded_len =
+        (uint8_t)takeQueuedDownlink(original.device_id, ack.body.ack.embedded, sizeof(ack.body.ack.embedded));
+  }
+  if (send(ack) >= 0) stats_.acks_sent++;
+}
+
+void MeshCommBase::handleAck(const Frame& f) {
+  stats_.acks_received++;
+  if (cfg_.role == ROLE_NODE && f.body.ack.has_gw_time && f.body.ack.gw_time != 0) {
+    onGatewayTime(f.body.ack.gw_time);
+  }
+  for (size_t i = 0; i < kMaxPending; i++) {
+    Pending& p = pending_[i];
+    if (!p.used || p.frame.header.msg_id != f.body.ack.acked_msg_id) continue;
+    if (cfg_.role == ROLE_GATEWAY && p.frame.header.device_id != f.header.device_id) continue;
+    p.used = false;
+    stats_.delivered++;
+    if (delivery_handler_) delivery_handler_(p.frame.header.device_id, p.frame.header.msg_id, true);
+    return;
+  }
+  // A late or repeated ACK for something already settled: nothing to do.
+}
+
+void MeshCommBase::handleIncoming(const uint8_t* data, size_t len, float rssi_dbm, float snr_db, uint8_t hops) {
+  Frame f;
+  if (decode(data, len, f) != OK) {
+    stats_.rx_malformed++;
+    return;
+  }
+  const Header& h = f.header;
+  stats_.last_rssi_dbm = rssi_dbm;
+  stats_.last_snr_db = snr_db;
+  stats_.last_hops = hops;
+
+  if (!acceptsFromRole(h)) {
+    stats_.rx_not_for_me++;
+    return;
+  }
+  // Rule 4 before rule 3, so a forged frame cannot move the replay window.
+  if (h.auth && !verifyAuthTag(data, len - kAuthTagSize, data + len - kAuthTagSize)) {
+    stats_.rx_auth_fail++;
+    return;
+  }
+
+  uint32_t key = replayKey(h);
+  uint32_t missing = 0;
+  ReplayWindow::Verdict v = replay_.check(key, h.epoch, h.seq, &missing);
+  if (v == ReplayWindow::LATE) {
+    stats_.rx_late++;
+    return;
+  }
+  if (v == ReplayWindow::DUPLICATE) {
+    stats_.rx_duplicates++;
+    if (h.ack_req) sendAckFor(h);
+    return;
+  }
+  // On a node the Gateway's counter also advances for frames sent to other
+  // nodes, so gaps only mean loss on the Gateway side.
+  if (cfg_.role == ROLE_GATEWAY) stats_.rx_missing += missing;
+
+  if (h.msg_type != MSG_ACK && checkAndRecordMsgId(key, h.msg_id)) {
+    // A retry of a message already delivered: our ACK was probably lost.
+    stats_.rx_duplicates++;
+    if (h.ack_req) sendAckFor(h);
+    return;
+  }
+  if (h.ack_req) sendAckFor(h);
+
+  if (h.msg_type == MSG_ACK) {
+    handleAck(f);
+    if (cfg_.role == ROLE_NODE && f.body.ack.embedded_len > 0) {
+      deliverEmbedded(f.body.ack.embedded, f.body.ack.embedded_len, rssi_dbm, snr_db, hops);
+    }
+    return;
+  }
+  deliver(f, rssi_dbm, snr_db, hops);
+}
+
+void MeshCommBase::deliver(const Frame& f, float rssi_dbm, float snr_db, uint8_t hops) {
+  stats_.rx_frames++;
+  if (!rx_handler_) return;
+  RxInfo info;
+  info.rssi_dbm = rssi_dbm;
+  info.snr_db = snr_db;
+  info.hops = hops;
+  info.rx_millis = millisNow();
+  info.rx_unix = unixTimeNow();
+  rx_handler_(f, info);
+}
+
+// A COMMAND / CONFIG_UPDATE piggybacked on the Gateway's ACK. It skips the
+// replay window: the Gateway encoded it earlier, so its seq is older than the
+// ACK's. The outer ACK already passed the window, the inner frame carries its
+// own auth tag, and commands carry gw_seq for the node's own replay check.
+void MeshCommBase::deliverEmbedded(const uint8_t* data, size_t len, float rssi_dbm, float snr_db, uint8_t hops) {
+  Frame inner;
+  if (decode(data, len, inner) != OK) {
+    stats_.rx_malformed++;
+    return;
+  }
+  const Header& h = inner.header;
+  if (h.device_id != device_id_ || (h.msg_type != MSG_COMMAND && h.msg_type != MSG_CONFIG_UPDATE)) {
+    stats_.rx_malformed++;
+    return;
+  }
+  if (!verifyAuthTag(data, len - kAuthTagSize, data + len - kAuthTagSize)) {
+    stats_.rx_auth_fail++;
+    return;
+  }
+  if (checkAndRecordMsgId(kGatewayReplayKey, h.msg_id)) {
+    stats_.rx_duplicates++;
+    if (h.ack_req) sendAckFor(h);
+    return;
+  }
+  if (h.ack_req) sendAckFor(h);
+  deliver(inner, rssi_dbm, snr_db, hops);
+}
+
+}  // namespace solaris

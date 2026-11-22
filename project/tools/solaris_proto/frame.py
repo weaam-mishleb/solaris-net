@@ -1,0 +1,208 @@
+"""Solaris Protocol v1 codec for Python: the mirror of firmware/lib/solaris_protocol.
+
+Contract: specs/001-sensor-mesh-network/contracts/binary-protocol.md.
+Golden vectors: firmware/test/vectors/frames.json (checked by tools/tests/test_proto_vectors.py).
+
+    python3 -m solaris_proto <hex>     # decode one frame (run from project/tools)
+"""
+
+from __future__ import annotations
+
+import struct
+
+VERSION = 1
+HEADER = struct.Struct("<BBIHHHIBH3s")  # ver_flags, msg_type, device_id, msg_id, epoch, seq, ts, status, batt, fw
+HEADER_SIZE = HEADER.size  # 22
+AUTH_TAG_SIZE = 8
+MAX_FRAME_SIZE = 165  # measured MeshCore limit, see the contract's open questions
+MAX_BODY_SIZE = MAX_FRAME_SIZE - HEADER_SIZE
+MAX_SENSOR_RECORDS = (MAX_BODY_SIZE - 1) // 6  # 23
+MESHCORE_DATA_TYPE = 0xFF53
+
+FLAG_ACK_REQ = 0x08
+FLAG_AUTH = 0x04
+PRIORITY_MASK = 0x03
+
+MSG_TYPES = {
+    0x01: "SENSOR_DATA",
+    0x02: "DEVICE_STATUS",
+    0x03: "BATTERY_STATUS",
+    0x04: "HEARTBEAT",
+    0x05: "CONFIG_UPDATE",
+    0x06: "COMMAND",
+    0x07: "ACK",
+    0x08: "ERROR",
+    0x09: "NETWORK_STATUS",
+}
+MSG_IDS = {name: code for code, name in MSG_TYPES.items()}
+AUTH_REQUIRED = {"CONFIG_UPDATE", "COMMAND"}
+DEFAULT_PRIORITY = {"ERROR": 0, "CONFIG_UPDATE": 1, "COMMAND": 1, "ACK": 1, "HEARTBEAT": 3, "NETWORK_STATUS": 3}
+DEFAULT_ACK = {"CONFIG_UPDATE", "COMMAND", "ERROR"}
+
+# code: (name, unit, scale exponent, valid min, valid max)
+SENSOR_TYPES = {
+    0x01: ("temperature", "C", -2, -40.0, 85.0),
+    0x02: ("humidity", "%RH", -2, 0.0, 100.0),
+    0x03: ("pressure", "hPa", -2, 300.0, 1100.0),
+    0x04: ("illuminance", "lx", 0, 0.0, 120000.0),
+    0x05: ("soil_moisture", "%", -1, 0.0, 100.0),
+    0x06: ("voltage", "V", -3, 0.0, 30.0),
+}
+SENSOR_READ_FAILURE = -(2**31)
+
+# Fixed-size bodies: field names + struct format.
+_FIXED = {
+    "DEVICE_STATUS": (("reset_reason", "uptime_s", "free_heap", "state"), "<BIIB"),
+    "BATTERY_STATUS": (("pct", "charging", "solar_mv"), "<BBH"),
+    "HEARTBEAT": ((), "<"),
+    "ERROR": (("ref_msg_id", "code", "detail"), "<HHH"),
+    "NETWORK_STATUS": (("hops", "rssi", "snr_q4", "neighbor_count", "tx_retries", "tx_drops"), "<BbbBHH"),
+}
+
+
+class ProtocolError(ValueError):
+    """`str(err)` is the reason, matching the C++ resultName()."""
+
+
+def _tlv_items(tlv: bytes) -> list[dict]:
+    items, i = [], 0
+    while i < len(tlv):
+        if i + 2 > len(tlv) or i + 2 + tlv[i + 1] > len(tlv):
+            raise ProtocolError("bad_length")
+        items.append({"tag": tlv[i], "value": tlv[i + 2:i + 2 + tlv[i + 1]].hex()})
+        i += 2 + tlv[i + 1]
+    return items
+
+
+def _sensor_value(sensor_type: int, raw: int):
+    info = SENSOR_TYPES.get(sensor_type)
+    if info is None or raw == SENSOR_READ_FAILURE:
+        return None
+    return float(f"{raw * 10 ** info[2]:.6g}")
+
+
+def decode(data: bytes) -> dict:
+    """Structural decode (validation rules 1 and 5), same checks and order as C++ decode()."""
+    if len(data) < HEADER_SIZE:
+        raise ProtocolError("truncated")
+    if len(data) > MAX_FRAME_SIZE:
+        raise ProtocolError("too_large")
+    vf, mtype, device_id, msg_id, epoch, seq, ts, status, batt, fw = HEADER.unpack_from(data, 0)
+    if vf >> 4 != VERSION:
+        raise ProtocolError("bad_version")
+    if mtype not in MSG_TYPES:
+        raise ProtocolError("unknown_type")
+    name = MSG_TYPES[mtype]
+    auth = bool(vf & FLAG_AUTH)
+    tag_len = AUTH_TAG_SIZE if auth else 0
+    if len(data) < HEADER_SIZE + tag_len:
+        raise ProtocolError("truncated")
+    if name in AUTH_REQUIRED and not auth:
+        raise ProtocolError("auth_required")
+    body = data[HEADER_SIZE:len(data) - tag_len]
+
+    frame = {
+        "type": name,
+        "device_id": f"{device_id:08x}",
+        "msg_id": msg_id,
+        "epoch": epoch,
+        "seq": seq,
+        "timestamp": ts,
+        "ack_req": bool(vf & FLAG_ACK_REQ),
+        "auth": auth,
+        "priority": vf & PRIORITY_MASK,
+        "status": status,
+        "battery_mv": batt,
+        "fw_ver": ".".join(str(b) for b in fw),
+    }
+
+    if name in _FIXED:
+        fields, fmt = _FIXED[name]
+        if len(body) != struct.calcsize(fmt):
+            raise ProtocolError("bad_length")
+        b = dict(zip(fields, struct.unpack(fmt, body)))
+        if name == "BATTERY_STATUS" and b["pct"] > 100:
+            raise ProtocolError("field_range")
+    elif name == "SENSOR_DATA":
+        if len(body) < 1:
+            raise ProtocolError("bad_length")
+        count = body[0]
+        if count > MAX_SENSOR_RECORDS:
+            raise ProtocolError("field_range")
+        if len(body) != 1 + 6 * count:
+            raise ProtocolError("bad_length")
+        records = []
+        for i in range(count):
+            sid, stype, raw = struct.unpack_from("<BBi", body, 1 + 6 * i)
+            info = SENSOR_TYPES.get(stype)
+            records.append({"sensor_id": sid, "sensor_type": stype, "name": info[0] if info else "custom",
+                            "raw": raw, "value": _sensor_value(stype, raw)})
+        b = {"records": records}
+    elif name == "CONFIG_UPDATE":
+        if len(body) < 2:
+            raise ProtocolError("bad_length")
+        b = {"config_version": struct.unpack_from("<H", body)[0], "items": _tlv_items(body[2:])}
+    elif name == "COMMAND":
+        if len(body) < 7:
+            raise ProtocolError("bad_length")
+        cmd_id, gw_seq, cmd = struct.unpack_from("<HIB", body)
+        b = {"cmd_id": cmd_id, "gw_seq": gw_seq, "cmd": cmd, "params": body[7:].hex()}
+    else:  # ACK
+        if len(body) != 3 and len(body) < 7:
+            raise ProtocolError("bad_length")
+        acked, result = struct.unpack_from("<HB", body)
+        b = {"acked_msg_id": acked, "result": result}
+        if len(body) >= 7:
+            embedded = body[7:]
+            if 0 < len(embedded) < HEADER_SIZE:
+                raise ProtocolError("bad_length")
+            b["gw_time"] = struct.unpack_from("<I", body, 3)[0]
+            b["embedded"] = embedded.hex()
+
+    frame["body"] = b
+    if auth:
+        frame["auth_tag"] = data[len(data) - AUTH_TAG_SIZE:].hex()
+    return frame
+
+
+def encode(frame: dict) -> bytes:
+    """Inverse of decode(): takes the same dict shape and returns the wire bytes."""
+    name = frame["type"]
+    if name not in MSG_IDS:
+        raise ProtocolError("unknown_type")
+    auth = frame.get("auth", name in AUTH_REQUIRED)
+    if name in AUTH_REQUIRED and not auth:
+        raise ProtocolError("auth_required")
+    vf = (VERSION << 4) | (FLAG_ACK_REQ if frame.get("ack_req", name in DEFAULT_ACK) else 0) \
+        | (FLAG_AUTH if auth else 0) | (frame.get("priority", DEFAULT_PRIORITY.get(name, 2)) & PRIORITY_MASK)
+    fw = bytes(int(x) for x in frame.get("fw_ver", "0.0.0").split("."))
+    out = bytearray(HEADER.pack(vf, MSG_IDS[name], int(frame["device_id"], 16), frame.get("msg_id", 0),
+                                frame.get("epoch", 0), frame.get("seq", 0), frame.get("timestamp", 0),
+                                frame.get("status", 0), frame.get("battery_mv", 0), fw))
+    b = frame.get("body", {})
+    if name in _FIXED:
+        fields, fmt = _FIXED[name]
+        out += struct.pack(fmt, *(b[f] for f in fields))
+    elif name == "SENSOR_DATA":
+        records = b["records"]
+        if len(records) > MAX_SENSOR_RECORDS:
+            raise ProtocolError("field_range")
+        out.append(len(records))
+        for r in records:
+            out += struct.pack("<BBi", r["sensor_id"], r["sensor_type"], r["raw"])
+    elif name == "CONFIG_UPDATE":
+        out += struct.pack("<H", b["config_version"])
+        for item in b["items"]:
+            value = bytes.fromhex(item["value"])
+            out += bytes([item["tag"], len(value)]) + value
+    elif name == "COMMAND":
+        out += struct.pack("<HIB", b["cmd_id"], b["gw_seq"], b["cmd"]) + bytes.fromhex(b.get("params", ""))
+    else:  # ACK
+        out += struct.pack("<HB", b["acked_msg_id"], b["result"])
+        if "gw_time" in b:
+            out += struct.pack("<I", b["gw_time"]) + bytes.fromhex(b.get("embedded", ""))
+    if auth:
+        out += bytes.fromhex(frame.get("auth_tag", "00" * AUTH_TAG_SIZE))
+    if len(out) > MAX_FRAME_SIZE:
+        raise ProtocolError("too_large")
+    return bytes(out)

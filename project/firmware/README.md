@@ -1,0 +1,79 @@
+# firmware/
+
+PlatformIO project for every ESP32-S3 role. Today it has the shared protocol and mesh libraries plus
+the Mesh layer's two-board test firmware. The `edge` and `gateway` envs (Oshri, Yair) get added here.
+
+| Path | What | Owner |
+|---|---|---|
+| `lib/solaris_protocol/` | Frame codec ([binary-protocol.md](../specs/001-sensor-mesh-network/contracts/binary-protocol.md)), replay window, JSON debug output. No Arduino, so it builds on the PC too. | Oshri, Weaam, Yair (contract reviewers) |
+| `lib/solaris_mesh/` | Mesh Comm API ([mesh-comm-api.md](../specs/001-sensor-mesh-network/contracts/mesh-comm-api.md)) + `MockMeshComm` | Weaam |
+| `src/mesh_test/` | Two-board test firmware: `MeshCoreComm` transport, node and sink roles | Weaam |
+| `test/native/` | Unity tests, run on the PC | per library |
+| `test/vectors/frames.json` | Golden frames shared with `tools/solaris_proto` | contract reviewers |
+| `boards/` | T-Beam Supreme board file, copied from MeshCore | Weaam |
+
+## Run the tests (no boards)
+
+```bash
+brew install platformio
+```
+
+```bash
+cd project/firmware && pio test -e native
+```
+
+Expect `31 test cases: 31 succeeded`.
+
+## Two-board test (Phase B)
+
+Hardware: 2 × LilyGO T-Beam Supreme, **433 MHz** version. **Screw on the antennas before powering a
+board.** Transmitting without one can damage the SX1262.
+
+1. Flash board A as the node and board B as the sink (one board plugged in at a time):
+
+```bash
+pio run -e mesh_test_node -t upload
+```
+
+```bash
+pio run -e mesh_test_sink -t upload
+```
+
+2. Watch the sink:
+
+```bash
+pio device monitor -e mesh_test_sink
+```
+
+3. Optional: give the sink the time, so its ACKs carry `gw_time` and the node's clock gets set. Type
+   `time ` followed by the current Unix time.
+
+What you should see:
+- a `boot` line on each board, with `"freq_mhz":433.875` and an `epoch` that grows by 1 on every reset;
+- on the sink, `rx` lines for `HEARTBEAT` (30 s), `BATTERY_STATUS` (60 s), `NETWORK_STATUS` (5 min);
+- on the node, `"event":"delivery",…,"ok":true` for each battery report, which means the ACK came back;
+- the OLED shows tx / ok / fail / rx / missing / duplicates and the last RSSI, SNR and hops.
+
+Serial commands: `id`, `status` (all counters as JSON), `send` (node: battery report now), `time <unix>`.
+
+## Relay (Phase C)
+
+Flash MeshCore's stock repeater firmware: env `T_Beam_S3_Supreme_SX1262_repeater` in a MeshCore checkout
+at commit `75b04ef`, or the MeshCore web flasher. Then in its serial console:
+
+```
+set radio 433.875,62.5,8,5
+set tx 10
+set name solaris-relay-1
+reboot
+```
+
+Place node and sink out of each other's range with the relay in between. `"hops":1` on the sink
+confirms the path.
+
+## Settings
+
+`src/mesh_test/solaris_config.h`. Each value can be overridden in a git-ignored `platformio.local.ini`.
+- Radio: 433.875 MHz, BW 62.5 kHz, SF8, CR 4/5, **10 dBm** until the legal limit is confirmed (OQ-9).
+- Channel key: the default is a public bench key. Phase B only, research R4 replaces it.
+- Report intervals: heartbeat 30 s, battery 60 s, network status 300 s, each +0–10 % random.

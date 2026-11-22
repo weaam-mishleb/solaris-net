@@ -1,0 +1,102 @@
+# Contract: Mesh Comm API
+
+**Between:** Edge ↔ Mesh, Mesh ↔ Gateway. **Owner:** Weaam Mishleb. **Reviewers:** Oshri, Weaam, Yair.
+**Status:** draft for review (2026-11-22). Fills `TODO(CONTRACT_FILES)` for "Mesh Comm API" in the constitution.
+
+**Single source:** `firmware/lib/solaris_mesh/include/solaris/mesh_comm.h`. **Mock:**
+`firmware/lib/solaris_mesh/include/solaris/mock_mesh.h` (`MockMeshBus`, `MockMeshComm`), which follows this
+contract exactly (constitution II). **Tests:** `firmware/test/native/test_mesh/`.
+
+Edge and Gateway code send and receive Solaris frames ([binary-protocol.md](binary-protocol.md)) **only**
+through this interface. They never call MeshCore directly.
+
+## 1. Interface
+
+```cpp
+namespace solaris {
+class MeshComm {
+  uint32_t deviceId() const;
+  int32_t  send(proto::Frame& frame, const SendOptions& opts = SendOptions()); // msg_id, or < 0 = proto::Result
+  void     onReceive(std::function<void(const proto::Frame&, const RxInfo&)>);
+  void     onDelivery(std::function<void(uint32_t device_id, uint16_t msg_id, bool delivered)>);
+  void     loop();                       // call from the main loop, as often as possible
+  const LinkStats& stats() const;
+};
+}
+```
+
+`MeshCommBase` implements the rules below once. Transports subclass it: `MeshCoreComm` (radio) and
+`MockMeshComm` (in memory).
+
+## 2. Roles
+
+| Role | Sends | Accepts |
+|---|---|---|
+| `ROLE_NODE` (Edge, relay) | uplink types, ACK, ERROR | ACK, ERROR, CONFIG_UPDATE, COMMAND whose `device_id` is its own |
+| `ROLE_GATEWAY` | ACK, ERROR, CONFIG_UPDATE, COMMAND (`device_id` = target) | everything except CONFIG_UPDATE/COMMAND, from any `device_id` but its own |
+
+## 3. What `send()` fills in
+
+| Field | Set by |
+|---|---|
+| `ver_flags.version` | always 1 |
+| `ver_flags.ack_req` | `SendOptions.ack`, otherwise `MeshConfig.ack_policy` bit `msg_type` (contract defaults). Never on ACK. |
+| `ver_flags.auth` | forced on for CONFIG_UPDATE and COMMAND; the caller may also set it on telemetry |
+| `ver_flags.priority` | `SendOptions.priority`, otherwise the contract default for the type |
+| `device_id` | the node's own ID (node). The Gateway sets the target itself. |
+| `msg_id` | next per-sender value, random start at boot. **Kept across retries.** |
+| `epoch`, `seq` | `seq` is new for **every transmission**, including retries. When `seq` wraps, `epoch` is incremented and `onEpochAdvanced()` lets the app persist it. Restore both after a reboot or deep sleep with `setSequence()`. |
+| `timestamp` | `unixTimeNow()`, 0 if the clock is not valid |
+| `status`, `battery_mv`, `fw_ver` | from `setNodeState()` / `setFirmwareVersion()` |
+
+`SendOptions::alert()` = ACK + priority 0. Use it for SENSOR_DATA that crossed a threshold.
+
+## 4. Reliability (per message class)
+
+1. **ACK.** A receiver ACKs every accepted frame that has `ack_req`. A Gateway ACK always carries `gw_time`.
+   It may also carry one queued COMMAND/CONFIG_UPDATE for that node (`takeQueuedDownlink()` hook).
+2. **Retries.** Without an ACK the sender retries `MeshConfig.retry_limit` times (default 3, TLV
+   `retry_limit`). It waits `ack_timeout_ms` (default 10 s), then 2× and 4× (cap), plus up to
+   `max_jitter_ms` (2 s) random each time. Then `onDelivery(…, false)`.
+3. **Same message, new transmission.** A retry keeps `msg_id` and gets a new `seq`. It passes the replay
+   window (rule 3), and MeshCore repeaters do not drop it as a copy of the first try.
+4. **Spreading.** Priority 2–3 sends wait a random 0–`max_jitter_ms`. Priority 0–1 and ACKs go immediately.
+5. **Hop limit / TTL** is MeshCore's: repeater `flood.max`, later TLV `ttl_hops` on Solaris relays.
+
+## 5. Receive pipeline (in this order)
+
+1. `decode()`. Failure → `rx_malformed`.
+2. Role filter (section 2). Failure → `rx_not_for_me`.
+3. **Rule 4:** if `auth`, `verifyAuthTag()`. Failure → `rx_auth_fail`. This runs before the replay check,
+   so a forged frame cannot move the window.
+4. **Rule 3:** replay window per sender (`ReplayWindow`). Equal `(epoch, seq)` → `rx_duplicates` (re-ACK).
+   Older → `rx_late`, dropped. Gaps in the same epoch → `rx_missing` (Gateway only).
+5. `msg_id` already delivered (a retry whose ACK was lost) → `rx_duplicates`, re-ACK, not delivered again.
+6. ACK if requested. Then ACKs settle a pending send (`onDelivery(…, true)`), and a node takes `gw_time`
+   (`onGatewayTime()`, research R6) and any embedded downlink frame.
+7. Everything else → `onReceive(frame, RxInfo)`. `RxInfo` carries RSSI, SNR, hops and the **local receive
+   time** (`rx_millis`, `rx_unix`) for latency measurement (constitution VI).
+
+Rule 2 (sender is approved / matches the MeshCore identity) needs per-node identities. It arrives with
+onboarding (research R4) in the Gateway layer.
+
+## 6. Hooks for other layers
+
+| Hook | Layer | Default |
+|---|---|---|
+| `computeAuthTag()` / `verifyAuthTag()` | Gateway & Security (T018, T076) | refuse: auth frames cannot be sent or accepted |
+| `takeQueuedDownlink(device_id, …)` | Gateway command queue (T087) | nothing queued |
+| `onEpochAdvanced(epoch)` | Edge sequence manager (T028) | no-op |
+| `onGatewayTime(unix)` | Edge timekeeping (R6) | no-op (`MeshCoreComm` sets the RTC) |
+
+## 7. Counters (`LinkStats`)
+
+`tx_frames, tx_retries, tx_errors, rx_frames, rx_duplicates, rx_missing, rx_late, rx_malformed,
+rx_auth_fail, rx_not_for_me, acks_sent, acks_received, delivered, delivery_failures`, plus last RSSI/SNR/hops.
+These feed the PDR, latency and recovery KPIs (constitution VIII).
+
+## 8. Transport (Phase B)
+
+`MeshCoreComm` sends each frame as MeshCore `PAYLOAD_TYPE_GRP_DATA` (data-type `0xFF53`) on one private
+channel, by flood. Changing to peer datagrams + direct routing (research R2) changes only `MeshCoreComm`,
+not this interface. See open question OQ-4 in binary-protocol.md.
