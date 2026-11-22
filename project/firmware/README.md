@@ -9,8 +9,8 @@ added here.
 | `lib/solaris_protocol/` | Frame codec ([binary-protocol.md](../specs/001-sensor-mesh-network/contracts/binary-protocol.md)), replay window, JSON debug output. No Arduino, so it builds on the PC too. | Oshri, Weaam, Yair (contract reviewers) |
 | `lib/solaris_mesh/` | Mesh Comm API ([mesh-comm-api.md](../specs/001-sensor-mesh-network/contracts/mesh-comm-api.md)) + `MockMeshComm` | Weaam |
 | `src/mesh_test/` | Two-board test firmware: `MeshCoreComm` transport, node and sink roles | Weaam |
-| `lib/solaris_edge/` | Edge logic without Arduino: node configuration (defaults and ranges from data-model.md) | Oshri |
-| `src/edge/` | Edge Node firmware, env `edge`. Skeleton: boot line and status, no radio or sleep yet | Oshri |
+| `lib/solaris_edge/` | Edge logic without Arduino: node configuration (defaults and ranges from data-model.md), Sensor Manager (Acquisition → Processing → Validation) | Oshri |
+| `src/edge/` | Edge Node firmware, env `edge`: BME280 driver, sensor power rail; no radio or sleep yet | Oshri |
 | `test/native/` | Unity tests, run on the PC | per library |
 | `test/vectors/frames.json` | Golden frames shared with `tools/solaris_proto` | contract reviewers |
 | `boards/` | T-Beam Supreme board file, copied from MeshCore | Weaam |
@@ -26,13 +26,13 @@ brew install platformio
 cd project/firmware && pio test -e native
 ```
 
-Expect `39 test cases: 39 succeeded`.
+Expect `49 test cases: 49 succeeded`.
 
 On Windows, the `native` tests need a host `gcc`/`g++`, and long include paths can break the board
 builds (`CreateProcess: No such file or directory`). Running the same commands in WSL (Ubuntu 24.04,
 like CI) avoids both.
 
-## Edge firmware (skeleton)
+## Edge firmware
 
 ```bash
 pio run -e edge -t upload
@@ -42,8 +42,15 @@ pio run -e edge -t upload
 pio device monitor -e edge
 ```
 
-Expect a `boot` line with `"role":"edge"`, the firmware version and the default configuration with
-`"config_error":"none"`, then a `status` line every 30 s. No radio, sensors or deep sleep yet.
+Expect a `boot` line with `"role":"edge"`, the default configuration with `"config_error":"none"`,
+`"pmu":true` and `"sensors_found":1`. Then every 30 s a `reading` line with the SENSOR_DATA frame the
+node would send: temperature, humidity and pressure from the on-board BME280.
+
+- `"pmu":false`: the AXP2101 did not answer on Wire1 (GPIO 42/41), so the sensor rail (ALDO1) is off.
+- `"sensors_found":0`, readings `null` and `"failed":3`: the BME280 did not answer at 0x77. Check that
+  it is fitted on this board (an I²C scan on GPIO 17/18).
+
+No radio or deep sleep yet.
 
 ## Two-board test (Phase B)
 

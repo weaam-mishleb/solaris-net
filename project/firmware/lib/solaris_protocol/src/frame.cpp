@@ -78,12 +78,12 @@ int fixedBodySize(uint8_t t) {
 }
 
 const SensorTypeInfo kSensorTypes[] = {
-    {0x01, "temperature", "C", -2, -40.0, 85.0},
-    {0x02, "humidity", "%RH", -2, 0.0, 100.0},
-    {0x03, "pressure", "hPa", -2, 300.0, 1100.0},
-    {0x04, "illuminance", "lx", 0, 0.0, 120000.0},
-    {0x05, "soil_moisture", "%", -1, 0.0, 100.0},
-    {0x06, "voltage", "V", -3, 0.0, 30.0},
+    {SENSOR_TEMPERATURE, "temperature", "C", -2, -40.0, 85.0},
+    {SENSOR_HUMIDITY, "humidity", "%RH", -2, 0.0, 100.0},
+    {SENSOR_PRESSURE, "pressure", "hPa", -2, 300.0, 1100.0},
+    {SENSOR_ILLUMINANCE, "illuminance", "lx", 0, 0.0, 120000.0},
+    {SENSOR_SOIL_MOISTURE, "soil_moisture", "%", -1, 0.0, 100.0},
+    {SENSOR_VOLTAGE, "voltage", "V", -3, 0.0, 30.0},
 };
 
 bool tlvWellFormed(const uint8_t* tlv, size_t len) {

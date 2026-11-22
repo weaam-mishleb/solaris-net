@@ -1,0 +1,15 @@
+// Edge layer unit tests (lib/solaris_edge), one program for the whole layer.
+#include <unity.h>
+
+void setUp() {}
+void tearDown() {}
+
+void run_node_config_tests();
+void run_sensor_manager_tests();
+
+int main(int, char**) {
+  UNITY_BEGIN();
+  run_node_config_tests();
+  run_sensor_manager_tests();
+  return UNITY_END();
+}

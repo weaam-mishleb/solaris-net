@@ -87,6 +87,14 @@ const uint8_t CFG_THRESHOLD = 0x10;           // sensor_id u8, low i32, high i32
 // Sensor value meaning "read failure".
 const int32_t kSensorReadFailure = INT32_MIN;
 
+// Sensor type registry codes (scale, unit and range: sensorTypeInfo()).
+const uint8_t SENSOR_TEMPERATURE = 0x01;
+const uint8_t SENSOR_HUMIDITY = 0x02;
+const uint8_t SENSOR_PRESSURE = 0x03;
+const uint8_t SENSOR_ILLUMINANCE = 0x04;
+const uint8_t SENSOR_SOIL_MOISTURE = 0x05;
+const uint8_t SENSOR_VOLTAGE = 0x06;
+
 struct SensorTypeInfo {
   uint8_t code;
   const char* name;
