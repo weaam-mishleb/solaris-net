@@ -11,6 +11,7 @@ the Mesh layer's two-board test firmware. The `edge` and `gateway` envs (Oshri, 
 | `test/native/` | Unity tests, run on the PC | per library |
 | `test/vectors/frames.json` | Golden frames shared with `tools/solaris_proto` | contract reviewers |
 | `boards/` | T-Beam Supreme board file, copied from MeshCore | Weaam |
+| `lib/ed25519/` | Unmodified copy from MeshCore (zlib license); PlatformIO can't reach it inside the MeshCore dependency | Weaam |
 
 ## Run the tests (no boards)
 
@@ -55,6 +56,9 @@ What you should see:
 - the OLED shows tx / ok / fail / rx / missing / duplicates and the last RSSI, SNR and hops.
 
 Serial commands: `id`, `status` (all counters as JSON), `send` (node: battery report now), `time <unix>`.
+
+Results so far: [2026-11-22 bench test](../docs/validation/2026-11-22-phase-b-two-board-bench.md). The
+link works, with no loss at 1 m. Range and relay are not tested yet.
 
 ## Relay (Phase C)
 

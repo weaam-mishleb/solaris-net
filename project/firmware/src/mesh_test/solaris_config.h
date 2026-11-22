@@ -3,21 +3,11 @@
 #pragma once
 
 // ---- Radio -----------------------------------------------------------------
-// Our boards are the 433 MHz version of the T-Beam Supreme. MeshCore has no
-// preset for 433 MHz, so these are ours. Before any outdoor test, check the
-// Israeli Ministry of Communications rules for the 433.05-434.79 MHz band
-// (allowed power and duty cycle) and lower LORA_TX_POWER if needed.
-#ifndef LORA_FREQ
-#define LORA_FREQ 433.875
-#endif
-#ifndef LORA_BW
-#define LORA_BW 62.5
-#endif
-#ifndef LORA_SF
-#define LORA_SF 8
-#endif
-#ifndef LORA_CR
-#define LORA_CR 5
+// LORA_FREQ / LORA_BW / LORA_SF / LORA_CR are build flags in platformio.ini,
+// because MeshCore's radio code needs them too. Before any outdoor test, check
+// the Israeli rules for 433.05-434.79 MHz (power, duty cycle), contract OQ-9.
+#if !defined(LORA_FREQ) || !defined(LORA_BW) || !defined(LORA_SF) || !defined(LORA_CR)
+#error "Radio settings come from platformio.ini [tbeam_base] build_flags"
 #endif
 // dBm at the SX1262. 10 dBm until the legal limit is confirmed; the board can
 // do 22. Bench tests with both boards on one desk need far less.
