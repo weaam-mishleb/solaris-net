@@ -3,22 +3,80 @@
 #include <Arduino.h>
 #include <Wire.h>
 #include <XPowersLib.h>
+#include <esp_sleep.h>
 
 namespace edge_board {
 
 // T-Beam Supreme PMU bus (MeshCore TBeamBoard.h: PIN_BOARD_SDA1 / PIN_BOARD_SCL1).
 static const int kPmuSda = 42;
 static const int kPmuScl = 41;
-static const uint16_t kSensorRailMv = 3300;
+static const uint16_t kRailMv = 3300;
 
 static XPowersAXP2101 pmu;
+static bool pmu_ok = false;
 
-bool enableSensorRail() {
-  if (!pmu.begin(Wire1, AXP2101_SLAVE_ADDRESS, kPmuSda, kPmuScl)) return false;
-  pmu.setALDO1Voltage(kSensorRailMv);
-  pmu.enableALDO1();
-  delay(5);  // let the rail settle before the sensor is probed
+bool beginPower() {
+  pmu_ok = pmu.begin(Wire1, AXP2101_SLAVE_ADDRESS, kPmuSda, kPmuScl);
+  if (!pmu_ok) return false;
+
+  pmu.enableBattDetection();
+  pmu.enableBattVoltageMeasure();
+  pmu.enableVbusVoltageMeasure();
+
+  // Unused on an Edge node. Each one left on adds to the sleep current, which
+  // decides battery life (edge/docs/energy-budget.md).
+  pmu.disableALDO2();  // magnetometer
+  pmu.disableALDO4();  // GPS
+  pmu.disableBLDO1();  // SD card
+  pmu.disableBLDO2();  // header pins
+  pmu.disableDC4();    // header pins
+  pmu.disableDC5();    // header pins
   return true;
+}
+
+void setSensorRail(bool on) {
+  if (!pmu_ok) return;
+  if (on) {
+    pmu.setALDO1Voltage(kRailMv);
+    pmu.enableALDO1();
+    delay(5);  // let the rail settle before the sensor is probed
+  } else {
+    pmu.disableALDO1();
+  }
+}
+
+void setRadioRail(bool on) {
+  if (!pmu_ok) return;
+  if (on) {
+    pmu.setALDO3Voltage(kRailMv);
+    pmu.enableALDO3();
+  } else {
+    pmu.disableALDO3();
+  }
+}
+
+solaris::edge::BatteryReading readBattery() {
+  solaris::edge::BatteryReading b = {false, false, 0, 0};
+  if (!pmu_ok) return b;
+  b.present = pmu.isBatteryConnect();
+  if (!b.present) return b;
+  b.charging = pmu.isCharging();
+  b.mv = pmu.getBattVoltage();
+  int pct = pmu.getBatteryPercent();
+  b.percent = pct < 0 ? 0 : (pct > 100 ? 100 : (uint8_t)pct);
+  return b;
+}
+
+bool usbPowered() {
+  return pmu_ok && pmu.isVbusIn();
+}
+
+void deepSleep(uint64_t sleep_us) {
+  setSensorRail(false);
+  setRadioRail(false);
+  Serial.flush();
+  esp_sleep_enable_timer_wakeup(sleep_us);
+  esp_deep_sleep_start();
 }
 
 }  // namespace edge_board
