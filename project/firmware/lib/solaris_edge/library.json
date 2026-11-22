@@ -1,0 +1,14 @@
+{
+  "name": "solaris_edge",
+  "version": "0.1.0",
+  "description": "Solaris Net Edge Node logic without Arduino: node configuration, later sensors, power and duty cycle.",
+  "frameworks": "*",
+  "platforms": "*",
+  "dependencies": {
+    "solaris_protocol": "*"
+  },
+  "build": {
+    "includeDir": "include",
+    "srcDir": "src"
+  }
+}

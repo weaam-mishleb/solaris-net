@@ -1,0 +1,41 @@
+#include "bme280_sensor.h"
+
+#include <Wire.h>
+#include <math.h>
+
+using solaris::edge::Measurement;
+
+using namespace solaris::proto;
+
+// Board flag from platformio.ini (MeshCore's T-Beam Supreme variant).
+static const uint8_t kAddress = TELEM_BME280_ADDRESS;
+
+bool Bme280Sensor::begin() {
+  Wire.begin(PIN_BOARD_SDA, PIN_BOARD_SCL);
+  found_ = bme_.begin(kAddress, &Wire);
+  if (found_) {
+    bme_.setSampling(Adafruit_BME280::MODE_FORCED, Adafruit_BME280::SAMPLING_X1,
+                     Adafruit_BME280::SAMPLING_X1, Adafruit_BME280::SAMPLING_X1,
+                     Adafruit_BME280::FILTER_OFF);
+  }
+  return found_;
+}
+
+static void put(Measurement& m, uint8_t id, uint8_t type, float value, bool ok) {
+  m.sensor_id = id;
+  m.sensor_type = type;
+  m.ok = ok && !isnan(value);
+  m.value = value;
+}
+
+size_t Bme280Sensor::read(Measurement* out, size_t cap) {
+  if (cap < 3) return 0;
+  bool ok = found_ && bme_.takeForcedMeasurement();
+  float t = ok ? bme_.readTemperature() : NAN;        // degC
+  float h = ok ? bme_.readHumidity() : NAN;           // %RH
+  float p = ok ? bme_.readPressure() / 100.0f : NAN;  // Pa -> hPa
+  put(out[0], kIdTemperature, SENSOR_TEMPERATURE, t, ok);
+  put(out[1], kIdHumidity, SENSOR_HUMIDITY, h, ok);
+  put(out[2], kIdPressure, SENSOR_PRESSURE, p, ok);
+  return 3;
+}
