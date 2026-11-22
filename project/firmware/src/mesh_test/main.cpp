@@ -19,9 +19,10 @@
 #include <helpers/StaticPoolPacketManager.h>
 #include <target.h>
 
-#include "meshcore_comm.h"
+#include "solaris/device_setup.h"
 #include "solaris/frame_json.h"
-#include "solaris_config.h"
+#include "solaris/meshcore_comm.h"
+#include "solaris/solaris_config.h"
 
 using namespace solaris;
 using namespace solaris::proto;
@@ -53,39 +54,7 @@ static void halt(const char* why) {
   }
 }
 
-static bool parseKey(const char* hex, uint8_t out[16]) {
-  if (strlen(hex) != 32) return false;
-  for (int i = 0; i < 16; i++) {
-    char pair[3] = {hex[2 * i], hex[2 * i + 1], 0};
-    char* end = NULL;
-    long v = strtol(pair, &end, 16);
-    if (end != pair + 2) return false;
-    out[i] = (uint8_t)v;
-  }
-  return true;
-}
-
-// Stable 32-bit ID from the factory MAC. Interim: data-model.md derives
-// device_id from the node's Ed25519 key once Device ID (T026) exists.
-static uint32_t deriveDeviceId() {
-  uint64_t mac = ESP.getEfuseMac();
-  uint8_t mac_bytes[6];
-  for (int i = 0; i < 6; i++) mac_bytes[i] = (uint8_t)(mac >> (8 * i));
-  uint8_t h[4];
-  mesh::Utils::sha256(h, sizeof(h), mac_bytes, sizeof(mac_bytes));
-  uint32_t id = (uint32_t)h[0] | ((uint32_t)h[1] << 8) | ((uint32_t)h[2] << 16) | ((uint32_t)h[3] << 24);
-  return id == 0 ? 1 : id;
-}
-
-// Boot counter in NVS (research R3: epoch). Minimal version for this test
-// firmware; the Edge sequence manager (T028) replaces it.
-static uint16_t nextBootEpoch() {
-  uint16_t epoch = (uint16_t)(prefs.getUShort("epoch", 0) + 1);
-  prefs.putUShort("epoch", epoch);
-  return epoch;
-}
-
-static void saveEpoch(uint16_t epoch) { prefs.putUShort("epoch", epoch); }
+static void storeEpoch(uint16_t epoch) { saveEpoch(prefs, epoch); }
 
 static uint32_t jittered(uint32_t seconds) {
   uint32_t base = seconds * 1000;
@@ -156,12 +125,14 @@ static void sendBattery() {
 static void sendNetworkStatus() {
   refreshNodeState();
   const LinkStats& s = comm->stats();
+  // Link to the Gateway, from its last frame (usually our last ACK).
+  const NeighborTable::GatewayLink& gw = comm->neighbors().gatewayLink();
   Frame f;
   initFrame(f, MSG_NETWORK_STATUS);
-  f.body.network.hops = s.last_hops;
-  f.body.network.rssi = (int8_t)s.last_rssi_dbm;
-  f.body.network.snr_q4 = (int8_t)(s.last_snr_db * 4);
-  f.body.network.neighbor_count = 0;  // not tracked yet
+  f.body.network.hops = gw.hops;
+  f.body.network.rssi = (int8_t)gw.rssi_dbm;
+  f.body.network.snr_q4 = (int8_t)(gw.snr_db * 4);
+  f.body.network.neighbor_count = comm->neighbors().count(millis(), SOLARIS_NEIGHBOR_WINDOW_S * 1000UL);
   f.body.network.tx_retries = (uint16_t)s.tx_retries;
   f.body.network.tx_drops = (uint16_t)s.delivery_failures;
   reportSend(f, comm->send(f));
@@ -281,7 +252,7 @@ void setup() {
   radio_driver.setTxPower(SOLARIS_TX_POWER_DBM);
 
   uint8_t key[16];
-  if (!parseKey(SOLARIS_CHANNEL_KEY_HEX, key)) halt("bad_channel_key");
+  if (!parseHexKey(SOLARIS_CHANNEL_KEY_HEX, key)) halt("bad_channel_key");
 
   MeshConfig cfg;
   cfg.role = kIsSink ? ROLE_GATEWAY : ROLE_NODE;
@@ -289,8 +260,8 @@ void setup() {
   comm->self_id = radio_new_identity();
   comm->setChannelKey(key);
   comm->setFirmwareVersion(SOLARIS_FW_MAJOR, SOLARIS_FW_MINOR, SOLARIS_FW_PATCH);
-  comm->setSequence(nextBootEpoch(), 0);
-  comm->epoch_saver = saveEpoch;
+  comm->setSequence(nextBootEpoch(prefs), 0);
+  comm->epoch_saver = storeEpoch;
   comm->begin();
   comm->onReceive(onFrame);
   comm->onDelivery(onDelivery);

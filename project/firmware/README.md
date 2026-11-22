@@ -1,14 +1,16 @@
 # firmware/
 
 PlatformIO project for every ESP32-S3 role. Today it has the shared protocol and mesh libraries, the
-Mesh layer's two-board test firmware and the Edge firmware skeleton. The `gateway` env (Yair) gets
-added here.
+Mesh layer's test firmware, the relay and the Edge firmware. The `gateway` env (Yair) gets added
+here.
 
 | Path | What | Owner |
 |---|---|---|
 | `lib/solaris_protocol/` | Frame codec ([binary-protocol.md](../specs/001-sensor-mesh-network/contracts/binary-protocol.md)), replay window, JSON debug output. No Arduino, so it builds on the PC too. | Oshri, Weaam, Yair (contract reviewers) |
-| `lib/solaris_mesh/` | Mesh Comm API ([mesh-comm-api.md](../specs/001-sensor-mesh-network/contracts/mesh-comm-api.md)) + `MockMeshComm` | Weaam |
-| `src/mesh_test/` | Two-board test firmware: `MeshCoreComm` transport, node and sink roles | Weaam |
+| `lib/solaris_mesh/` | Mesh Comm API ([mesh-comm-api.md](../specs/001-sensor-mesh-network/contracts/mesh-comm-api.md)), `MockMeshComm`, `NeighborTable`. No Arduino. | Weaam |
+| `lib/solaris_meshcore/` | `MeshCoreComm` (the API over the radio, relay forwarding), start-up helpers (device ID, boot counter, saved identity), `solaris_config.h` settings. Every T-Beam firmware uses it. | Weaam |
+| `src/mesh_test/` | Two-board test firmware: node and sink roles | Weaam |
+| `src/relay/` | Relay firmware (T043, T061) | Weaam |
 | `lib/solaris_edge/` | Edge logic without Arduino: node configuration (defaults and ranges from data-model.md), Sensor Manager (Acquisition → Processing → Validation) | Oshri |
 | `src/edge/` | Edge Node firmware, env `edge`: BME280 driver, sensor power rail; no radio or sleep yet | Oshri |
 | `test/native/` | Unity tests, run on the PC | per library |
@@ -26,7 +28,7 @@ brew install platformio
 cd project/firmware && pio test -e native
 ```
 
-Expect `49 test cases: 49 succeeded`.
+Expect `57 test cases: 57 succeeded`.
 
 On Windows, the `native` tests need a host `gcc`/`g++`, and long include paths can break the board
 builds (`CreateProcess: No such file or directory`). Running the same commands in WSL (Ubuntu 24.04,
@@ -89,22 +91,40 @@ link works, with no loss at 1 m. Range and relay are not tested yet.
 
 ## Relay (Phase C)
 
-Flash MeshCore's stock repeater firmware: env `T_Beam_S3_Supreme_SX1262_repeater` in a MeshCore checkout
-at commit `75b04ef`, or the MeshCore web flasher. Then in its serial console:
-
-```
-set radio 433.875,62.5,8,5
-set tx 10
-set name solaris-relay-1
-reboot
+```bash
+pio run -e relay -t upload
 ```
 
-Place node and sink out of each other's range with the relay in between. `"hops":1` on the sink
-confirms the path.
+The relay forwards every MeshCore packet it hears. A flood packet stops after `SOLARIS_RELAY_MAX_HOPS`
+relays (`ttl_hops`, default 6). It reports to the sink like a node:
+- `DEVICE_STATUS` at every boot, so the sink sees it come back after a power cut;
+- `HEARTBEAT` every 60 s, `BATTERY_STATUS` and `NETWORK_STATUS` every 5 min. The battery report asks for
+  an ACK, which sets the relay's clock and its link to the Gateway (`gw` on the OLED).
+
+Its MeshCore identity is saved in NVS, so it keeps the same path hash (`#xx` on the OLED) after a reboot.
+
+Two boards are enough for a first check: flash one as the relay and one as the sink. The sink shows the
+relay's `DEVICE_STATUS` and `HEARTBEAT`, and the relay's OLED shows `gw h0`.
+
+Three-board test (forwarding): node and sink out of each other's range, the relay in between.
+- The sink shows `"hops":1` on frames from the node, and `h1` on its OLED.
+- The relay prints one `fwd` line per forwarded packet, with its RSSI and SNR.
+- The relay's OLED shows packets forwarded and dropped (`fwd`, `drop`), neighbours heard directly and how
+  often copies were heard again (`nbr`, `again`), and its link to the Gateway (`gw`).
+- Its `status` command prints all of it as JSON, plus airtime.
+
+10 dBm carries far indoors, so you may need different floors. Never remove an antenna to shorten the range.
+
+MeshCore's stock repeater (env `T_Beam_S3_Supreme_SX1262_repeater` at commit `75b04ef`, then
+`set radio 433.875,62.5,8,5` and `set tx 10`) also forwards Solaris frames, but reports nothing.
 
 ## Settings
 
-`src/mesh_test/solaris_config.h`. Each value can be overridden in a git-ignored `platformio.local.ini`.
+`lib/solaris_meshcore/include/solaris/solaris_config.h`. Each value can be overridden in a git-ignored
+`platformio.local.ini`.
 - Radio: 433.875 MHz, BW 62.5 kHz, SF8, CR 4/5, **10 dBm** until the legal limit is confirmed (OQ-9).
 - Channel key: the default is a public bench key. Phase B only, research R4 replaces it.
-- Report intervals: heartbeat 30 s, battery 60 s, network status 300 s, each +0–10 % random.
+- Report intervals: test node heartbeat 30 s, battery 60 s, network status 300 s. Relay: 60 s, 300 s,
+  300 s. Each gets +0–10 % random.
+- Relay: `SOLARIS_RELAY_MAX_HOPS` 6, `SOLARIS_RELAY_LOG_FORWARDS` 1 (one serial line per forward).
+- Neighbours: a device counts while heard directly within `SOLARIS_NEIGHBOR_WINDOW_S` (600 s).

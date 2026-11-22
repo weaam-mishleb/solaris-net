@@ -1,0 +1,75 @@
+// MeshComm over MeshCore, for every T-Beam firmware (test node/sink, relay,
+// later Edge and Gateway). Phase B transport: Solaris frames travel as
+// PAYLOAD_TYPE_GRP_DATA on one private channel, by flood. Phase C moves to
+// per-node peer datagrams with direct routing (research R2/R4) once onboarding
+// exists; see the contract's open questions.
+//
+// Forwarding is off by default: an Edge must not forward (data-model FR-008).
+// The relay firmware turns it on with setForwarding().
+#pragma once
+
+#include <Mesh.h>
+
+#include <functional>
+
+#include "solaris/mesh_comm.h"
+#include "solaris/neighbor_table.h"
+
+namespace solaris {
+
+// What a relay did with other devices' packets.
+struct RelayStats {
+  uint32_t forwarded_flood;    // flood packets sent on, with our hash added to the path
+  uint32_t forwarded_direct;   // direct-routed packets where we were the next hop
+  uint32_t dropped_hop_limit;  // flood packets that already had max_hops relays in their path
+};
+
+class MeshCoreComm : public mesh::Mesh, public MeshCommBase {
+ public:
+  MeshCoreComm(mesh::Radio& radio, mesh::MillisecondClock& ms, mesh::RNG& rng, mesh::RTCClock& rtc,
+               mesh::PacketManager& mgr, mesh::MeshTables& tables, uint32_t device_id, const MeshConfig& cfg);
+
+  // 16-byte channel key. Call before begin().
+  void setChannelKey(const uint8_t key[16]);
+  void begin();
+  void loop() override;
+
+  // Relay mode: forward every MeshCore packet we hear (ours and other apps'),
+  // flood packets only while fewer than max_hops relays carried them
+  // (NodeConfiguration.ttl_hops, 1..16).
+  void setForwarding(bool enabled, uint8_t max_hops);
+  const RelayStats& relayStats() const { return relay_stats_; }
+  // Called after each packet we forward, with our hash already in its path.
+  void onForward(std::function<void(const mesh::Packet& pkt, bool flood)> handler) { forward_handler_ = handler; }
+
+  // Devices heard directly and the link to the Gateway (NETWORK_STATUS).
+  const NeighborTable& neighbors() const { return neighbors_; }
+
+  // Persists the boot counter when seq wraps (set by main.cpp).
+  void (*epoch_saver)(uint16_t epoch);
+
+ protected:
+  bool transmit(const uint8_t* data, size_t len, uint32_t delay_ms) override;
+  uint32_t millisNow() override;
+  uint32_t randomUpTo(uint32_t max_inclusive) override;
+  uint32_t unixTimeNow() override;
+  void onEpochAdvanced(uint16_t new_epoch) override;
+  void onGatewayTime(uint32_t unix_time) override;
+
+  mesh::DispatcherAction onRecvPacket(mesh::Packet* pkt) override;
+  bool allowPacketForward(const mesh::Packet* packet) override;
+  int searchChannelsByHash(const uint8_t* hash, mesh::GroupChannel channels[], int max_matches) override;
+  void onGroupDataRecv(mesh::Packet* packet, uint8_t type, const mesh::GroupChannel& channel, uint8_t* data,
+                       size_t len) override;
+
+ private:
+  mesh::Radio& radio_;
+  mesh::GroupChannel channel_;
+  bool forwarding_;
+  uint8_t max_hops_;
+  RelayStats relay_stats_;
+  std::function<void(const mesh::Packet&, bool)> forward_handler_;
+  NeighborTable neighbors_;
+};
+
+}  // namespace solaris

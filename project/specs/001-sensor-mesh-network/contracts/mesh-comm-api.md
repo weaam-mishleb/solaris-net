@@ -25,8 +25,8 @@ class MeshComm {
 }
 ```
 
-`MeshCommBase` implements the rules below once. Transports subclass it: `MeshCoreComm` (radio) and
-`MockMeshComm` (in memory).
+`MeshCommBase` implements the rules below once. Transports subclass it: `MeshCoreComm` (radio,
+`firmware/lib/solaris_meshcore/`) and `MockMeshComm` (in memory).
 
 ## 2. Roles
 
@@ -100,3 +100,17 @@ These feed the PDR, latency and recovery KPIs (constitution VIII).
 `MeshCoreComm` sends each frame as MeshCore `PAYLOAD_TYPE_GRP_DATA` (data-type `0xFF53`) on one private
 channel, by flood. Changing to peer datagrams + direct routing (research R2) changes only `MeshCoreComm`,
 not this interface. See open question OQ-4 in binary-protocol.md.
+
+## 9. Relays
+
+A relay is a `MeshCoreComm` with `setForwarding(true, ttl_hops)` (`firmware/src/relay/`). It forwards every
+MeshCore packet it hears, so Solaris frames need no relay-specific handling. A flood packet that already has
+`ttl_hops` relays in its path is not forwarded and is counted in `RelayStats.dropped_hop_limit`. Edges never
+forward (FR-008): forwarding is off unless a firmware turns it on.
+
+The relay's own frames use `ROLE_NODE`. It sends DEVICE_STATUS at every boot, then HEARTBEAT, BATTERY_STATUS
+(with ACK, for `gw_time` and a fresh Gateway link) and NETWORK_STATUS (field meaning: binary-protocol.md OQ-10). Its MeshCore identity is kept in NVS, so its
+path hash does not change on reboot.
+
+`MeshCoreComm::neighbors()` (`NeighborTable`) gives the neighbour count and the link to the Gateway for
+NETWORK_STATUS on every role.
