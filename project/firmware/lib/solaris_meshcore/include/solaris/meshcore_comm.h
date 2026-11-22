@@ -1,8 +1,9 @@
 // MeshComm over MeshCore, for every T-Beam firmware (test node/sink, relay,
-// later Edge and Gateway). Phase B transport: Solaris frames travel as
-// PAYLOAD_TYPE_GRP_DATA on one private channel, by flood. Phase C moves to
-// per-node peer datagrams with direct routing (research R2/R4) once onboarding
-// exists; see the contract's open questions.
+// later Edge and Gateway). Solaris frames travel as PAYLOAD_TYPE_GRP_DATA on one
+// private channel. By default they flood. With setDirectRouting() a node sends
+// along the path learned from the Gateway's floods instead (T040), and floods
+// again when that path stops working. Per-node peer datagrams (research R2/R4)
+// wait for onboarding; see the contract's open questions.
 //
 // Forwarding is off by default: an Edge must not forward (data-model FR-008).
 // The relay firmware turns it on with setForwarding().
@@ -14,6 +15,7 @@
 
 #include "solaris/mesh_comm.h"
 #include "solaris/neighbor_table.h"
+#include "solaris/routing.h"
 
 namespace solaris {
 
@@ -45,11 +47,23 @@ class MeshCoreComm : public mesh::Mesh, public MeshCommBase {
   // Devices heard directly and the link to the Gateway (NETWORK_STATUS).
   const NeighborTable& neighbors() const { return neighbors_; }
 
+  // Direct routing to the Gateway, for nodes (T040). Off by default. A Gateway
+  // keeps answering by flood, and those floods are what teach nodes their path.
+  void setDirectRouting(bool enabled, const RouteTable::Config& cfg = RouteTable::Config());
+  bool directRouting() const { return direct_routing_; }
+  const RouteTable& route() const { return route_; }
+  // Use a path saved earlier (NVS or RTC memory). Its first send checks it.
+  bool restoreRoute(const RouteTable::Snapshot& snap);
+  // Called when a different path is learned, so the app can save it.
+  void (*route_saver)(const RouteTable::Snapshot& snap);
+
   // Persists the boot counter when seq wraps (set by main.cpp).
   void (*epoch_saver)(uint16_t epoch);
 
  protected:
-  bool transmit(const uint8_t* data, size_t len, uint32_t delay_ms) override;
+  bool transmit(const uint8_t* data, size_t len, uint32_t delay_ms, const TxInfo& info) override;
+  bool transportWantsAck(uint8_t msg_type) override;
+  void onAckTimeout(uint16_t msg_id) override;
   uint32_t millisNow() override;
   uint32_t randomUpTo(uint32_t max_inclusive) override;
   uint32_t unixTimeNow() override;
@@ -70,6 +84,9 @@ class MeshCoreComm : public mesh::Mesh, public MeshCommBase {
   RelayStats relay_stats_;
   std::function<void(const mesh::Packet&, bool)> forward_handler_;
   NeighborTable neighbors_;
+  bool direct_routing_;
+  RouteTable route_;
+  HopTable hop_table_;  // Gateway: hop count of each node's last flood
 };
 
 }  // namespace solaris

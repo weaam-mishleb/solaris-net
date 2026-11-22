@@ -6,8 +6,8 @@ Mesh layer's test firmware and the relay. The `edge` and `gateway` envs (Oshri, 
 | Path | What | Owner |
 |---|---|---|
 | `lib/solaris_protocol/` | Frame codec ([binary-protocol.md](../specs/001-sensor-mesh-network/contracts/binary-protocol.md)), replay window, JSON debug output. No Arduino, so it builds on the PC too. | Oshri, Weaam, Yair (contract reviewers) |
-| `lib/solaris_mesh/` | Mesh Comm API ([mesh-comm-api.md](../specs/001-sensor-mesh-network/contracts/mesh-comm-api.md)), `MockMeshComm`, `NeighborTable`. No Arduino. | Weaam |
-| `lib/solaris_meshcore/` | `MeshCoreComm` (the API over the radio, relay forwarding), start-up helpers (device ID, boot counter, saved identity), `solaris_config.h` settings. Every T-Beam firmware uses it. | Weaam |
+| `lib/solaris_mesh/` | Mesh Comm API ([mesh-comm-api.md](../specs/001-sensor-mesh-network/contracts/mesh-comm-api.md)), `MockMeshComm`, `NeighborTable`, `RouteTable` (direct routing). No Arduino. | Weaam |
+| `lib/solaris_meshcore/` | `MeshCoreComm` (the API over the radio, direct routing, relay forwarding), start-up helpers (device ID, boot counter, saved identity), `solaris_config.h` settings. Every T-Beam firmware uses it. | Weaam |
 | `src/mesh_test/` | Two-board test firmware: node and sink roles | Weaam |
 | `src/relay/` | Relay firmware (T043, T061) | Weaam |
 | `test/native/` | Unity tests, run on the PC | per library |
@@ -25,7 +25,7 @@ brew install platformio
 cd project/firmware && pio test -e native
 ```
 
-Expect `39 test cases: 39 succeeded`.
+Expect `61 test cases: 61 succeeded`.
 
 ## Two-board test (Phase B)
 
@@ -61,6 +61,23 @@ Serial commands: `id`, `status` (all counters as JSON), `send` (node: battery re
 
 Results so far: [2026-11-22 bench test](../docs/validation/2026-11-22-phase-b-two-board-bench.md). The
 link works, with no loss at 1 m. Range and relay are not tested yet.
+
+## Direct routing (T040)
+
+The test node learns its path to the sink from the sink's ACKs, which come by flood, and then sends
+along that path. Only the relays on the path repeat its frames. If a direct send misses its ACK, the
+node drops the path and the retry floods. The sink's ACK to that flood brings a new path. Details:
+[mesh-comm-api.md §8](../specs/001-sensor-mesh-network/contracts/mesh-comm-api.md).
+
+What you see on the node:
+- OLED line 2 ends in `d0`, `d1`, … (direct, with that many relays) or `fl` (flooding: no path yet, or
+  it just failed). Right after boot it shows `fl` until the first ACK.
+- `status` prints a second line, `"event":"route"`, with the mode, hops, paths learned and dropped,
+  direct and flood sends, and route checks.
+- Relays count direct forwards as `fwd` too, and log them with `"route":"direct"`.
+
+The path is saved in NVS when it changes and reused after a reset, so the first send checks it.
+Settings: `SOLARIS_DIRECT_ROUTING` (1), `SOLARIS_ROUTE_CONFIRM_S` (300), `SOLARIS_ROUTE_PROBE_GAP_S` (60).
 
 ## Relay (Phase C)
 

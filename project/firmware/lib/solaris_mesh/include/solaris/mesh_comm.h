@@ -22,12 +22,24 @@ enum Role {
   ROLE_GATEWAY,  // accepts uplinks from every node, ACKs them, sends commands
 };
 
+// RxInfo::hops when the path length is not known: a direct-routed packet
+// arrives with an empty path, and the sender's route length was never seen.
+const uint8_t kHopsUnknown = 0xFF;
+
 struct RxInfo {
   float rssi_dbm;
   float snr_db;
-  uint8_t hops;         // repeaters the packet passed, 0 = direct
+  uint8_t hops;         // relays the packet passed, 0 = heard from the sender, or kHopsUnknown
   uint32_t rx_millis;   // local receive time (constitution VI)
   uint32_t rx_unix;     // 0 if this node has no valid clock
+};
+
+// What the transport learns about each transmission.
+struct TxInfo {
+  uint16_t msg_id;   // the same on every retry of a message
+  uint8_t msg_type;
+  bool ack_req;      // the sender waits for an ACK
+  uint8_t attempt;   // 0 = first transmission, 1.. = retries
 };
 
 struct SendOptions {
@@ -121,7 +133,7 @@ class MeshCommBase : public MeshComm {
 
  protected:
   // ---- transport (MeshCoreComm, MockMeshComm) ----
-  virtual bool transmit(const uint8_t* data, size_t len, uint32_t delay_ms) = 0;
+  virtual bool transmit(const uint8_t* data, size_t len, uint32_t delay_ms, const TxInfo& info) = 0;
   virtual uint32_t millisNow() = 0;
   virtual uint32_t randomUpTo(uint32_t max_inclusive) = 0;
   virtual uint32_t unixTimeNow() { return 0; }
@@ -146,6 +158,17 @@ class MeshCommBase : public MeshComm {
     return 0;
   }
 
+  // ---- routing hooks (MeshCoreComm direct routing, T040) ----
+  // Asked by send() for a frame that would go without an ACK, and only when a
+  // pending slot is free. True asks for an ACK anyway, to check or find a route.
+  // An explicit SendOptions::ack of 0 is never overridden.
+  virtual bool transportWantsAck(uint8_t msg_type) {
+    (void)msg_type;
+    return false;
+  }
+  // A send's ACK did not arrive in time: before each retry, and before giving up.
+  virtual void onAckTimeout(uint16_t msg_id) { (void)msg_id; }
+
   // Called when seq wraps and epoch advances, so the app can persist it.
   virtual void onEpochAdvanced(uint16_t new_epoch) { (void)new_epoch; }
 
@@ -169,6 +192,7 @@ class MeshCommBase : public MeshComm {
   };
 
   int encodeForWire(proto::Frame& frame, uint8_t* out);
+  Pending* freeSlot();
   bool acceptsFromRole(const proto::Header& h) const;
   uint32_t replayKey(const proto::Header& h) const;
   bool checkAndRecordMsgId(uint32_t key, uint16_t msg_id);

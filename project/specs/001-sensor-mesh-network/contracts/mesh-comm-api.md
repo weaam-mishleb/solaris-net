@@ -40,7 +40,7 @@ class MeshComm {
 | Field | Set by |
 |---|---|
 | `ver_flags.version` | always 1 |
-| `ver_flags.ack_req` | `SendOptions.ack`, otherwise `MeshConfig.ack_policy` bit `msg_type` (contract defaults). Never on ACK. |
+| `ver_flags.ack_req` | `SendOptions.ack`, otherwise `MeshConfig.ack_policy` bit `msg_type` (contract defaults), otherwise the transport's route check (§8). Never on ACK. An explicit `SendOptions.ack = 0` is never overridden. |
 | `ver_flags.auth` | forced on for CONFIG_UPDATE and COMMAND; the caller may also set it on telemetry |
 | `ver_flags.priority` | `SendOptions.priority`, otherwise the contract default for the type |
 | `device_id` | the node's own ID (node). The Gateway sets the target itself. |
@@ -61,7 +61,10 @@ class MeshComm {
 3. **Same message, new transmission.** A retry keeps `msg_id` and gets a new `seq`. It passes the replay
    window (rule 3), and MeshCore repeaters do not drop it as a copy of the first try.
 4. **Spreading.** Priority 2–3 sends wait a random 0–`max_jitter_ms`. Priority 0–1 and ACKs go immediately.
-5. **Hop limit / TTL** is MeshCore's: repeater `flood.max`, later TLV `ttl_hops` on Solaris relays.
+5. **Hop limit / TTL**: relays stop forwarding a flood after `ttl_hops` relays (§9).
+6. **Route check.** With direct routing (§8), the transport may ask for an ACK on a frame that would
+   go without one, at most once per probe gap, and only while a pending slot is free. A send is
+   never refused because of it.
 
 ## 5. Receive pipeline (in this order)
 
@@ -75,7 +78,8 @@ class MeshComm {
 6. ACK if requested. Then ACKs settle a pending send (`onDelivery(…, true)`), and a node takes `gw_time`
    (`onGatewayTime()`, research R6) and any embedded downlink frame.
 7. Everything else → `onReceive(frame, RxInfo)`. `RxInfo` carries RSSI, SNR, hops and the **local receive
-   time** (`rx_millis`, `rx_unix`) for latency measurement (constitution VI).
+   time** (`rx_millis`, `rx_unix`) for latency measurement (constitution VI). `hops` is
+   `kHopsUnknown` (255) when a direct-routed frame arrives and its route length is not known (§8).
 
 Rule 2 (sender is approved / matches the MeshCore identity) needs per-node identities. It arrives with
 onboarding (research R4) in the Gateway layer.
@@ -95,11 +99,35 @@ onboarding (research R4) in the Gateway layer.
 rx_auth_fail, rx_not_for_me, acks_sent, acks_received, delivered, delivery_failures`, plus last RSSI/SNR/hops.
 These feed the PDR, latency and recovery KPIs (constitution VIII).
 
-## 8. Transport (Phase B)
+## 8. Transport
 
 `MeshCoreComm` sends each frame as MeshCore `PAYLOAD_TYPE_GRP_DATA` (data-type `0xFF53`) on one private
-channel, by flood. Changing to peer datagrams + direct routing (research R2) changes only `MeshCoreComm`,
-not this interface. See open question OQ-4 in binary-protocol.md.
+channel. Per-node peer datagrams (research R2/R4) wait for onboarding; see OQ-4 in binary-protocol.md.
+
+**Flood** (default, every role): every relay repeats the frame once, up to `ttl_hops`.
+
+**Direct routing** (nodes, `setDirectRouting(true)`, task T040, OQ-11):
+1. **Learning.** A MeshCore flood lists the relays it passed. When a Gateway frame (ACK, ERROR,
+   CONFIG_UPDATE, COMMAND) reaches a node by flood, the node stores the reverse of that list as its
+   path to the Gateway. Any Gateway flood counts, even one addressed to another node. The Gateway
+   answers by flood, so every ACK refreshes the paths of the nodes that hear it.
+2. **Sending.** While the node has a path, its frames go direct: only the relays on the path repeat
+   them. An empty path (Gateway in range) goes out once and no relay repeats it.
+3. **Fallback.** The first direct send that misses its ACK drops the path, and its retries flood. The
+   Gateway's ACK to that flood brings the new path. A missed ACK after a flood keeps the path.
+4. **Checking.** A path not confirmed by a Gateway frame for `confirm` (default 5 min) makes the next
+   send ask for an ACK (§4 rule 6). A path unconfirmed for twice that long is not used. Without a path,
+   sends flood and ask for an ACK in the same way, to find one. At most one such request per
+   `probe gap` (default 1 min).
+5. **Saving.** `route_saver` gets the path whenever it changes (for NVS). `restoreRoute()` uses a saved
+   path at once and checks it on the first send. For deep sleep, keep `RouteTable::Snapshot` in RTC memory.
+6. **Hop count.** A direct-routed frame arrives with an empty path. A node uses its own path length.
+   The Gateway uses the hop count of that node's last flood, or the `hops` of its last NETWORK_STATUS
+   (its path length), whichever came last. Until it has either, `kHopsUnknown`.
+
+Transport hooks in `MeshCommBase`, used by this: `transmit()` gets a `TxInfo` (msg_id, type,
+ack_req, attempt); `transportWantsAck()` asks for an ACK (rule 6); `onAckTimeout(msg_id)` runs before
+each retry and before giving up.
 
 ## 9. Relays
 

@@ -14,11 +14,13 @@ MeshCoreComm::MeshCoreComm(mesh::Radio& radio, mesh::MillisecondClock& ms, mesh:
                            const MeshConfig& cfg)
     : mesh::Mesh(radio, ms, rng, rtc, mgr, tables),
       MeshCommBase(device_id, cfg),
+      route_saver(0),
       epoch_saver(0),
       radio_(radio),
       forwarding_(false),
       max_hops_(0),
-      neighbors_(device_id) {
+      neighbors_(device_id),
+      direct_routing_(false) {
   memset(&channel_, 0, sizeof(channel_));
   memset(&relay_stats_, 0, sizeof(relay_stats_));
 }
@@ -26,6 +28,15 @@ MeshCoreComm::MeshCoreComm(mesh::Radio& radio, mesh::MillisecondClock& ms, mesh:
 void MeshCoreComm::setForwarding(bool enabled, uint8_t max_hops) {
   forwarding_ = enabled;
   max_hops_ = max_hops;
+}
+
+void MeshCoreComm::setDirectRouting(bool enabled, const RouteTable::Config& cfg) {
+  direct_routing_ = enabled && config().role == ROLE_NODE;
+  route_ = RouteTable(cfg);
+}
+
+bool MeshCoreComm::restoreRoute(const RouteTable::Snapshot& snap) {
+  return direct_routing_ && route_.restore(snap, millis());
 }
 
 void MeshCoreComm::setChannelKey(const uint8_t key[16]) {
@@ -43,7 +54,7 @@ void MeshCoreComm::loop() {
   MeshCommBase::loop();
 }
 
-bool MeshCoreComm::transmit(const uint8_t* data, size_t len, uint32_t delay_ms) {
+bool MeshCoreComm::transmit(const uint8_t* data, size_t len, uint32_t delay_ms, const TxInfo& info) {
   if (len > proto::kMaxFrameSize) return false;
   // GRP_DATA layout shared by MeshCore apps: data_type (u16 LE), length, data.
   uint8_t buf[3 + proto::kMaxFrameSize];
@@ -54,8 +65,26 @@ bool MeshCoreComm::transmit(const uint8_t* data, size_t len, uint32_t delay_ms) 
 
   mesh::Packet* pkt = createGroupDatagram(PAYLOAD_TYPE_GRP_DATA, channel_, buf, 3 + len);
   if (pkt == NULL) return false;  // packet pool exhausted
-  sendFlood(pkt, delay_ms);
+
+  // Direct: only the relays on the path transmit, each removing itself from it.
+  // An empty path (Gateway in range) goes out once, and no relay repeats it.
+  bool direct = direct_routing_ && route_.useDirect(millis());
+  if (direct) {
+    sendDirect(pkt, route_.path(), route_.pathLen(), delay_ms);
+  } else {
+    sendFlood(pkt, delay_ms);
+  }
+  if (direct_routing_) route_.noteSent(info.msg_id, direct, info.ack_req);
   return true;
+}
+
+bool MeshCoreComm::transportWantsAck(uint8_t msg_type) {
+  (void)msg_type;
+  return direct_routing_ && route_.takeProbe(millis());
+}
+
+void MeshCoreComm::onAckTimeout(uint16_t msg_id) {
+  if (direct_routing_) route_.onAckTimeout(msg_id);  // the retry floods if the path failed
 }
 
 uint32_t MeshCoreComm::millisNow() { return millis(); }
@@ -119,10 +148,48 @@ void MeshCoreComm::onGroupDataRecv(mesh::Packet* packet, uint8_t type, const mes
   if (data_type != proto::kMeshCoreDataType) return;  // another app on the same channel
   size_t frame_len = data[2];
   if (frame_len > len - 3) return;  // decrypted data is padded to 16 bytes; never read past it
-  uint8_t hops = packet->isRouteFlood() ? packet->getPathHashCount() : 0;
+  const uint8_t* frame = &data[3];
+  uint32_t now = millis();
+
+  // A flood carries the relays it passed. A direct-routed packet arrives with
+  // an empty path, so its hop count comes from what we know about the route.
+  bool flood = packet->isRouteFlood();
+  uint8_t hops = flood ? packet->getPathHashCount() : kHopsUnknown;
+  uint8_t msg_type;
+  uint32_t device_id;
+  if (peekHeader(frame, frame_len, msg_type, device_id)) {
+    bool from_gateway = !proto::isUplinkType(msg_type);
+    if (config().role == ROLE_GATEWAY) {
+      if (!from_gateway && flood) hop_table_.remember(device_id, hops);
+      if (!from_gateway && !flood) {
+        // A node that sends direct never floods while its path works, so after a
+        // Gateway restart its NETWORK_STATUS (hops = its path length) is how the
+        // Gateway learns the hop count again.
+        if (msg_type == proto::MSG_NETWORK_STATUS) {
+          proto::Frame f;
+          if (proto::decode(frame, frame_len, f) == proto::OK && f.body.network.hops != kHopsUnknown) {
+            hop_table_.remember(device_id, f.body.network.hops);
+          }
+        }
+        hop_table_.lookup(device_id, hops);
+      }
+    } else if (from_gateway) {
+      if (direct_routing_ && flood) {
+        if (route_.learnFromFlood(packet->path, packet->path_len, now) && route_saver) {
+          RouteTable::Snapshot snap;
+          route_.save(snap);
+          route_saver(snap);
+        }
+      } else if (direct_routing_) {
+        route_.confirm(now);  // the Gateway reached us along our path
+      }
+      if (!flood && route_.valid()) hops = route_.hopCount();
+    }
+  }
+
   float rssi = radio_.getLastRSSI();
-  neighbors_.note(&data[3], frame_len, hops, rssi, packet->getSNR(), millis());
-  handleIncoming(&data[3], frame_len, rssi, packet->getSNR(), hops);
+  neighbors_.note(frame, frame_len, hops, rssi, packet->getSNR(), now);
+  handleIncoming(frame, frame_len, rssi, packet->getSNR(), hops);
 }
 
 }  // namespace solaris

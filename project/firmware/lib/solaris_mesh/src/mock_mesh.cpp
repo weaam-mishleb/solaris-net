@@ -70,8 +70,9 @@ MockMeshComm::MockMeshComm(MockMeshBus& bus, uint32_t device_id, const MeshConfi
 
 MockMeshComm::~MockMeshComm() { bus_.detach(this); }
 
-bool MockMeshComm::transmit(const uint8_t* data, size_t len, uint32_t delay_ms) {
+bool MockMeshComm::transmit(const uint8_t* data, size_t len, uint32_t delay_ms, const TxInfo& info) {
   sent.push_back(std::vector<uint8_t>(data, data + len));
+  sent_info.push_back(info);
   bus_.enqueue(deviceId(), data, len, delay_ms);
   return true;
 }

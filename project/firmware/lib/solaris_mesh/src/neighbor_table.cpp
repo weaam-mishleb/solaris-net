@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "solaris/frame.h"
+#include "solaris/routing.h"
 
 namespace solaris {
 
@@ -18,12 +19,9 @@ NeighborTable::NeighborTable(uint32_t self_device_id)
 
 void NeighborTable::note(const uint8_t* frame, size_t len, uint8_t hops, float rssi_dbm, float snr_db,
                          uint32_t now_ms) {
-  // Header layout (binary-protocol.md): ver_flags, msg_type, device_id (u32 LE), ...
-  if (frame == 0 || len < proto::kHeaderSize) return;
-  if ((frame[0] >> proto::kVersionShift) != proto::kVersion) return;
-  uint8_t msg_type = frame[1];
-  uint32_t device_id = (uint32_t)frame[2] | ((uint32_t)frame[3] << 8) | ((uint32_t)frame[4] << 16) |
-                       ((uint32_t)frame[5] << 24);
+  uint8_t msg_type;
+  uint32_t device_id;
+  if (!peekHeader(frame, len, msg_type, device_id)) return;
 
   if (!proto::isUplinkType(msg_type)) {
     gateway_.heard = true;

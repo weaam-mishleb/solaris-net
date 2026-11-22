@@ -71,14 +71,15 @@ class MockMeshComm : public MeshCommBase {
   float rx_snr_db;
   uint8_t rx_hops;
 
-  // Every transmitted frame, for assertions.
+  // Every transmitted frame, and what send() said about it, for assertions.
   std::vector<std::vector<uint8_t> > sent;
+  std::vector<TxInfo> sent_info;
   // Last clock received from a Gateway ACK, 0 = none.
   uint32_t gateway_time = 0;
 
  protected:
   void onGatewayTime(uint32_t unix_time) override { gateway_time = unix_time; }
-  bool transmit(const uint8_t* data, size_t len, uint32_t delay_ms) override;
+  bool transmit(const uint8_t* data, size_t len, uint32_t delay_ms, const TxInfo& info) override;
   uint32_t millisNow() override { return bus_.now(); }
   uint32_t randomUpTo(uint32_t max_inclusive) override;
   uint32_t unixTimeNow() override { return bus_.unixTime(); }

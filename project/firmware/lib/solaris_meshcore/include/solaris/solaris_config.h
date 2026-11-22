@@ -39,6 +39,22 @@
 #define SOLARIS_INTERVAL_JITTER_PCT 10
 #endif
 
+// ---- Direct routing (T040) ----------------------------------------------------
+// 1 = the test node sends along the path learned from the Gateway's floods, and
+// floods again when a direct send misses its ACK.
+#ifndef SOLARIS_DIRECT_ROUTING
+#define SOLARIS_DIRECT_ROUTING 1
+#endif
+// A path not confirmed by a Gateway frame for this long makes the next send ask
+// for an ACK; unconfirmed for twice this long, it is not used.
+#ifndef SOLARIS_ROUTE_CONFIRM_S
+#define SOLARIS_ROUTE_CONFIRM_S 300
+#endif
+// At most one such ACK request (to check or to find a path) per this interval.
+#ifndef SOLARIS_ROUTE_PROBE_GAP_S
+#define SOLARIS_ROUTE_PROBE_GAP_S 60
+#endif
+
 // ---- Relay -----------------------------------------------------------------
 // NodeConfiguration.ttl_hops (data-model.md): default 6, range 1..16. A flood
 // packet that already passed this many relays is not forwarded again.

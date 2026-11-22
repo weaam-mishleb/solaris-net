@@ -54,6 +54,13 @@ uint16_t MeshCommBase::takeSeq() {
   return s;
 }
 
+MeshCommBase::Pending* MeshCommBase::freeSlot() {
+  for (size_t i = 0; i < kMaxPending; i++) {
+    if (!pending_[i].used) return &pending_[i];
+  }
+  return 0;
+}
+
 size_t MeshCommBase::pendingCount() const {
   size_t n = 0;
   for (size_t i = 0; i < kMaxPending; i++) n += pending_[i].used ? 1 : 0;
@@ -93,7 +100,15 @@ int32_t MeshCommBase::send(Frame& frame, const SendOptions& opts) {
   if (requiresAuth(type)) h.auth = true;
   h.priority = opts.priority >= 0 ? (uint8_t)opts.priority : defaultPriority(type);
   bool by_policy = ((cfg_.ack_policy >> type) & 1u) != 0;
-  h.ack_req = type != MSG_ACK && (opts.ack >= 0 ? opts.ack == 1 : by_policy);
+  if (type == MSG_ACK) {
+    h.ack_req = false;
+  } else if (opts.ack >= 0) {
+    h.ack_req = opts.ack == 1;
+  } else {
+    // The transport may ask for an ACK to check its route, but only if the
+    // send can still go out: a probe must never get a frame refused.
+    h.ack_req = by_policy || (freeSlot() != 0 && transportWantsAck(type));
+  }
 
   if (!msg_id_initialized_) {
     // Random start, so msg_ids from before a reboot are not mistaken for retries.
@@ -104,9 +119,7 @@ int32_t MeshCommBase::send(Frame& frame, const SendOptions& opts) {
 
   Pending* slot = 0;
   if (h.ack_req) {
-    for (size_t i = 0; i < kMaxPending && slot == 0; i++) {
-      if (!pending_[i].used) slot = &pending_[i];
-    }
+    slot = freeSlot();
     if (slot == 0) return ERR_BUFFER_TOO_SMALL;  // too many sends waiting for an ACK
   }
 
@@ -117,7 +130,8 @@ int32_t MeshCommBase::send(Frame& frame, const SendOptions& opts) {
     return len;
   }
   uint32_t delay = h.priority <= 1 ? 0 : randomUpTo(cfg_.max_jitter_ms);
-  if (!transmit(buf, (size_t)len, delay)) {
+  TxInfo info = {h.msg_id, type, h.ack_req, 0};
+  if (!transmit(buf, (size_t)len, delay, info)) {
     stats_.tx_errors++;
     return ERR_BUFFER_TOO_SMALL;
   }
@@ -138,6 +152,7 @@ void MeshCommBase::loop() {
     Pending& p = pending_[i];
     if (!p.used || !reached(now, p.next_at)) continue;
 
+    onAckTimeout(p.frame.header.msg_id);
     if (p.attempt >= cfg_.retry_limit) {
       p.used = false;
       stats_.delivery_failures++;
@@ -147,7 +162,8 @@ void MeshCommBase::loop() {
     p.attempt++;
     uint8_t buf[kMaxFrameSize];
     int len = encodeForWire(p.frame, buf);
-    if (len > 0 && transmit(buf, (size_t)len, 0)) {
+    TxInfo info = {p.frame.header.msg_id, p.frame.header.msg_type, true, p.attempt};
+    if (len > 0 && transmit(buf, (size_t)len, 0, info)) {
       stats_.tx_retries++;
     } else {
       stats_.tx_errors++;

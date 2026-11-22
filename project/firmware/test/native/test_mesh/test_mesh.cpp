@@ -371,6 +371,87 @@ static void test_pending_table_limit() {
   TEST_ASSERT_TRUE(node.send(extra) >= 0);  // unacknowledged sends still go out
 }
 
+// A transport with routing hooks, like MeshCoreComm with direct routing on.
+class RoutingNode : public MockMeshComm {
+ public:
+  RoutingNode(MockMeshBus& bus, uint32_t id) : MockMeshComm(bus, id) {}
+  int want_ack = 0;  // how many more sends should ask for an ACK
+  int asked = 0;     // times transportWantsAck() was called
+  std::vector<uint16_t> timeouts;
+
+ protected:
+  bool transportWantsAck(uint8_t) override {
+    asked++;
+    if (want_ack <= 0) return false;
+    want_ack--;
+    return true;
+  }
+  void onAckTimeout(uint16_t msg_id) override { timeouts.push_back(msg_id); }
+};
+
+static void test_transport_can_ask_for_an_ack_on_a_routine_frame() {
+  MockMeshBus bus;
+  RoutingNode node(bus, kNodeId);
+  MockMeshComm gw(bus, kGatewayId, gatewayConfig());
+  Recorder r;
+  r.track(node);
+  node.want_ack = 1;
+
+  Frame f = heartbeat();  // no ACK by contract default
+  node.send(f);
+  TEST_ASSERT_TRUE(node.sent_info.back().ack_req);
+  TEST_ASSERT_EQUAL_UINT32(1, node.pendingCount());
+  bus.advance(5000);
+  TEST_ASSERT_EQUAL_INT(1, r.delivered);
+
+  Frame g = heartbeat();  // the transport is satisfied now
+  node.send(g);
+  TEST_ASSERT_FALSE(node.sent_info.back().ack_req);
+}
+
+static void test_explicit_no_ack_is_never_overridden() {
+  MockMeshBus bus;
+  RoutingNode node(bus, kNodeId);
+  node.want_ack = 1;
+  SendOptions no_ack;
+  no_ack.ack = 0;
+  Frame f = battery(40);
+  node.send(f, no_ack);
+  TEST_ASSERT_FALSE(node.sent_info.back().ack_req);
+  TEST_ASSERT_EQUAL_INT(0, node.asked);
+}
+
+static void test_full_pending_table_skips_the_route_check_instead_of_refusing() {
+  MockMeshBus bus;
+  RoutingNode node(bus, kNodeId);
+  for (size_t i = 0; i < MeshCommBase::kMaxPending; i++) {
+    Frame f = battery(10);
+    node.send(f, SendOptions::reliable());
+  }
+  node.want_ack = 1;
+  Frame f = heartbeat();
+  TEST_ASSERT_TRUE(node.send(f) >= 0);
+  TEST_ASSERT_FALSE(node.sent_info.back().ack_req);
+  TEST_ASSERT_EQUAL_INT(0, node.asked);
+}
+
+static void test_ack_timeout_is_reported_before_each_retry_and_before_giving_up() {
+  MockMeshBus bus;
+  RoutingNode node(bus, kNodeId);  // no Gateway: every try times out
+  Frame f = battery(30);
+  int32_t msg_id = node.send(f, SendOptions::reliable());
+  bus.advance(kRetryWindowMs);
+
+  TEST_ASSERT_EQUAL_UINT32(4, node.sent_info.size());
+  for (uint8_t i = 0; i < 4; i++) {
+    TEST_ASSERT_EQUAL_UINT16((uint16_t)msg_id, node.sent_info[i].msg_id);
+    TEST_ASSERT_EQUAL_UINT8(i, node.sent_info[i].attempt);
+    TEST_ASSERT_TRUE(node.sent_info[i].ack_req);
+  }
+  TEST_ASSERT_EQUAL_UINT32(4, node.timeouts.size());  // 3 retries + giving up
+  TEST_ASSERT_EQUAL_UINT16((uint16_t)msg_id, node.timeouts[0]);
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_reliable_uplink_is_acked_with_gateway_time);
@@ -387,5 +468,9 @@ int main(int, char**) {
   RUN_TEST(test_queued_command_rides_on_the_ack);
   RUN_TEST(test_seq_wrap_starts_a_new_epoch);
   RUN_TEST(test_pending_table_limit);
+  RUN_TEST(test_transport_can_ask_for_an_ack_on_a_routine_frame);
+  RUN_TEST(test_explicit_no_ack_is_never_overridden);
+  RUN_TEST(test_full_pending_table_skips_the_route_check_instead_of_refusing);
+  RUN_TEST(test_ack_timeout_is_reported_before_each_retry_and_before_giving_up);
   return UNITY_END();
 }

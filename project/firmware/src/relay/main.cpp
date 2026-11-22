@@ -263,7 +263,11 @@ static void updateDisplay() {
   display.setCursor(0, 36);
   display.print(buf);
   if (gw.heard) {
-    snprintf(buf, sizeof(buf), "gw h%u %.0fdBm snr%.1f", (unsigned)gw.hops, (double)gw.rssi_dbm, (double)gw.snr_db);
+    if (gw.hops == kHopsUnknown) {
+      snprintf(buf, sizeof(buf), "gw h? %.0fdBm snr%.1f", (double)gw.rssi_dbm, (double)gw.snr_db);
+    } else {
+      snprintf(buf, sizeof(buf), "gw h%u %.0fdBm snr%.1f", (unsigned)gw.hops, (double)gw.rssi_dbm, (double)gw.snr_db);
+    }
   } else {
     snprintf(buf, sizeof(buf), "gw not heard yet");
   }

@@ -56,6 +56,16 @@ static void halt(const char* why) {
 
 static void storeEpoch(uint16_t epoch) { saveEpoch(prefs, epoch); }
 
+// Saved only when a different path is learned, so flash writes stay rare.
+static void storeRoute(const RouteTable::Snapshot& snap) { prefs.putBytes("route", &snap, sizeof(snap)); }
+
+// Hop count as text: kHopsUnknown (direct-routed, route length not known) is "?".
+static const char* hopsText(uint8_t hops, char* buf, size_t cap, const char* unknown) {
+  if (hops == kHopsUnknown) return unknown;
+  snprintf(buf, cap, "%u", (unsigned)hops);
+  return buf;
+}
+
 static uint32_t jittered(uint32_t seconds) {
   uint32_t base = seconds * 1000;
   return base + (uint32_t)random(0, (long)(base * SOLARIS_INTERVAL_JITTER_PCT / 100) + 1);
@@ -91,6 +101,16 @@ static void printStats() {
       (unsigned long)s.rx_not_for_me, (unsigned long)s.acks_sent, (unsigned long)s.acks_received,
       (unsigned long)s.delivered, (unsigned long)s.delivery_failures, (unsigned)comm->pendingCount(),
       (double)s.last_rssi_dbm, (double)s.last_snr_db, (unsigned)s.last_hops);
+  if (comm->directRouting()) {
+    const RouteTable& r = comm->route();
+    const RouteTable::Stats& rs = r.stats();
+    Serial.printf(
+        "{\"event\":\"route\",\"mode\":\"%s\",\"hops\":%u,\"learned\":%lu,\"dropped\":%lu,"
+        "\"direct_sends\":%lu,\"flood_sends\":%lu,\"probes\":%lu}\n",
+        r.useDirect(millis()) ? "direct" : "flood", (unsigned)r.hopCount(), (unsigned long)rs.learned,
+        (unsigned long)rs.dropped, (unsigned long)rs.direct_sends, (unsigned long)rs.flood_sends,
+        (unsigned long)rs.probes);
+  }
 }
 
 static void reportSend(Frame& f, int32_t result) {
@@ -154,8 +174,10 @@ static void onFrame(const Frame& f, const RxInfo& info) {
     Serial.println("{\"event\":\"rx_error\",\"error\":\"json_overflow\"}");
     return;
   }
-  Serial.printf("{\"event\":\"rx\",\"rssi\":%.1f,\"snr\":%.2f,\"hops\":%u,\"rx_ms\":%lu,\"rx_unix\":%lu,\"frame\":%s}\n",
-                (double)info.rssi_dbm, (double)info.snr_db, (unsigned)info.hops, (unsigned long)info.rx_millis,
+  char hops[8];
+  Serial.printf("{\"event\":\"rx\",\"rssi\":%.1f,\"snr\":%.2f,\"hops\":%s,\"rx_ms\":%lu,\"rx_unix\":%lu,\"frame\":%s}\n",
+                (double)info.rssi_dbm, (double)info.snr_db, hopsText(info.hops, hops, sizeof(hops), "null"),
+                (unsigned long)info.rx_millis,
                 (unsigned long)info.rx_unix, json);
 }
 
@@ -216,7 +238,16 @@ static void updateDisplay() {
   snprintf(buf, sizeof(buf), "Solaris %s %08lx", kRoleName, (unsigned long)comm->deviceId());
   display.setCursor(0, 0);
   display.print(buf);
-  snprintf(buf, sizeof(buf), "%.3fMHz %ddBm", (double)LORA_FREQ, SOLARIS_TX_POWER_DBM);
+  // Route: "d<hops>" while sending direct, "fl" while flooding.
+  char route[8] = "";
+  if (comm->directRouting()) {
+    if (comm->route().useDirect(millis())) {
+      snprintf(route, sizeof(route), " d%u", (unsigned)comm->route().hopCount());
+    } else {
+      snprintf(route, sizeof(route), " fl");
+    }
+  }
+  snprintf(buf, sizeof(buf), "%.3fMHz %ddBm%s", (double)LORA_FREQ, SOLARIS_TX_POWER_DBM, route);
   display.setCursor(0, 12);
   display.print(buf);
   snprintf(buf, sizeof(buf), "tx %lu ok %lu fail %lu", (unsigned long)s.tx_frames, (unsigned long)s.delivered,
@@ -227,8 +258,9 @@ static void updateDisplay() {
            (unsigned long)s.rx_duplicates);
   display.setCursor(0, 36);
   display.print(buf);
-  snprintf(buf, sizeof(buf), "rssi %.0f snr %.1f h%u", (double)s.last_rssi_dbm, (double)s.last_snr_db,
-           (unsigned)s.last_hops);
+  char hops[8];
+  snprintf(buf, sizeof(buf), "rssi %.0f snr %.1f h%s", (double)s.last_rssi_dbm, (double)s.last_snr_db,
+           hopsText(s.last_hops, hops, sizeof(hops), "?"));
   display.setCursor(0, 48);
   display.print(buf);
   display.endFrame();
@@ -262,6 +294,15 @@ void setup() {
   comm->setFirmwareVersion(SOLARIS_FW_MAJOR, SOLARIS_FW_MINOR, SOLARIS_FW_PATCH);
   comm->setSequence(nextBootEpoch(prefs), 0);
   comm->epoch_saver = storeEpoch;
+  if (!kIsSink && SOLARIS_DIRECT_ROUTING) {
+    RouteTable::Config rc;
+    rc.confirm_ms = SOLARIS_ROUTE_CONFIRM_S * 1000UL;
+    rc.probe_gap_ms = SOLARIS_ROUTE_PROBE_GAP_S * 1000UL;
+    comm->setDirectRouting(true, rc);
+    comm->route_saver = storeRoute;
+    RouteTable::Snapshot snap;
+    if (prefs.getBytes("route", &snap, sizeof(snap)) == sizeof(snap)) comm->restoreRoute(snap);
+  }
   comm->begin();
   comm->onReceive(onFrame);
   comm->onDelivery(onDelivery);
