@@ -34,7 +34,7 @@ The system is designed to collect sensor data, transmit it through a wireless me
 
 ## 👥 Project Team
 
-**Developed by:** Oshri Zalman, Weaam Mishleb, Yair Cohen, Ron Perelman, Ariel Swissa.
+**Developed by:** Oshri Zalman, Weaam Mishleb, Yair Cohen, Ron Perelman.
 
 The project is developed as part of an academic engineering project.
 

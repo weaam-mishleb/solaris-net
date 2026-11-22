@@ -1,0 +1,562 @@
+# Solaris Net - Home Assistant package (contract v0.1)
+# Spec: specs/002-phase-a-mqtt-mvp  ·  Contract: contracts/mqtt-v0.1.md  ·  Policy: docs/alert-policy.md
+#
+# What this package does, with zero per-node YAML (constitution VII):
+#   1. Node registry      - sensor.solaris_node_registry keeps per-node state in its attributes (D6)
+#   2. Ingest             - validates every v0.1 message, registers new nodes via MQTT Discovery (D4)
+#   3. Battery alerts     - warning / critical with hysteresis (D7)
+#   4. Offline alerts     - missed_reports x report_interval, checked every minute (D8)
+#   5. Settings           - 8 operator-tunable helpers, seeded once with defaults (D9)
+#
+# Concurrency rule: only the registry template sensor writes node state, and only in response
+# to the events solaris_node_seen / solaris_alert_state / solaris_node_removed / HA start.
+# The ingest automation runs queued, so one message is processed at a time.
+
+# ----------------------------------------------------------------------------------------------
+# Settings (data-model.md AlertSettings). No `initial:` -> operator edits survive restarts.
+# ----------------------------------------------------------------------------------------------
+input_number:
+  solaris_battery_warn_pct:
+    name: "Solaris battery warning below (%)"
+    min: 1
+    max: 99
+    step: 1
+    unit_of_measurement: "%"
+    mode: box
+    icon: mdi:battery-alert
+  solaris_battery_crit_pct:
+    name: "Solaris battery critical below (%)"
+    min: 0
+    max: 98
+    step: 1
+    unit_of_measurement: "%"
+    mode: box
+    icon: mdi:battery-alert-variant-outline
+  solaris_battery_warn_v:
+    name: "Solaris battery warning below (V)"
+    min: 2.5
+    max: 4.5
+    step: 0.01
+    unit_of_measurement: "V"
+    mode: box
+    icon: mdi:battery-alert
+  solaris_battery_crit_v:
+    name: "Solaris battery critical below (V)"
+    min: 2.5
+    max: 4.5
+    step: 0.01
+    unit_of_measurement: "V"
+    mode: box
+    icon: mdi:battery-alert-variant-outline
+  solaris_battery_recovery_pct:
+    name: "Solaris battery recovery margin (pp)"
+    min: 0
+    max: 20
+    step: 1
+    unit_of_measurement: "pp"
+    mode: box
+    icon: mdi:battery-sync
+  solaris_battery_recovery_v:
+    name: "Solaris battery recovery margin (V)"
+    min: 0
+    max: 0.5
+    step: 0.01
+    unit_of_measurement: "V"
+    mode: box
+    icon: mdi:battery-sync
+  solaris_offline_missed_reports:
+    name: "Solaris offline after missed reports"
+    min: 1
+    max: 20
+    step: 1
+    mode: box
+    icon: mdi:lan-disconnect
+  solaris_report_interval_min:
+    name: "Solaris expected reporting interval (min)"
+    min: 1
+    max: 1440
+    step: 1
+    unit_of_measurement: "min"
+    mode: box
+    icon: mdi:timer-outline
+
+input_boolean:
+  solaris_defaults_seeded:
+    name: "Solaris alert defaults seeded"
+    icon: mdi:check-decagram
+
+# ----------------------------------------------------------------------------------------------
+# Node registry (data-model.md NodeRecord). State = number of known nodes.
+# ----------------------------------------------------------------------------------------------
+template:
+  - triggers:
+      - trigger: event
+        event_type: solaris_node_seen
+        id: seen
+      - trigger: event
+        event_type: solaris_alert_state
+        id: offline
+      - trigger: event
+        event_type: solaris_node_removed
+        id: removed
+      - trigger: homeassistant
+        event: start
+        id: start
+    sensor:
+      - name: "Solaris node registry"
+        unique_id: solaris_node_registry
+        icon: mdi:access-point-network
+        unit_of_measurement: "nodes"
+        state: >-
+          {%- set nodes = (this.attributes.get('nodes') or {}) if this is defined else {} -%}
+          {%- set n = nodes | count -%}
+          {%- if trigger.id == 'seen' and trigger.event.data.device_id not in nodes -%}{{ n + 1 }}
+          {%- elif trigger.id == 'removed' and trigger.event.data.device_id in nodes -%}{{ n - 1 }}
+          {%- else -%}{{ n }}{%- endif -%}
+        attributes:
+          nodes: >-
+            {%- set nodes = (this.attributes.get('nodes') or {}) if this is defined else {} -%}
+            {%- set ns = namespace(out={}) -%}
+            {%- if trigger.id == 'seen' -%}
+              {%- set d = trigger.event.data -%}
+              {%- set old = nodes.get(d.device_id) or {'device_id': d.device_id, 'first_seen': d.rx, 'battery_severity': 'none'} -%}
+              {%- set rec = dict(old, last_rx=d.rx, offline=false) -%}
+              {%- if d.battery_severity is defined -%}{%- set rec = dict(rec, battery_severity=d.battery_severity) -%}{%- endif -%}
+              {{ dict(nodes, **{d.device_id: rec}) }}
+            {%- elif trigger.id == 'offline' -%}
+              {%- for k, v in nodes.items() -%}
+                {%- set ns.out = dict(ns.out, **{k: (dict(v, offline=true) if k in trigger.event.data.device_ids else v)}) -%}
+              {%- endfor -%}
+              {{ ns.out }}
+            {%- elif trigger.id == 'removed' -%}
+              {%- for k, v in nodes.items() if k != trigger.event.data.device_id -%}
+                {%- set ns.out = dict(ns.out, **{k: v}) -%}
+              {%- endfor -%}
+              {{ ns.out }}
+            {%- elif trigger.id == 'start' -%}
+              {#- Restart offline timers so a long HA/broker restart causes no alert burst (D6). -#}
+              {%- set rx = now().isoformat() -%}
+              {%- for k, v in nodes.items() -%}
+                {%- set ns.out = dict(ns.out, **{k: dict(v, last_rx=rx)}) -%}
+              {%- endfor -%}
+              {{ ns.out }}
+            {%- else -%}{{ nodes }}{%- endif -%}
+
+recorder:
+  exclude:
+    entities:
+      - sensor.solaris_node_registry
+
+# ----------------------------------------------------------------------------------------------
+# Automations
+# ----------------------------------------------------------------------------------------------
+automation:
+  # Seed the documented defaults once (D9). This is the ONLY place the default numbers live.
+  - id: solaris_seed_defaults
+    alias: "Solaris: seed alert defaults"
+    mode: single
+    triggers:
+      - trigger: homeassistant
+        event: start
+    conditions:
+      - condition: state
+        entity_id: input_boolean.solaris_defaults_seeded
+        state: "off"
+    variables: &solaris_defaults
+      warn_pct: 20
+      crit_pct: 10
+      warn_v: 3.40
+      crit_v: 3.20
+      recovery_pct: 2
+      recovery_v: 0.05
+      missed_reports: 3
+      report_interval_min: 15
+    actions:
+      - action: input_number.set_value
+        target: { entity_id: input_number.solaris_battery_warn_pct }
+        data: { value: "{{ warn_pct }}" }
+      - action: input_number.set_value
+        target: { entity_id: input_number.solaris_battery_crit_pct }
+        data: { value: "{{ crit_pct }}" }
+      - action: input_number.set_value
+        target: { entity_id: input_number.solaris_battery_warn_v }
+        data: { value: "{{ warn_v }}" }
+      - action: input_number.set_value
+        target: { entity_id: input_number.solaris_battery_crit_v }
+        data: { value: "{{ crit_v }}" }
+      - action: input_number.set_value
+        target: { entity_id: input_number.solaris_battery_recovery_pct }
+        data: { value: "{{ recovery_pct }}" }
+      - action: input_number.set_value
+        target: { entity_id: input_number.solaris_battery_recovery_v }
+        data: { value: "{{ recovery_v }}" }
+      - action: input_number.set_value
+        target: { entity_id: input_number.solaris_offline_missed_reports }
+        data: { value: "{{ missed_reports }}" }
+      - action: input_number.set_value
+        target: { entity_id: input_number.solaris_report_interval_min }
+        data: { value: "{{ report_interval_min }}" }
+      - action: input_boolean.turn_on
+        target: { entity_id: input_boolean.solaris_defaults_seeded }
+
+  # Ingest every v0.1 message: validate, register, evaluate battery, clear offline (D4, D7, D8).
+  - id: solaris_ingest
+    alias: "Solaris: ingest v0.1 messages"
+    mode: queued
+    max: 200
+    triggers:
+      - trigger: mqtt
+        topic: "solaris/nodes/+/battery"
+      - trigger: mqtt
+        topic: "solaris/nodes/+/heartbeat"
+      - trigger: mqtt
+        topic: "solaris/nodes/+/location"
+    variables:
+      device_id: "{{ trigger.topic.split('/')[2] }}"
+      mtype: "{{ trigger.topic.split('/')[3] }}"
+      p: "{{ trigger.payload_json if trigger.payload_json is defined and trigger.payload_json is mapping else {} }}"
+      # Contract checks (contracts/mqtt-v0.1.md section 2-3). Invalid messages are ignored (section 3.4).
+      valid: >-
+        {%- set ok = p is mapping
+              and p.get('device_id') == device_id
+              and device_id is match('^[a-z0-9][a-z0-9_-]{0,31}$')
+              and p.get('type') == mtype
+              and p.get('timestamp') is string
+              and p.get('timestamp') is match('^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{1,3})?Z$') -%}
+        {%- if ok and mtype == 'battery' -%}
+          {%- set v = p.get('voltage') -%}{%- set c = p.get('percentage') -%}
+          {%- set ok = v is number and v is not boolean and 0 <= v <= 10
+                   and c is number and c is not boolean and 0 <= c <= 100 -%}
+        {%- elif ok and mtype == 'location' -%}
+          {%- set la = p.get('lat') -%}{%- set lo = p.get('lon') -%}
+          {%- set ok = la is number and la is not boolean and -90 <= la <= 90
+                   and lo is number and lo is not boolean and -180 <= lo <= 180 -%}
+        {%- elif ok and mtype == 'heartbeat' and 'uptime_sec' in p -%}
+          {%- set u = p.get('uptime_sec') -%}
+          {%- set ok = u is integer and u is not boolean and u >= 0 -%}
+        {%- endif -%}
+        {{ ok }}
+    conditions:
+      - condition: template
+        value_template: "{{ valid }}"
+    actions:
+      # Read registry state HERE, not in the automation-level `variables` (those are rendered
+      # when the trigger fires, so queued messages would all see the same stale registry).
+      - variables:
+          rec: "{{ (state_attr('sensor.solaris_node_registry', 'nodes') or {}).get(device_id) }}"
+          is_new: "{{ rec is none }}"
+          rx: "{{ now().isoformat() }}"
+      # --- New node: publish the 5 discovery configs (data-model.md Discovery Entity) --------
+      - if:
+          - condition: template
+            value_template: "{{ is_new }}"
+        then:
+          - repeat:
+              for_each: >-
+                {%- set dev = {'identifiers': ['solaris_' ~ device_id], 'name': 'Solaris ' ~ device_id,
+                               'manufacturer': 'Solaris Net', 'model': 'node (contract v0.1)'} -%}
+                {%- set org = {'name': 'Solaris Net HA package'} -%}
+                {#- Value templates are evaluated later by MQTT discovery, so keep them literal. -#}
+                {%- set vt_voltage -%}{% raw %}{{ value_json.voltage }}{% endraw %}{%- endset -%}
+                {%- set vt_percentage -%}{% raw %}{{ value_json.percentage }}{% endraw %}{%- endset -%}
+                {%- set vt_timestamp -%}{% raw %}{{ value_json.timestamp }}{% endraw %}{%- endset -%}
+                {%- set vt_location -%}{% raw %}{{ {"latitude": value_json.lat, "longitude": value_json.lon, "gps_accuracy": 0} | tojson }}{% endraw %}{%- endset -%}
+                {%- set base = 'solaris/nodes/' ~ device_id -%}
+                {{ [
+                  {'component': 'sensor', 'object': 'battery_voltage', 'config': {
+                    'name': 'Battery voltage', 'unique_id': 'solaris_' ~ device_id ~ '_battery_voltage',
+                    'state_topic': base ~ '/battery', 'value_template': vt_voltage,
+                    'device_class': 'voltage', 'unit_of_measurement': 'V', 'state_class': 'measurement',
+                    'device': dev, 'origin': org}},
+                  {'component': 'sensor', 'object': 'battery_percentage', 'config': {
+                    'name': 'Battery', 'unique_id': 'solaris_' ~ device_id ~ '_battery_percentage',
+                    'state_topic': base ~ '/battery', 'value_template': vt_percentage,
+                    'device_class': 'battery', 'unit_of_measurement': '%', 'state_class': 'measurement',
+                    'device': dev, 'origin': org}},
+                  {'component': 'sensor', 'object': 'last_seen', 'config': {
+                    'name': 'Last seen', 'unique_id': 'solaris_' ~ device_id ~ '_last_seen',
+                    'state_topic': base ~ '/heartbeat', 'value_template': vt_timestamp,
+                    'device_class': 'timestamp', 'device': dev, 'origin': org}},
+                  {'component': 'device_tracker', 'object': 'location', 'config': {
+                    'name': 'Location', 'unique_id': 'solaris_' ~ device_id ~ '_location',
+                    'json_attributes_topic': base ~ '/location',
+                    'json_attributes_template': vt_location,
+                    'source_type': 'gps', 'device': dev, 'origin': org}},
+                  {'component': 'binary_sensor', 'object': 'online', 'config': {
+                    'name': 'Online', 'unique_id': 'solaris_' ~ device_id ~ '_online',
+                    'state_topic': 'solaris/ha/nodes/' ~ device_id ~ '/online',
+                    'payload_on': 'online', 'payload_off': 'offline', 'device_class': 'connectivity',
+                    'device': dev, 'origin': org}}
+                ] }}
+              sequence:
+                - action: mqtt.publish
+                  data:
+                    topic: "homeassistant/{{ repeat.item.component }}/{{ device_id }}/{{ repeat.item.object }}/config"
+                    payload: "{{ repeat.item.config | to_json }}"
+                    retain: true
+                    qos: 1
+          - action: mqtt.publish
+            data:
+              topic: "solaris/ha/nodes/{{ device_id }}/online"
+              payload: "online"
+              retain: true
+              qos: 1
+
+      # --- Offline -> online (D8, FR-022) ---------------------------------------------------
+      - if:
+          - condition: template
+            value_template: "{{ rec is not none and rec.offline }}"
+        then:
+          - action: persistent_notification.dismiss
+            data:
+              notification_id: "solaris_offline_{{ device_id }}"
+          - action: mqtt.publish
+            data:
+              topic: "solaris/ha/nodes/{{ device_id }}/online"
+              payload: "online"
+              retain: true
+              qos: 1
+          - event: solaris_alert
+            event_data:
+              alert_id: "solaris_offline_{{ device_id }}"
+              type: offline
+              severity: warning
+              device_id: "{{ device_id }}"
+              value: "{{ rec.last_rx }}"
+              raised_at: null
+              cleared_at: "{{ rx }}"
+              state: cleared
+
+      # --- Battery evaluation (D7) + registry update (single writer) -------------------------
+      - if:
+          - condition: template
+            value_template: "{{ mtype == 'battery' }}"
+        then:
+          - action: script.solaris_evaluate_battery
+            data:
+              device_id: "{{ device_id }}"
+              percentage: "{{ p.percentage }}"
+              voltage: "{{ p.voltage }}"
+              prev: "{{ rec.battery_severity if rec else 'none' }}"
+            response_variable: battery
+          - event: solaris_node_seen
+            event_data:
+              device_id: "{{ device_id }}"
+              rx: "{{ rx }}"
+              battery_severity: "{{ battery.severity }}"
+        else:
+          - event: solaris_node_seen
+            event_data:
+              device_id: "{{ device_id }}"
+              rx: "{{ rx }}"
+
+      # Wait until the registry shows this message, so the next queued message reads fresh
+      # state (no duplicate discovery, no stale battery severity).
+      - wait_template: >-
+          {{ ((state_attr('sensor.solaris_node_registry', 'nodes') or {}).get(device_id) or {}).get('last_rx') == rx }}
+        timeout: "00:00:05"
+        continue_on_timeout: true
+
+  # Offline sweep every minute (D8).
+  - id: solaris_offline_sweep
+    alias: "Solaris: offline sweep"
+    mode: single
+    triggers:
+      - trigger: time_pattern
+        minutes: "/1"
+    variables:
+      missed: "{{ states('input_number.solaris_offline_missed_reports') | float(3) }}"
+      interval_min: "{{ states('input_number.solaris_report_interval_min') | float(15) }}"
+      timeout_s: "{{ missed * interval_min * 60 }}"
+      newly_offline: >-
+        {%- set ns = namespace(ids=[]) -%}
+        {%- for k, v in (state_attr('sensor.solaris_node_registry', 'nodes') or {}).items() -%}
+          {%- if not v.offline and v.last_rx and (now() - as_datetime(v.last_rx)).total_seconds() > timeout_s -%}
+            {%- set ns.ids = ns.ids + [k] -%}
+          {%- endif -%}
+        {%- endfor -%}
+        {{ ns.ids }}
+    conditions:
+      - condition: template
+        value_template: "{{ newly_offline | count > 0 }}"
+    actions:
+      - repeat:
+          for_each: "{{ newly_offline }}"
+          sequence:
+            - variables:
+                last_rx: "{{ state_attr('sensor.solaris_node_registry', 'nodes')[repeat.item].last_rx }}"
+            - action: persistent_notification.create
+              data:
+                notification_id: "solaris_offline_{{ repeat.item }}"
+                title: "Solaris: node {{ repeat.item }} offline"
+                message: >-
+                  No message from **{{ repeat.item }}** since
+                  {{ as_timestamp(last_rx) | timestamp_custom('%Y-%m-%d %H:%M:%S') }}
+                  (timeout {{ missed | int }} × {{ interval_min | int }} min).
+            - action: mqtt.publish
+              data:
+                topic: "solaris/ha/nodes/{{ repeat.item }}/online"
+                payload: "offline"
+                retain: true
+                qos: 1
+            - event: solaris_alert
+              event_data:
+                alert_id: "solaris_offline_{{ repeat.item }}"
+                type: offline
+                severity: warning
+                device_id: "{{ repeat.item }}"
+                value: "{{ last_rx }}"
+                raised_at: "{{ now().isoformat() }}"
+                cleared_at: null
+                state: active
+      - event: solaris_alert_state
+        event_data:
+          device_ids: "{{ newly_offline }}"
+
+# ----------------------------------------------------------------------------------------------
+# Scripts
+# ----------------------------------------------------------------------------------------------
+script:
+  # Battery severity with hysteresis (D7). Returns {"severity": "none"|"warning"|"critical"}.
+  solaris_evaluate_battery:
+    alias: "Solaris: evaluate battery"
+    mode: parallel
+    max: 100
+    fields:
+      device_id: { description: "Node id", required: true }
+      percentage: { description: "Battery %", required: true }
+      voltage: { description: "Battery V", required: true }
+      prev: { description: "Previous severity", required: true }
+    sequence:
+      - variables:
+          defaults: *solaris_defaults
+          s_warn_pct: "{{ states('input_number.solaris_battery_warn_pct') | float(defaults.warn_pct) }}"
+          s_crit_pct: "{{ states('input_number.solaris_battery_crit_pct') | float(defaults.crit_pct) }}"
+          s_warn_v: "{{ states('input_number.solaris_battery_warn_v') | float(defaults.warn_v) }}"
+          s_crit_v: "{{ states('input_number.solaris_battery_crit_v') | float(defaults.crit_v) }}"
+          settings_ok: "{{ s_crit_pct < s_warn_pct and s_crit_v < s_warn_v }}"
+          warn_pct: "{{ s_warn_pct if settings_ok else defaults.warn_pct }}"
+          crit_pct: "{{ s_crit_pct if settings_ok else defaults.crit_pct }}"
+          warn_v: "{{ s_warn_v if settings_ok else defaults.warn_v }}"
+          crit_v: "{{ s_crit_v if settings_ok else defaults.crit_v }}"
+          rec_pct: "{{ states('input_number.solaris_battery_recovery_pct') | float(defaults.recovery_pct) }}"
+          rec_v: "{{ states('input_number.solaris_battery_recovery_v') | float(defaults.recovery_v) }}"
+          pct: "{{ percentage | float }}"
+          v: "{{ voltage | float }}"
+          new: >-
+            {%- if pct < crit_pct or v < crit_v -%}critical
+            {%- elif pct < warn_pct or v < warn_v -%}warning
+            {%- elif pct >= (warn_pct + rec_pct) and v >= ((warn_v + rec_v) | round(3)) -%}none
+            {%- elif prev in ['warning', 'critical'] -%}warning
+            {%- else -%}none{%- endif -%}
+          alert_id: "solaris_low_battery_{{ device_id }}"
+          value: "{{ pct | round(1) }} % / {{ '%.2f' | format(v) }} V"
+      - if:
+          - condition: template
+            value_template: "{{ not settings_ok }}"
+        then:
+          - action: persistent_notification.create
+            data:
+              notification_id: solaris_settings_invalid
+              title: "Solaris: invalid battery thresholds"
+              message: >-
+                Critical thresholds must be below warning thresholds (got {{ s_crit_pct }} % / {{ s_crit_v }} V
+                vs {{ s_warn_pct }} % / {{ s_warn_v }} V). Using defaults until fixed.
+        else:
+          - action: persistent_notification.dismiss
+            data:
+              notification_id: solaris_settings_invalid
+      # While an alert is active the notification is (re)created on EVERY battery message (same id,
+      # so still one per node). This shows the latest reading and restores the notification after
+      # an HA restart (HA does not persist notifications; the registry keeps the severity).
+      # The solaris_alert audit event fires only on a severity change.
+      - if:
+          - condition: template
+            value_template: "{{ new == 'none' }}"
+        then:
+          - if:
+              - condition: template
+                value_template: "{{ prev != 'none' }}"
+            then:
+              - action: persistent_notification.dismiss
+                data:
+                  notification_id: "{{ alert_id }}"
+              - event: solaris_alert
+                event_data:
+                  alert_id: "{{ alert_id }}"
+                  type: low_battery
+                  severity: "{{ prev }}"
+                  device_id: "{{ device_id }}"
+                  value: "{{ value }}"
+                  raised_at: null
+                  cleared_at: "{{ now().isoformat() }}"
+                  state: cleared
+        else:
+          - action: persistent_notification.create
+            data:
+              notification_id: "{{ alert_id }}"
+              title: "Solaris: low battery ({{ new }}) on {{ device_id }}"
+              message: >-
+                Node **{{ device_id }}** reports {{ value }}
+                ({{ new }} below {{ crit_pct if new == 'critical' else warn_pct }} % or
+                {{ crit_v if new == 'critical' else warn_v }} V).
+          - if:
+              - condition: template
+                value_template: "{{ new != prev }}"
+            then:
+              - event: solaris_alert
+                event_data:
+                  alert_id: "{{ alert_id }}"
+                  type: low_battery
+                  severity: "{{ new }}"
+                  device_id: "{{ device_id }}"
+                  value: "{{ value }}"
+                  raised_at: "{{ now().isoformat() }}"
+                  cleared_at: null
+                  state: active
+      - variables:
+          result: { severity: "{{ new }}" }
+      - stop: "done"
+        response_variable: result
+
+  # Remove a node: clear its discovery configs, online flag, alerts and registry entry (FR-013).
+  solaris_remove_node:
+    alias: "Solaris: remove node"
+    mode: queued
+    fields:
+      device_id:
+        description: "Node id to remove (e.g. node-01)"
+        required: true
+        selector:
+          text:
+            type: text
+    sequence:
+      - repeat:
+          for_each:
+            - "sensor/{{ device_id }}/battery_voltage"
+            - "sensor/{{ device_id }}/battery_percentage"
+            - "sensor/{{ device_id }}/last_seen"
+            - "device_tracker/{{ device_id }}/location"
+            - "binary_sensor/{{ device_id }}/online"
+          sequence:
+            - action: mqtt.publish
+              data:
+                topic: "homeassistant/{{ repeat.item }}/config"
+                payload: ""
+                retain: true
+                qos: 1
+      - action: mqtt.publish
+        data:
+          topic: "solaris/ha/nodes/{{ device_id }}/online"
+          payload: ""
+          retain: true
+          qos: 1
+      - action: persistent_notification.dismiss
+        data:
+          notification_id: "solaris_low_battery_{{ device_id }}"
+      - action: persistent_notification.dismiss
+        data:
+          notification_id: "solaris_offline_{{ device_id }}"
+      - event: solaris_node_removed
+        event_data:
+          device_id: "{{ device_id }}"

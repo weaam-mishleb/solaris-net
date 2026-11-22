@@ -1,0 +1,1 @@
+{"description": "Heartbeat with only the required fields.", "topic": "solaris/nodes/node-01/heartbeat", "retain": true, "payload": {"device_id": "node-01", "type": "heartbeat", "timestamp": "2026-11-21T15:19:05Z"}}

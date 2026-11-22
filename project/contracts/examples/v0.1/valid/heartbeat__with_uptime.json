@@ -1,0 +1,1 @@
+{"description": "Heartbeat with uptime; payload equals contract section 3.2 example.", "topic": "solaris/nodes/node-01/heartbeat", "retain": true, "payload": {"device_id": "node-01", "type": "heartbeat", "timestamp": "2026-11-21T15:04:05Z", "uptime_sec": 86400}}

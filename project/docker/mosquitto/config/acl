@@ -1,0 +1,15 @@
+# Solaris Net - broker ACL (contracts/mqtt-v0.1.md section 6). No secrets here.
+# Anything not granted is denied. Reserved topics (solaris/nodes/+/cmd,
+# solaris/gateway/+/status, solaris/v<N>/#) are therefore unwritable in v0.1.
+
+# Publishers: Gateway, fixture publisher, developers. Write-only, v0.1 uplink types only.
+user publisher
+topic write solaris/nodes/+/battery
+topic write solaris/nodes/+/heartbeat
+topic write solaris/nodes/+/location
+
+# Home Assistant: reads node traffic, owns discovery and solaris/ha/#.
+user homeassistant
+topic read solaris/nodes/#
+topic readwrite solaris/ha/#
+topic readwrite homeassistant/#
