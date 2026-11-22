@@ -1,0 +1,1 @@
+{"description": "gw_received_at as a Unix epoch number instead of an ISO-8601 UTC string.", "expect_error": "gw_received_at", "topic": "solaris/nodes/node-01/heartbeat", "retain": true, "payload": {"device_id": "node-01", "type": "heartbeat", "timestamp": "2026-11-22T20:15:00Z", "gw_received_at": 1795378502}}

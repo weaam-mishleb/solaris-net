@@ -1,5 +1,10 @@
 # Contract: Gateway ⇄ Monitoring Platform (MQTT v1, rev. 2)
 
+> **Superseded (2026-11-22).** The normative MQTT contract is `project/contracts/mqtt-v0.1.md`,
+> agreed by its reviewers Yair (Gateway & Security) and Ron (Data & HA). This file is kept as
+> design notes for later versions and is not normative. Where the two differ, `mqtt-v0.1.md`
+> wins. The artifacts listed below were never created.
+
 **Status**: DRAFT for sign-off. Reviewers: Yair, Ron for the uplink and Gateway status.
 Oshri, Viam, Yair and Ron for the command channel.
 **Normative artifacts** (Phase A deliverables, these win once merged):

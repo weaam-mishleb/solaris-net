@@ -1,0 +1,1 @@
+{"description": "timestamp_source only allows \"node\" or \"gateway\".", "expect_error": "timestamp_source", "topic": "solaris/nodes/node-01/battery", "retain": true, "payload": {"device_id": "node-01", "type": "battery", "timestamp": "2026-11-22T20:15:00Z", "voltage": 3.71, "percentage": 64, "timestamp_source": "gps"}}

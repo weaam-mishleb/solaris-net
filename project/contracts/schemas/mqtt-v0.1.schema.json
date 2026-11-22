@@ -60,6 +60,15 @@
           "type": "string",
           "pattern": "^\\d+\\.\\d+\\.\\d+$",
           "description": "Reserved. Node firmware MAJOR.MINOR.PATCH."
+        },
+        "gw_received_at": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,3})?Z$",
+          "description": "Reserved. UTC ISO-8601 time the Gateway received the frame from the mesh, same format as timestamp. Set by the Gateway only."
+        },
+        "timestamp_source": {
+          "enum": ["node", "gateway"],
+          "description": "Reserved. Which clock set timestamp. Absent means \"node\". \"gateway\": the node's clock was unknown, so timestamp is the Gateway receive time."
         }
       }
     },
