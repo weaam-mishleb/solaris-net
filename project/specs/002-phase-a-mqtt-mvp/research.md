@@ -231,6 +231,9 @@ and says how it differs.
     - `publisher`: for the Gateway, the fixture publisher and developers. It writes
       `solaris/nodes/+/battery`, `heartbeat` and `location` only, so the reserved topics are
       enforced. It reads nothing.
+    - `observer` (added after PR #4 review): read-only monitoring. It reads `solaris/#` and
+      `homeassistant/#` and writes nothing, so nobody needs the HA or publisher password
+      just to watch traffic.
   - The ACL file is committed because it contains no secrets. The `passwd` file is generated
     with `docker compose run --rm mosquitto mosquitto_passwd …` and git-ignored.
   - The HA MQTT integration is added once in the UI (HA no longer takes broker settings

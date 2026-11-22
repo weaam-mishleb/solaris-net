@@ -21,6 +21,8 @@ docker compose -f docker/docker-compose.yml run --rm --no-deps --entrypoint mosq
   mosquitto -c -b /mosquitto/config/passwd homeassistant '<ha-password>'
 docker compose -f docker/docker-compose.yml run --rm --no-deps --entrypoint mosquitto_passwd \
   mosquitto -b /mosquitto/config/passwd publisher '<publisher-password>'
+docker compose -f docker/docker-compose.yml run --rm --no-deps --entrypoint mosquitto_passwd \
+  mosquitto -b /mosquitto/config/passwd observer '<observer-password>'
 
 docker compose -f docker/docker-compose.yml up -d
 ```
@@ -39,7 +41,13 @@ MQTT_HA_USER=homeassistant
 MQTT_HA_PASSWORD=<ha-password>
 SOLARIS_MQTT_USER=publisher
 SOLARIS_MQTT_PASSWORD=<publisher-password>
+MQTT_OBSERVER_USER=observer
+MQTT_OBSERVER_PASSWORD=<observer-password>
 ```
+
+Already running the stack? To add `observer` later, run the `observer` command above, then
+`docker compose -f docker/docker-compose.yml restart mosquitto`. The broker reads its users only
+at start.
 
 ### Connect Home Assistant to the broker (one time, in the browser)
 
@@ -93,6 +101,13 @@ The ACL is `mosquitto/config/acl`, which is committed and contains no secrets.
 |---|---|---|
 | `publisher` (Gateway, simulator, you) | `solaris/nodes/+/battery\|heartbeat\|location` | nothing |
 | `homeassistant` | `homeassistant/#`, `solaris/ha/#` | `solaris/nodes/#`, `solaris/ha/#`, `homeassistant/#` |
+| `observer` (read-only monitoring, debugging) | nothing | `solaris/#`, `homeassistant/#` |
+
+Watch all traffic without being able to change anything:
+
+```bash
+docker exec solaris-mosquitto mosquitto_sub -u observer -P '<observer-password>' -t 'solaris/#' -v
+```
 
 Anonymous access is disabled. Reserved topics (`…/cmd`, `solaris/gateway/…`) are not writable
 in v0.1.

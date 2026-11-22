@@ -29,6 +29,15 @@ events were captured by subscribing to `solaris_alert`.
   with `--now`, and a `homeassistant` subscriber received the exact contract payloads. A wrong
   password gives `broker refused connection: Not authorized`, exit 1. The test messages were
   removed afterwards (empty retained payloads).
+- **`observer` user** (2026-11-22, PR #4 review): `observer` was created with the documented
+  `mosquitto_passwd` command, then the broker was restarted.
+  - Reads: `mosquitto_sub -u observer` received the retained `solaris/nodes/node-01/*` and
+    `solaris/ha/nodes/node-01/online` messages and the 5 `homeassistant/#` configs. It also
+    received a live heartbeat sent by `publisher`.
+  - Writes: MQTT v5 QoS 1 publishes to `solaris/nodes/node-01/battery`,
+    `solaris/ha/nodes/node-01/online`, `homeassistant/obs/test` and `…/cmd` each returned
+    `Publish 1 failed: Not authorized`. A `homeassistant` subscriber received none of them.
+  - A wrong password is refused (`not authorised`).
 - **Pins**: both image references resolved with `docker buildx imagetools inspect`, and the
   HA index digest is `sha256:493a07e8…a28f`.
 

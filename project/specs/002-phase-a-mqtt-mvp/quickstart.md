@@ -24,6 +24,8 @@ docker compose -f docker/docker-compose.yml run --rm --no-deps --entrypoint mosq
   mosquitto -c -b /mosquitto/config/passwd homeassistant <ha-password>
 docker compose -f docker/docker-compose.yml run --rm --no-deps --entrypoint mosquitto_passwd \
   mosquitto -b /mosquitto/config/passwd publisher <pub-password>
+docker compose -f docker/docker-compose.yml run --rm --no-deps --entrypoint mosquitto_passwd \
+  mosquitto -b /mosquitto/config/passwd observer <observer-password>
 docker compose -f docker/docker-compose.yml up -d
 ```
 
