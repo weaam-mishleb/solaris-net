@@ -8,15 +8,35 @@ the gateway folders are still `TODO(LAYER_FOLDERS)`.
 
 ## Status
 
-The bridge itself is not written yet. This folder has one development tool so far:
-
 | Path | What |
 |---|---|
-| `tools/watch.py` | Prints every message on the broker as it arrives, marked `[RETAINED]` or `[LIVE]`, with the local receive time. Useful to every layer for checking whether a message was published at all. |
+| `translate.py` | The core of the bridge: one radio frame in, the MQTT messages to publish out. |
+| `tests/test_translate.py` | Runs every golden frame through the translator and checks each result against the MQTT contract. |
+| `tools/watch.py` | Prints every message on the broker as it arrives, marked `[RETAINED]` or `[LIVE]`, with the local receive time. Useful to every layer. |
 
-The bridge will decode radio frames with `../tools/solaris_proto` (Mesh layer) and publish
-to the topics in `../contracts/mqtt-v0.1.md` (Data & HA layer). It will not redefine either
-format.
+Not written yet: the radio side (receiving frames from MeshCore), the publisher, the outage
+buffer, the command queue and authentication.
+
+## How the translator works
+
+```
+radio bytes -> tools/solaris_proto decode (Mesh) -> translate.py -> topic + JSON (contracts/mqtt-v0.1.md)
+```
+
+It defines no format of its own. Decoding comes from `../tools/solaris_proto`, and topics and
+payload rules from `../contracts/validate_examples.py`. Every message is checked against the
+contract before `translate()` returns it, so the Gateway cannot publish what the contract forbids.
+
+| Frame | Published as | Notes |
+|---|---|---|
+| `HEARTBEAT` | `solaris/nodes/<id>/heartbeat` | |
+| `BATTERY_STATUS` | `solaris/nodes/<id>/battery` | `voltage` from the header's `battery_mv` / 1000; `percentage` from the body. Not published when `battery_mv` is 0 (not measured): 0 V would raise a false critical alert. |
+| anything else | nothing | No v0.1 topic. `Translation.skipped` says why. |
+
+Every message gets `timestamp_source`, `gw_received_at` and `fw_ver`, plus `rssi`/`snr` when
+the caller knows them. When the node's `timestamp` is 0 or its `clock_unsynced` status bit is
+set, `timestamp` is the Gateway receive time and `timestamp_source` is `"gateway"` (contract
+§5.5).
 
 ## Setup (from `project/`)
 
@@ -29,7 +49,13 @@ python -m venv .venv
 
 ## Usage
 
-Against a local Mosquitto that allows anonymous access:
+Translate one frame by hand (hex, as it came off the radio):
+
+```bash
+python gateway/translate.py 13044433221102010100020000f15365100410000100
+```
+
+Watch the broker, against a local Mosquitto that allows anonymous access:
 
 ```bash
 python gateway/tools/watch.py
@@ -52,7 +78,13 @@ python gateway/tools/watch.py --user observer --password '<observer-password>'
 
 ## Test
 
-Manual, against any running broker:
+Translator, standard library plus `jsonschema` (pytest optional):
+
+```bash
+python gateway/tests/test_translate.py
+```
+
+Watch tool, manual, against any running broker:
 
 1. In one terminal: `python gateway/tools/watch.py`
 2. In another: `python simulator/publish_fixture.py --now battery__nominal`
@@ -64,3 +96,4 @@ Manual, against any running broker:
 | # | Owner | Date | Question | Proposal |
 |---|---|---|---|---|
 | G1 | Yair | 2026-11-22 | The v0.1 ACL had no read-only user, so watching traffic needed the Home Assistant password. | **Resolved** by PR #5 (Ron): `observer` user with read on `solaris/#` and `homeassistant/#`. |
+| G2 | Yair | 2026-11-22 | Contract v0.1 reserves `seq_num` as a per-node counter that goes up by 1 with every message. The binary frame has `epoch` (boot counter) and `seq` (per-epoch counter) instead, and `seq` restarts at every boot, so there is no exact match. The translator does not send `seq_num` until this is agreed. | Define `seq_num = epoch * 65536 + seq`: fits 32 bits and still increases, but jumps at a reboot. Missing messages are then counted within an epoch, and a jump in `epoch` counts as a reboot, not as lost messages. Needs Ron (contract) and Weaam (protocol). |
