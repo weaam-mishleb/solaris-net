@@ -1,4 +1,4 @@
-# Status: Ron's layer (Data & Home Assistant), updated 2026-11-24
+# Status: Ron's layer (Data & Home Assistant), updated 2026-11-24 (after PR #20)
 
 Handoff note so a new session starts with the same context. Read this first, then the files it
 links. Paths are relative to `project/` unless they start with `../`.
@@ -7,25 +7,18 @@ links. Paths are relative to `project/` unless they start with `../`.
 
 | | |
 |---|---|
-| Git branch | `003-data-management-service` (pushed). Based on `main` at `b8d6f71`; `main` has moved on since (edge/firmware PRs only, no overlap). PR not opened yet: <https://github.com/weaam-mishleb/solaris-net/pull/new/003-data-management-service> |
+| Git | **Phase B merged into `main` as PR #20** (merge commit `76cadcc`, 2026-11-24). Branch `003-data-management-service` is done; start new work on a fresh branch from `origin/main` |
 | Older branches | `Ron` and `002-phase-a-mqtt-mvp`: fully merged into `main`, nothing pending |
 | Constitution | v2.0.2 (`.specify/memory/constitution.md`): `ingestor/` is Ron's folder |
 | Spec Kit feature | `specs/003-data-management-service/` (`.specify/feature.json` points at it), revised 2026-11-23 after Yair's review (decisions D1–D3, answers A1–A4) |
-| Contract change in review | Branch `contract/mqtt-v0.1-seq-and-an-clock`, commit `f278b15` (pushed): contract v0.1 §5.5 `seq_num` = epoch × 65 536 + seq, `gw_received_at` = first device off the mesh, Advanced Node clock rule; §7 Q2–Q5 answered. PR to open (no `gh` here): <https://github.com/weaam-mishleb/solaris-net/compare/main...contract/mqtt-v0.1-seq-and-an-clock?expand=1> (title "contract v0.1: seq_num epoch rule, gw_received_at at the Advanced Node"; body was in the session scratchpad). Reviewers: Yair, Weaam, Oshri |
+| Contract change in review | **PR #21** (branch `contract/mqtt-v0.1-seq-and-an-clock`, commit `f278b15`): contract v0.1 §5.5 `seq_num` = epoch × 65 536 + seq, `gw_received_at` = first device off the mesh, Advanced Node clock rule; §7 Q2–Q5 answered. Open, reviewers Yair, Weaam, Oshri |
 
-### Uncommitted work (on top of the pushed branch)
+### Uncommitted work
 
-| Change | Why |
-|---|---|
-| `ingestor/Dockerfile`: `apt-get upgrade` layer, `pip==26.3` | Fixes the high CVEs (glibc, OpenSSL 3.5.7→3.5.9, zlib, pip 25.0.1). Remove the apt layer once `python:3.12-slim-trixie` is rebuilt upstream. VS Code's "8 high vulnerabilities" warning stays: it scans only the `FROM` base image |
-| `ingestor/Dockerfile` + `docker/docker-compose.yml`: build secret `extra_ca` | Optional extra root CA for `pip install` (Avast HTTPS scanning, see Environment). Set by `EXTRA_CA_CERT` in `docker/.env`; default `docker/certs/none.pem` (empty) |
-| `docker/certs/none.pem` (new, must be committed), `docker/.gitignore` (`certs/*` except `none.pem`) | Required by the compose secret on a fresh clone |
-| `docker/README.md`, `docker/.env.example` | Troubleshooting row and `EXTRA_CA_CERT` example |
-| `simulator/test_phase_b_dummy.py` (new) | Live demo: 16 cases / 32 checks against the running stack, PASS/FAIL from PostgreSQL, incl. boot counters (case 15) and mesh latency / clock source (case 16). Last run: 32/32 |
-| `ingestor/worker.py`, `ingestor/models/telemetry.py`, `ingestor/tests/*` | T070–T073 (boot-counter `seq_num` rule, A4), T086/T039/T041 (mesh latency, location age, clock audits). 153 tests pass in the stack, 0 xfail |
-| `specs/003-data-management-service/*` | Revision D1–D3 + A1–A4: spec, plan, research (R3, R7, R15, R18), data-model §11, quickstart B13/B14, tasks (T085/T086 added, T037/T038 retired); `contracts/mqtt-v0.2-amendment.md` deleted |
-| `docs/validation/2026-11-23-phase-b-us3.md` (new) | Raw outputs: stack tests, demo 32/32, B5, B6 |
-| `simulator/map_demo.py` (new) | Puts `map-NN` nodes on the HA map around Ariel; `--walk N` moves map-01; `--clear` |
+None. Everything listed in earlier versions of this file (Dockerfile CVE fixes and optional
+build CA, simulator demos, spec revision, US3 implementation, validation records) is in `main`
+through PR #20. Local-only: `docs/pr/` holds the PR body drafts and is excluded via
+`.git/info/exclude`.
 
 ## What exists
 
@@ -60,11 +53,11 @@ registration, battery/offline alerts, map pin per node), fixture publisher. Brok
 
 ## Open work (tasks in `specs/003-data-management-service/tasks.md`)
 
-1. **Open the contracts PR** (T085, link above), then mark T085 done with the PR number. Merge
-   waits for Yair, Weaam, Oshri.
-2. **T040** (store unknown message types via `validate_common_fields`) waits for **T035**, the
-   contracts change that adds that check (reviewers). T036 adds the one missing example
-   (`location__fix_age`).
+1. **Contracts PR #21** (T085) is open for review by Yair, Weaam and Oshri. When it is merged,
+   the contract text matches what the ingestor already does.
+2. **T035** (the `validate_common_fields` check in `contracts/`) is **not** in PR #21; it needs
+   its own contracts change for the reviewers. **T040** (storing unknown message types) waits for
+   it. T036 adds the one missing example (`location__fix_age`).
 3. **I2, decided by the team in T067**: who must approve MQTT contract changes. The constitution
    row says Yair, Ron; the contract header lists Yair, Oshri, Weaam. Proposed: Option A "Yair, Ron,
    plus the owner of any field a change touches" or Option B "all four". T067 also points the
@@ -76,8 +69,7 @@ registration, battery/offline alerts, map pin per node), fixture publisher. Brok
    forward), T082 (B10 with latency), T083 (record).
 6. **T084**: OQ-3 is still partly open (Weaam: does every per-boot number become exactly one MQTT
    message?). OQ-1, OQ-2 answered (A3, A4).
-7. Commit the uncommitted work above (only when Ron asks), then open the feature PR.
-8. `docker/.env` is also loaded by the Mosquitto and HA containers (`env_file`), so DB/observer
+7. `docker/.env` is also loaded by the Mosquitto and HA containers (`env_file`), so DB/observer
    passwords are visible there. Phase A config; left for review.
 
 ## Environment (this Windows machine)
