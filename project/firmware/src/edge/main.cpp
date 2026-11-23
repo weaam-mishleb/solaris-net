@@ -7,20 +7,24 @@
 //   Thresholds  planWake(): alert on a crossing, battery/device status when due
 //   TX          sendWake(): frames through the Mesh Comm API (MeshCoreComm)
 //   RX window   run the mesh for rx_window_ms after the last frame left: ACKs,
-//               the Gateway's clock; longer only while an alert waits for its ACK
-//   Sleep       rails off, deep sleep until the next interval
+//               the Gateway's clock, CONFIG_UPDATE and COMMAND (downlink.h).
+//               Longer only while an alert or an ERROR waits for its ACK, or
+//               IDENTIFY blinks
+//   Sleep       rails off, deep sleep until the next interval (or restart, after
+//               REBOOT / FACTORY_RESET)
 //
 // What survives what:
-//   RTC memory (deep sleep): wake count, low-battery mode, epoch, seq, and which
-//     thresholds were out of range.
+//   RTC memory (deep sleep): wake count, low-battery mode, epoch, seq, which
+//     thresholds were out of range, and the last command gw_seq.
 //   NVS (power cut, reset): the node configuration, the MeshCore identity (the
-//     device_id comes from its public key), and the boot counter (epoch).
-//   NVS is written only on a cold boot and on a config change, never on a
-//   routine wake-up (flash wear, energy).
+//     device_id comes from its public key), the boot counter (epoch) and the
+//     last command gw_seq.
+//   NVS is written only on a cold boot, a config change and a command, never on
+//   a routine wake-up (flash wear, energy).
 //
-// Not yet: acting on CONFIG_UPDATE and COMMAND received in the RX window. Both
-// need the Gateway & Security layer's auth tag; until then the Mesh Comm API
-// rejects them, and the serial command "cfg" applies a CONFIG_UPDATE instead.
+// CONFIG_UPDATE and COMMAND need the Gateway & Security layer's auth tag. Until
+// it exists the Mesh Comm API rejects them (rx_auth_fail), so on the bench the
+// serial commands "cfg" and "cmd" stand in for them.
 //
 // Bench mode: while USB is plugged in, the node does not deep sleep (USB serial
 // would disconnect and flashing would need the BOOT button). It keeps the radio
@@ -32,6 +36,9 @@
 //   cfg               print the configuration
 //   cfg <hex>         apply a CONFIG_UPDATE body: config_version (u16 LE) + TLV items
 //   cfg reset         back to the default configuration
+//   cmd <name> [gw_seq]  run a COMMAND as if it came by radio (no ERROR is sent):
+//                     report_now, reboot, identify, factory_reset, ota_begin, or
+//                     a code in hex. gw_seq defaults to the last one + 1
 //   status            Mesh Comm API counters
 #include <Arduino.h>
 #include <Mesh.h>
@@ -48,6 +55,7 @@
 #include "config_store.h"
 #include "solaris/device_setup.h"
 #include "solaris/edge/config_update.h"
+#include "solaris/edge/downlink.h"
 #include "solaris/edge/duty_cycle.h"
 #include "solaris/edge/node_config.h"
 #include "solaris/edge/power_policy.h"
@@ -65,12 +73,14 @@ using namespace solaris;
 using namespace solaris::edge;
 
 static const uint32_t kBenchIntervalMs = 30000;
-// An alert waits this long for its ACK: the first try and one retry
+// An alert or an ERROR waits this long for its ACK: the first try and one retry
 // (MeshConfig.ack_timeout_ms is 10 s). Routine frames never extend the wake-up.
-static const uint32_t kAlertAckWaitMs = 25000;
+static const uint32_t kAckWaitMs = 25000;
 // Safety net: the radio part of a wake-up never runs longer than this.
 static const uint32_t kMaxRadioMs = 40000;
-static const uint32_t kRtcMagic = 0x534F4C33;  // "SOL3": RTC memory holds this layout
+// IDENTIFY keeps the node awake, blinking, this long.
+static const uint32_t kIdentifyMs = 10000;
+static const uint32_t kRtcMagic = 0x534F4C34;  // "SOL4": RTC memory holds this layout
 
 // Survives deep sleep (not a power cut, a reset or a flash).
 struct RtcState {
@@ -81,6 +91,7 @@ struct RtcState {
   uint16_t seq;           // next sequence number in this epoch
   uint8_t outside_mask;   // thresholds out of range at the last wake-up
   uint16_t mask_version;  // config_version the mask belongs to
+  uint32_t last_gw_seq;   // last COMMAND accepted (copy of NVS, see downlink.h)
 };
 RTC_DATA_ATTR static RtcState rtc;
 
@@ -103,6 +114,18 @@ static solaris::edge::SensorManager sensor_mgr;
 static bool pmu_ok = false;
 static bool radio_ok = false;
 static uint32_t delivered = 0, delivery_failed = 0;
+
+// Downlinks arrive inside comm->loop(); they are handled right after it, outside
+// the Mesh Comm API's receive path. The Gateway sends at most one per ACK.
+static const size_t kInboxSize = 2;
+static proto::Frame inbox[kInboxSize];
+static size_t inbox_count = 0;
+static uint32_t downlinks = 0, downlinks_dropped = 0;
+static uint8_t pending_actions = 0;  // DownlinkAction bits still to carry out
+static bool wait_for_ack = false;    // an alert or ERROR is out: wait for its ACK
+static bool identify_on = false;
+static uint32_t identify_until = 0;
+
 static char json[proto::kJsonMaxSize];
 static char line[200];
 static size_t line_len = 0;
@@ -144,7 +167,35 @@ static void printStatus() {
       (unsigned long)s.rx_auth_fail, s.last_rssi_dbm, s.last_snr_db);
 }
 
+// ---- sensors -----------------------------------------------------------------------
+
+// The sensor loses its settings while its rail is off, so begin() every time.
+static SensorReport readSensors(size_t* found) {
+  edge_board::setSensorRail(true);
+  size_t n = sensor_mgr.begin();
+  SensorReport report = sensor_mgr.collect();
+  edge_board::setSensorRail(false);
+  if (found != NULL) *found = n;
+  return report;
+}
+
+static DeviceInfo deviceInfo() {
+  DeviceInfo dev;
+  dev.reset_reason = (uint8_t)esp_reset_reason();
+  dev.uptime_s = millis() / 1000;
+  dev.free_heap = ESP.getFreeHeap();
+  return dev;
+}
+
 // ---- radio -----------------------------------------------------------------------
+
+static void onDownlink(const proto::Frame& f, const RxInfo&) {
+  if (inbox_count < kInboxSize) {
+    inbox[inbox_count++] = f;
+  } else {
+    downlinks_dropped++;
+  }
+}
 
 static bool startRadio() {
   edge_board::setRadioRail(true);
@@ -171,25 +222,118 @@ static bool startRadio() {
   comm->epoch_saver = storeEpoch;
   comm->begin();
   comm->onDelivery(onDelivery);
+  comm->onReceive(onDownlink);
   return true;
 }
 
+static bool radioIdle() { return packet_pool.getOutboundTotal() == 0 && radio_driver.isInRecvMode(); }
+
+// ---- CONFIG_UPDATE and COMMAND (lib/solaris_edge downlink.h) ------------------------
+
+// from_radio: false for the serial stand-ins, which get no ERROR frame.
+static void processDownlink(const proto::Frame& f, bool from_radio) {
+  uint32_t gw_seq_before = rtc.last_gw_seq;
+  DownlinkOutcome o = handleDownlink(f, config, rtc.last_gw_seq);
+  if (rtc.last_gw_seq != gw_seq_before) edge_store::saveGwSeq(prefs, rtc.last_gw_seq);
+
+  bool saved = false;
+  if (o.actions & ACT_SAVE_CONFIG) {
+    saved = edge_store::saveConfig(prefs, config);
+    config_from_nvs = saved;
+    if (comm != NULL) comm->config() = edgeMeshConfig(config);  // retry_limit, ack_policy
+  }
+  bool error_sent = false;
+  if (o.reply_error && from_radio && comm != NULL) {
+    error_sent = sendError(*comm, o.error) >= 0;
+    wait_for_ack = wait_for_ack || error_sent;
+  }
+  pending_actions |= (uint8_t)(o.actions & ~ACT_SAVE_CONFIG);
+
+  bool is_cmd = f.header.msg_type == proto::MSG_COMMAND;
+  Serial.printf(
+      "{\"event\":\"downlink\",\"source\":\"%s\",\"type\":\"%s\",\"msg_id\":%u,\"cmd\":\"%s\","
+      "\"gw_seq\":%lu,\"result\":\"%s\",\"error\":%u,\"detail\":%u,\"error_sent\":%s,"
+      "\"config_version\":%u,\"saved\":%s}\n",
+      from_radio ? "radio" : "serial",
+      is_cmd ? "command" : (f.header.msg_type == proto::MSG_CONFIG_UPDATE ? "config_update" : "other"),
+      f.header.msg_id,
+      is_cmd ? commandName(f.body.command.cmd) : "", (unsigned long)(is_cmd ? f.body.command.gw_seq : 0),
+      downlinkResultName(o.result), o.reply_error ? o.error.code : 0, o.reply_error ? o.error.detail : 0,
+      error_sent ? "true" : "false", config.config_version, saved ? "true" : "false");
+}
+
+// REPORT_NOW: fresh readings, plus battery and device status.
+static void reportNow() {
+  if (comm == NULL) return;
+  BatteryReading battery = edge_board::readBattery();
+  rtc.low_battery = updateLowBattery(rtc.low_battery, battery, config);
+  SensorReport report = readSensors(NULL);
+  WakePlan plan = planReportNow(config, report, rtc.outside_mask);
+  rtc.outside_mask = plan.outside_mask;
+  SendResult sent = sendWake(*comm, plan, report, battery, rtc.low_battery, deviceInfo());
+  wait_for_ack = wait_for_ack || plan.alert;
+  Serial.printf("{\"event\":\"report_now\",\"sent\":%u,\"refused\":%u,\"alert\":%s}\n", sent.sent,
+                sent.refused, plan.alert ? "true" : "false");
+}
+
+// Handles what arrived and carries out what can run now. REBOOT and
+// FACTORY_RESET wait for restartIfAsked(), once the radio is idle.
+static void serviceDownlinks() {
+  for (size_t i = 0; i < inbox_count; i++) {
+    downlinks++;
+    processDownlink(inbox[i], true);
+  }
+  inbox_count = 0;
+
+  if (pending_actions & ACT_REPORT_NOW) {
+    pending_actions &= (uint8_t)~ACT_REPORT_NOW;
+    reportNow();
+  }
+  if (pending_actions & ACT_IDENTIFY) {
+    pending_actions &= (uint8_t)~ACT_IDENTIFY;
+    edge_board::setIdentifyLed(true);
+    identify_on = true;
+    identify_until = millis() + kIdentifyMs;
+  }
+  if (identify_on && (int32_t)(millis() - identify_until) >= 0) {
+    edge_board::setIdentifyLed(false);
+    identify_on = false;
+  }
+}
+
+// After REBOOT or FACTORY_RESET: restart now. The next boot is a cold boot (new
+// epoch, DEVICE_STATUS with the reset reason).
+static void restartIfAsked() {
+  if (!(pending_actions & (ACT_REBOOT | ACT_FACTORY_RESET))) return;
+  bool factory = (pending_actions & ACT_FACTORY_RESET) != 0;
+  if (factory) edge_store::eraseConfig(prefs);  // identity and gw_seq stay, see downlink.h
+  Serial.printf("{\"event\":\"restart\",\"reason\":\"%s\"}\n", factory ? "factory_reset" : "reboot");
+  Serial.flush();
+  edge_board::setIdentifyLed(false);
+  prefs.end();
+  esp_restart();
+}
+
 // Runs the mesh until this wake-up's frames have left, then for the RX window.
-// Returns the time spent, in ms.
-static uint32_t runRxWindow(bool alert) {
+// Every frame sent meanwhile (an ACK to a downlink, an ERROR, a REPORT_NOW)
+// starts the window again, within kMaxRadioMs. Returns the time spent, in ms.
+static uint32_t runRxWindow() {
   uint32_t start = millis();
   bool tx_done = false;
   uint32_t tx_done_at = 0;
   while (millis() - start < kMaxRadioMs) {
     comm->loop();
+    serviceDownlinks();
     uint32_t now = millis();
-    if (!tx_done && packet_pool.getOutboundTotal() == 0 && radio_driver.isInRecvMode()) {
+    if (!radioIdle()) {
+      tx_done = false;
+    } else if (!tx_done) {
       tx_done = true;
       tx_done_at = now;
     }
     if (tx_done && now - tx_done_at >= config.rx_window_ms) {
-      bool alert_waiting = alert && comm->pendingCount() > 0 && now - start < kAlertAckWaitMs;
-      if (!alert_waiting) break;
+      bool ack_waiting = wait_for_ack && comm->pendingCount() > 0 && now - start < kAckWaitMs;
+      if (!ack_waiting && !identify_on) break;
     }
     delay(1);
   }
@@ -216,14 +360,14 @@ static void printReading(const SensorReport& r, const BatteryReading& b, const W
       "\"mv\":%u,\"percent\":%u,\"charging\":%s,\"low\":%s},\"sensors_found\":%u,\"failed\":%u,"
       "\"out_of_range\":%u,\"sent\":{\"sensor_data\":%s,\"alert\":%s,\"battery\":%s,"
       "\"device\":%s,\"heartbeat\":%s,\"ok\":%u,\"refused\":%u},\"delivered\":%lu,"
-      "\"delivery_failed\":%lu,\"reading\":%s}\n",
+      "\"delivery_failed\":%lu,\"downlinks\":%lu,\"reading\":%s}\n",
       (unsigned long)rtc.wake_count, (unsigned long)awake_ms, (unsigned long)radio_ms,
       b.present ? "true" : "false", b.mv, b.percent, b.charging ? "true" : "false",
       rtc.low_battery ? "true" : "false", (unsigned)sensors_found, r.failed, r.out_of_range,
       plan.sensor_data ? "true" : "false", plan.alert ? "true" : "false",
       plan.battery_status ? "true" : "false", plan.device_status ? "true" : "false",
       plan.heartbeat ? "true" : "false", sent.sent, sent.refused, (unsigned long)delivered,
-      (unsigned long)delivery_failed, json[0] ? json : "null");
+      (unsigned long)delivery_failed, (unsigned long)downlinks, json[0] ? json : "null");
 }
 
 // One wake-up. Returns how long to sleep.
@@ -235,11 +379,9 @@ static uint64_t wakeCycle() {
   BatteryReading battery = edge_board::readBattery();
   rtc.low_battery = updateLowBattery(rtc.low_battery, battery, config);
 
-  // Read. The sensor loses its settings while its rail is off, so begin() every time.
-  edge_board::setSensorRail(true);
-  size_t found = sensor_mgr.begin();
-  SensorReport report = sensor_mgr.collect();
-  edge_board::setSensorRail(false);
+  // Read
+  size_t found = 0;
+  SensorReport report = readSensors(&found);
 
   // Thresholds. A config change can reorder thresholds, so its mask starts fresh.
   if (rtc.mask_version != config.config_version) {
@@ -257,12 +399,9 @@ static uint64_t wakeCycle() {
   SendResult sent = {0, 0};
   uint32_t radio_ms = 0;
   if (radio_ok) {
-    DeviceInfo dev;
-    dev.reset_reason = (uint8_t)esp_reset_reason();
-    dev.uptime_s = millis() / 1000;  // DEVICE_STATUS goes out right after a cold boot
-    dev.free_heap = ESP.getFreeHeap();
-    sent = sendWake(*comm, plan, report, battery, rtc.low_battery, dev);
-    radio_ms = runRxWindow(plan.alert);
+    sent = sendWake(*comm, plan, report, battery, rtc.low_battery, deviceInfo());
+    wait_for_ack = plan.alert;
+    radio_ms = runRxWindow();
   }
 
   uint32_t awake_ms = millis() - started;
@@ -325,6 +464,38 @@ static void applyConfigCommand(const char* hex) {
                 saved ? "true" : "false");
 }
 
+// "cmd <name> [gw_seq]": a COMMAND built here, run through the same code as one
+// received by radio.
+static void runSerialCommand(const char* args) {
+  char name[24];
+  unsigned long gw_seq = (unsigned long)rtc.last_gw_seq + 1;
+  int n = sscanf(args, "%23s %lu", name, &gw_seq);
+  if (n < 1) {
+    Serial.println("{\"event\":\"downlink\",\"result\":\"bad_command\"}");
+    return;
+  }
+  static const uint8_t kCodes[] = {proto::CMD_REPORT_NOW, proto::CMD_REBOOT, proto::CMD_IDENTIFY,
+                                   proto::CMD_OTA_BEGIN, proto::CMD_FACTORY_RESET};
+  int code = -1;
+  for (size_t i = 0; i < sizeof(kCodes); i++) {
+    if (strcmp(name, commandName(kCodes[i])) == 0) code = kCodes[i];
+  }
+  if (code < 0) {
+    uint8_t b;
+    if (parseHex(name, &b, 1) != 1) {
+      Serial.printf("{\"event\":\"downlink\",\"result\":\"bad_command\",\"cmd\":\"%s\"}\n", name);
+      return;
+    }
+    code = b;
+  }
+  proto::Frame f;
+  proto::initFrame(f, proto::MSG_COMMAND);
+  f.header.device_id = device_id;
+  f.body.command.gw_seq = (uint32_t)gw_seq;
+  f.body.command.cmd = (uint8_t)code;
+  processDownlink(f, false);
+}
+
 static void handleCommand(const char* cmd) {
   if (strcmp(cmd, "cfg") == 0) {
     printConfig("config");
@@ -336,6 +507,8 @@ static void handleCommand(const char* cmd) {
     printConfig("config");
   } else if (strncmp(cmd, "cfg ", 4) == 0) {
     applyConfigCommand(cmd + 4);
+  } else if (strncmp(cmd, "cmd ", 4) == 0) {
+    runSerialCommand(cmd + 4);
   } else if (strcmp(cmd, "status") == 0) {
     printStatus();
   } else {
@@ -382,6 +555,7 @@ void setup() {
     memset(&rtc, 0, sizeof(rtc));
     rtc.magic = kRtcMagic;
     rtc.epoch = nextBootEpoch(prefs);  // Mesh helper: NVS boot counter, +1 per cold boot
+    rtc.last_gw_seq = edge_store::loadGwSeq(prefs);
   }
 
   config = edge_store::loadConfig(prefs, config_from_nvs);
@@ -402,17 +576,23 @@ void setup() {
     printConfig("config");
   }
 
-  sleepOrStayOnBench(wakeCycle());
+  uint64_t sleep_us = wakeCycle();
+  restartIfAsked();
+  sleepOrStayOnBench(sleep_us);
 }
 
 // Only reached in bench mode (USB plugged in): the radio stays on, so the mesh
-// keeps running between wake-ups.
+// keeps running between wake-ups and downlinks are handled as they come.
 void loop() {
   uint32_t until = millis() + kBenchIntervalMs;
   while ((int32_t)(millis() - until) < 0) {
     if (comm != NULL) comm->loop();
     pollSerial();
+    serviceDownlinks();
+    if (comm == NULL || radioIdle()) restartIfAsked();
     delay(1);
   }
-  sleepOrStayOnBench(wakeCycle());
+  uint64_t sleep_us = wakeCycle();
+  restartIfAsked();
+  sleepOrStayOnBench(sleep_us);
 }
