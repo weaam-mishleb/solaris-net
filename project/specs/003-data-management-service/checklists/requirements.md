@@ -31,9 +31,15 @@
 
 ## Notes
 
-- **Resolved, 2026-11-23**: FR-009. The user chose option A: `gw_received_at` and
-  `timestamp_source` will be added as optional fields in a contract v0.2 amendment, signed
-  before latency work starts. The sign-off dependency is recorded under *Assumptions*.
+- **Superseded, 2026-11-23 (revision after Yair's review)**: the earlier FR-009 answer (option A,
+  a v0.2 amendment) is replaced by decision D1: the fields are already in contract v0.1 §5.5, so
+  there is no amendment and no sign-off gate. Re-validated after the revision (D1–D3): all items
+  still pass, 0 `[NEEDS CLARIFICATION]` markers. Questions for other layers (OQ-1 to OQ-3) are
+  recorded in the spec with an assumed answer each, so they don't block planning.
+- **Revision note**: FR-031 to FR-033 name contract artefacts (`validate_examples.py`, example
+  names, §5.5). That's deliberate: they are the jointly owned interface the requirement changes,
+  not implementation choices. The revision table cites the mesh replay-window source only as the
+  origin of the D3 rule.
 - **Implementation details**: the technologies and table names named in the request (PostgreSQL,
   SQLAlchemy, Alembic, Pydantic, NumPy, the `storage/*.py` paths) are kept only in
   *Assumptions → Technology and design inputs*, labelled as inputs to `/speckit-plan`. The

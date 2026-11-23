@@ -1,6 +1,7 @@
 # Implementation Plan: Phase B – Extensible Data Management Service
 
-**Branch**: `003-data-management-service` | **Date**: 2026-11-23 | **Spec**: [spec.md](spec.md)
+**Branch**: `003-data-management-service` | **Date**: 2026-11-23, revised 2026-11-23 after
+Yair's review (spec decisions D1–D3) | **Spec**: [spec.md](spec.md)
 
 **Input**: Feature specification from `specs/003-data-management-service/spec.md`
 
@@ -16,19 +17,23 @@ For every node message, the ingestor:
    other field goes into `extra_data` JSONB.
 3. **Derives timing**: `latency_sec` for `battery`/`heartbeat`, and `location_age_sec` for
    `location`.
-4. **Classifies the sequence number** as normal, gap, duplicate/out-of-order, reset or replay.
+4. **Classifies the sequence number** (`seq_num` = epoch × 65 536 + per-boot counter, D3; the
+   per-boot counter wraps into the next epoch, A4) as next, gap within a boot, duplicate/late,
+   reset (`reboot`, `backward`, `zero`, `forward_jump`), or replay (R7).
 5. **Scores** voltage and latency against a NumPy sliding window (|z| > 2.5).
 6. **Writes** the record, any audit entries, any missing-data event and the updated node state in
    one atomic step, through the abstract `TelemetryRepository`.
 
 A small `ingestor.report` CLI gives the KPI owner per-node delivery ratio and latency
 p50/p95 for any time window. The fixture publisher gains a `--loop` mode that generates
-multi-node traffic with battery drain, skipped sequence numbers and unsynchronized clocks.
+multi-node traffic with battery drain, skipped sequence numbers, reboots, unsynchronized clocks
+and store-and-forward delays.
 
-**Contract dependency (spec FR-009, option A)**: latency needs 2 new **optional** fields,
-`gw_received_at` and `timestamp_source`. They are proposed as contract **v0.2**, an additive
-minor version, in [contracts/mqtt-v0.2-amendment.md](contracts/mqtt-v0.2-amendment.md).
-Latency work (US3) waits for sign-off. Everything else can start now.
+**Contract (revised, D1)**: latency uses `gw_received_at` and `timestamp_source`, which contract
+**v0.1 §5.5** already defines and the Gateway already sends. No contract v0.2, no sign-off gate.
+`gw_received_at` is the first device off the mesh, so latency is **mesh latency** (D2, R18).
+Three in-place v0.1 contract changes remain for the reviewers: the common-fields check
+(FR-031), the §5.5 wording of `gw_received_at` (FR-032) and of `seq_num` (FR-033) (R3).
 
 ## Technical Context
 
@@ -59,7 +64,7 @@ start.
   `PostgresTelemetryRepository` (FR-027, SC-008).
 
 PostgreSQL tests run against the throwaway database `solaris_test` inside the stack. The
-quickstart scenarios B1–B12 cover end to end, with the shared validator extended for v0.2.
+quickstart scenarios B1–B14 cover end to end.
 
 **Target Platform**: Developer laptops (Windows 11 / macOS / Linux) with Docker Desktop or
 Engine. Later, the pilot LAN host.
@@ -84,7 +89,7 @@ CLI, inside the existing infrastructure-as-config project.
 1.75 M rows per year at full pilot scale. That is small for PostgreSQL, and there is no
 retention policy in Phase B.
 
-No item is left as NEEDS CLARIFICATION. All are resolved in [research.md](research.md) (R1–R17).
+No item is left as NEEDS CLARIFICATION. All are resolved in [research.md](research.md) (R1–R18).
 
 ## Constitution Check
 
@@ -93,17 +98,18 @@ No item is left as NEEDS CLARIFICATION. All are resolved in [research.md](resear
 
 | # | Principle | Pre-research | Post-design | Evidence / action |
 |---|---|---|---|---|
-| I | Contracts First | PASS (action) | PASS (action) | The 2 new fields are proposed as contract v0.2 ([amendment](contracts/mqtt-v0.2-amendment.md)), signed by the same 4 reviewers as v0.1 **before** US3 tasks start. The contract doc's own §5.3 vs "seq_num required in v0.2" conflict is raised as an open question, not resolved silently (R3) |
+| I | Contracts First | PASS (action) | PASS (action) | Revised (D1): the 2 timing fields are already in v0.1 §5.5; no new version. The 3 remaining contract changes (FR-031–FR-033) go through the reviewers in the contract header before they are merged into `contracts/`. Per the constitution's procedure, T085 records D2/D3 and Yair's answers A1–A4 in contract §7 (answered entries) and proposes the §5.5 wording **before** T072 codes the new `seq_num` rule (R3) |
 | II | Work Against Mocks | PASS | PASS | The `--loop` fixture publisher mocks the Gateway, and every message it sends passes the shared validator. `InMemoryTelemetryRepository` mocks storage. No hardware is needed |
 | III | Single Source of Truth | PASS | PASS | Topic grammar, field ranges and formats come only from `contracts/` (schema plus `validate_examples.py`), imported by the ingestor and the publisher. The Pydantic models declare only column types and never repeat ranges (R4, R5). Audit event types are one Python enum mirrored by one DB `CHECK` from the same list in the migration |
-| IV | Layer Ownership | **FAIL → action** | **PASS** | `ingestor/` is a new top-level folder. Done 2026-11-23: constitution PATCH **v2.0.2** adds `ingestor/` to "Data & Home Assistant (Ron)" (R17). Contract files change only through the v0.2 sign-off |
+| IV | Layer Ownership | **FAIL → action** | **PASS** | `ingestor/` is a new top-level folder. Done 2026-11-23: constitution PATCH **v2.0.2** adds `ingestor/` to "Data & Home Assistant (Ron)" (R17). Contract files change only with their reviewers (FR-031–FR-033) |
 | V | Reproducible Environments | PASS | PASS | All images and libraries pinned (R1). `POSTGRES_PASSWORD` and `MQTT_OBSERVER_PASSWORD` come from `docker/.env`, with placeholders in `.env.example`, and compose fails fast if they are missing. `ingestor/README.md` documents run and test |
-| VI | Observability & Integrity | PASS (deviation narrowed) | PASS | Each record stores the ingestor receive time `received_at` (constitution VI.3) next to `gw_received_at`. Missing, duplicate and late messages are detected and counted (FR-013–FR-018). Residual deviation from Phase A: `seq_num` stays optional (v0.2 does not make it required, R3), so un-numbered messages are reported as "not countable" |
+| VI | Observability & Integrity | PASS (deviation narrowed) | PASS | Each record stores the ingestor receive time `received_at` (constitution VI.3) next to `gw_received_at`. Missing, duplicate and late messages are detected and counted (FR-013–FR-018). `seq_num` stays optional, so un-numbered messages (today: all real Gateway traffic, until G2/FR-033) are reported as "not countable". Gaps are counted within a boot; reboots are visible, not counted as loss (R7) |
 | VII | Simplicity | PASS (justified) | PASS (justified) | Two new services, a repository abstraction with 2 implementations, Alembic and a 4th table are justified in Complexity Tracking. One process, one processing thread, no message broker or ORM-level async. Statistics are plain NumPy functions |
 | VIII | Measurable Outcomes | PASS | PASS | Makes **Packet Delivery Ratio** and **latency** measurable (spec *KPI impact*). Reproducible with `python -m ingestor.report` from stored raw rows (R14). Quickstart B-runs record raw data |
 
-**Gate: PASS**. The IV action is done (constitution v2.0.2). Open: the contract v0.2 sign-off
-that gates US3 (I). Complexity is justified (VII).
+**Gate: PASS**. IV done (constitution v2.0.2). I: no gate on US3 any more; the contract work
+FR-031–FR-033 needs reviewer agreement before it is merged (it does not block the ingestor).
+Complexity is justified (VII).
 
 ## Project Structure
 
@@ -112,12 +118,11 @@ that gates US3 (I). Complexity is justified (VII).
 ```text
 specs/003-data-management-service/
 ├── plan.md                     # This file
-├── research.md                 # Phase 0: decisions R1–R17
+├── research.md                 # Phase 0: decisions R1–R18
 ├── data-model.md               # Phase 1: tables, models, state machines, audit catalogue
-├── quickstart.md               # Phase 1: validation scenarios B1–B12
+├── quickstart.md               # Phase 1: validation scenarios B1–B14
 ├── contracts/
 │   ├── README.md               # what each contract here is and who signs it
-│   ├── mqtt-v0.2-amendment.md  # proposed contract v0.2 delta (for team sign-off)
 │   ├── repository.md           # TelemetryRepository interface: methods and behaviour
 │   └── cli.md                  # ingestor.report and publish_fixture --loop interfaces
 ├── checklists/requirements.md
@@ -163,11 +168,11 @@ ingestor/                               # Ron (after constitution PATCH, R17)
     ├── test_repository_contract.py     # one suite, both implementations; audit immutability
     └── test_worker.py                  # handler end-to-end on memory repo, online/clock audits
 
-contracts/                              # jointly owned; changed only via v0.2 sign-off (R3)
-├── mqtt-v0.2.md                        # delta over v0.1 + sign-off table
-├── schemas/mqtt-v0.2.schema.json       # v0.1 schema + gw_received_at, timestamp_source
-├── examples/v0.2/{valid,invalid}/      # new fixtures; v0.1 fixtures must still pass v0.2
-└── validate_examples.py                # version-aware; base-only check for unknown types
+contracts/                              # jointly owned; changes need the header's reviewers (R3)
+├── mqtt-v0.1.md                        # §5.5 wording: gw_received_at (FR-032), seq_num (FR-033)
+├── schemas/mqtt-v0.1.schema.json       # seq_num description (FR-033)
+├── examples/v0.1/valid/                # + location with gw_received_at (fix age), if missing
+└── validate_examples.py                # + validate_common_fields() for unknown types (FR-031)
 
 docker/                                 # Ron
 ├── docker-compose.yml                  # + postgres, + data-ingestor
@@ -176,7 +181,11 @@ docker/                                 # Ron
 └── README.md                           # new services, env vars, reset of the DB volume
 
 simulator/                              # Ron
-├── publish_fixture.py                  # + --loop --nodes --drop-rate --interval --gateway-clock-rate --count --seed
+├── publish_fixture.py                  # + --loop --nodes --interval --drop-rate --count --seed
+│                                       #   --reboot-rate --gateway-clock-rate --forward-nodes --forward-delay --epoch
+├── .sim-state.json                     # per-node boot counters between runs (git-ignored, R15)
+├── test_phase_b_dummy.py               # live demo, 14 cases with PASS/FAIL (numbering per D3)
+├── map_demo.py                         # nodes on the HA map (numbering per D3)
 └── README.md
 
 docs/validation/<date>-phase-b.md       # recorded quickstart results (constitution VIII)
@@ -200,8 +209,7 @@ root-level file.
 | Item | Why Needed | Simpler Alternative Rejected Because |
 |---|---|---|
 | Two new Compose services (`postgres`, `data-ingestor`) | Long-term history and KPIs need a database and a consumer that runs all the time (spec US1, FR-001) | HA recorder/SQLite: HA purges history (10 days by default), keeps no extra fields and cannot express gap or audit logic. A cron script polling retained messages misses everything between polls |
-| `TelemetryRepository` abstraction with 2 implementations | Explicit request and FR-026/027: storage must be swappable for v0.2+ (TimescaleDB/Elasticsearch). The in-memory implementation also makes unit tests DB-free (II) | Direct SQLAlchemy calls from the worker: storage could not be swapped, and every test would need PostgreSQL |
-| Alembic migrations | FR-002: schema created and upgraded automatically without data loss. v0.2+ will add columns | `metadata.create_all()`: creates but never upgrades, which breaks FR-002 at the first schema change |
+| `TelemetryRepository` abstraction with 2 implementations | Explicit request and FR-026/027: storage must be swappable in later phases (TimescaleDB/Elasticsearch). The in-memory implementation also makes unit tests DB-free (II) | Direct SQLAlchemy calls from the worker: storage could not be swapped, and every test would need PostgreSQL |
+| Alembic migrations | FR-002: schema created and upgraded automatically without data loss. later contract fields will add columns | `metadata.create_all()`: creates but never upgrades, which breaks FR-002 at the first schema change |
 | 4th table `node_state` (not in the request's 3) | FR-013/FR-021: last `seq_num`, last time source and last online state must survive restarts after counter resets (R8) | Deriving from `MAX(seq_num)`: wrong after a counter reset or wrap, and gives no online/clock state |
-| Contract v0.2 amendment (copied schema plus new fixtures) | Constitution I with option A. The validator needs one complete schema per version | A `$ref` from v0.2 to v0.1 across files: needs a `referencing` registry for little gain. Additivity is instead proven by running every v0.1 fixture against v0.2 |
-| **VI residual deviation**: `seq_num` still optional | Making it required is a **major** change under contract §5.4, although §5 says "planned required in v0.2". This is raised as an open question (R3) | Requiring it in v0.2 silently breaks §5.4 and every v0.1 publisher |
+| **VI residual deviation**: `seq_num` still optional | Making it required is a **major** change under contract §5.4. With D3 the field's meaning is being redefined in place (FR-033); requiring it is left to a later major version | Requiring it in v0.2 silently breaks §5.4 and every v0.1 publisher |

@@ -27,7 +27,7 @@ sim-02          649       76            0  0.8952
 TOTAL          1303      147            0  0.8986
 ```
 
-## 2. `simulator/publish_fixture.py --loop` (developers): research R15
+## 2. `simulator/publish_fixture.py --loop` (developers): research R15, R18 (revised D2/D3)
 
 Phase A usage is unchanged when `--loop` is absent (FR-030). New options:
 
@@ -37,10 +37,17 @@ Phase A usage is unchanged when `--loop` is absent (FR-030). New options:
 | `--nodes N` | 3 | simulated nodes `sim-01` … `sim-NN` |
 | `--interval SEC` | 5 | seconds between ticks (each node sends `heartbeat` and `battery` per tick, and `location` every 10th tick) |
 | `--drop-rate P` | 0 | 0–1, the share of messages numbered but **not sent** (a sequence gap) |
-| `--gateway-clock-rate P` | 0 | 0–1, the share of messages with `timestamp_source: "gateway"` |
+| `--reboot-rate R` | 0 | 0–1, per node and tick, the chance the node reboots: boot counter + 1, per-boot counter back to 0 |
+| `--gateway-clock-rate P` | 0 | 0–1, the share of messages with `timestamp_source: "gateway"` and `timestamp = gw_received_at` |
+| `--forward-nodes K` | 0 | the first K nodes sit behind a store-and-forward device: their messages are held and released in order |
+| `--forward-delay SEC` | 300 | with `--forward-nodes`: release held messages in batches every SEC seconds; `gw_received_at` keeps the original time |
+| `--epoch E` | next | boot counter for this run (default: last run's + 1 from `simulator/.sim-state.json`, git-ignored) |
 | `--count M` | unlimited | stop after M ticks per node |
 | `--seed S` | random | reproducible run |
-| `--contract 0.1\|0.2` | newest signed | `0.1` omits `gw_received_at` and `timestamp_source` |
+
+Every message carries `gw_received_at` (now) and `timestamp` (now − a simulated mesh latency,
+0.2–2 s, 1 % spikes of 10–20 s), as the Gateway does (contract v0.1 §5.5). There is no
+`--contract` option: everything is v0.1.
 
 Connection options (`--host`, `--port`, `--user`, `--password`) and the `SOLARIS_*` environment
 variables are as in Phase A.
@@ -48,16 +55,22 @@ variables are as in Phase A.
 **Exit summary** (stdout, also on Ctrl-C), one line per node:
 
 ```text
-node    sent  skipped  first_seq  last_seq
-sim-01   654       71          1       725
+node      sent  skipped  reboots  delayed  first_seq  last_seq
+sim-01      99        6        1       0     327680    393229
 ```
+
+`first_seq` / `last_seq` are full `seq_num` values (epoch × 65 536 + seq). Numbering follows
+the firmware and the Gateway: seq starts at 0 and, past 65 535, epoch + 1 and seq back to 0.
 
 Every message is checked with the shared contract validator before it is sent. If a check
 fails, the run aborts with exit code 1, because that is a bug in the simulator.
 
-Behaviour that keeps the summary exact and the data realistic (found during implementation):
-- `seq_num` starts at **0** on every run, like a freshly booted node (FR-016), so a re-run gives
-  one `sequence_reset` per node instead of a burst of "late" duplicates.
-- A node's first message, and with `--count` its last message, are never skipped: a gap is only
-  detectable between two delivered messages. So `skipped` equals the service's `missing`.
+Behaviour that keeps the summary exact and the data realistic:
+- `seq_num` = epoch × 65 536 + seq (D3, A4). Each run is a new boot (epoch + 1), so a re-run gives
+  one `sequence_reset` (reason `reboot`) per node.
+- Never skipped: the first message of every boot, the message right after a per-boot wrap, and
+  with `--count` the last message. A reboot or wrap is never counted as loss by the service (R7),
+  so `skipped` equals its `missing`.
+- Held messages (`--forward-nodes`) are all released before exit, so `delayed` messages are
+  `sent` too.
 - Battery drains 0.01 % per tick (research R15).

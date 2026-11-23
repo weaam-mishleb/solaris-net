@@ -2,7 +2,7 @@
 
 **Feature**: [spec.md](spec.md) | **Plan**: [plan.md](plan.md) | **Research**: [research.md](research.md)
 
-Locations: **W** = on the wire (MQTT, contract v0.1/v0.2), **P** = Python (Pydantic models and
+Locations: **W** = on the wire (MQTT, contract v0.1), **P** = Python (Pydantic models and
 dataclasses), **DB** = PostgreSQL tables, **M** = worker memory only.
 
 ## 1. Incoming message (W → P): `models/telemetry.py` (R4, R5)
@@ -12,17 +12,17 @@ Ranges and formats come from the shared contract validator, which runs first. Th
 
 | Model | Declared fields (type) | Typical `model_extra` |
 |---|---|---|
-| `TelemetryBase` (`extra="allow"`, frozen) | `device_id: str`, `type: str`, `timestamp: AwareDatetime→UTC`, `seq_num: int \| None`, `gw_received_at: AwareDatetime→UTC \| None` *(v0.2)*, `timestamp_source: Literal["node","gateway"] \| None` *(v0.2)* | `contract_version`, `rssi`, `snr`, `fw_ver`, any future field |
+| `TelemetryBase` (`extra="allow"`, frozen) | `device_id: str`, `type: str`, `timestamp: AwareDatetime→UTC`, `seq_num: int \| None`, `gw_received_at: AwareDatetime→UTC \| None` *(v0.1 §5.5)*, `timestamp_source: Literal["node","gateway"] \| None` *(v0.1 §5.5)* | `contract_version`, `rssi`, `snr`, `fw_ver`, any future field |
 | `BatteryMessage(TelemetryBase)` | `voltage: float`, `percentage: float` | same |
 | `HeartbeatMessage(TelemetryBase)` | none | `uptime_sec` |
 | `LocationMessage(TelemetryBase)` | `lat: float`, `lon: float` | same |
-| unknown `type` (v0.2+ sub-topics) | `TelemetryBase` only | all type-specific fields |
+| unknown `type` (future sub-topics, via the common-fields check, FR-031) | `TelemetryBase` only | all type-specific fields |
 
 **Computed fields** (spec FR-010, FR-011):
 
 | Field | Rule |
 |---|---|
-| `latency_sec` | `type ∈ {battery, heartbeat}` **and** `gw_received_at` present **and** `timestamp_source ∈ {None, "node"}` → `max(0.0, (gw_received_at − timestamp).total_seconds())`; otherwise `None` |
+| `latency_sec` | `type ∈ {battery, heartbeat}` **and** `gw_received_at` present (absent, e.g. an unsynced Advanced Node, A3 → `None`) **and** `timestamp_source ∈ {None, "node"}` → `max(0.0, (gw_received_at − timestamp).total_seconds())`; otherwise `None` |
 | `location_age_sec` | `type == location` **and** `gw_received_at` present → `max(0.0, (gw_received_at − timestamp).total_seconds())`; otherwise `None` |
 
 **Not accepted**: numeric strings (`"3.7"`), missing required fields, topic/payload mismatch,
@@ -44,12 +44,12 @@ built, which gives an audit entry `message_rejected`.
 |---|---|---|---|
 | `id` | `bigint identity` PK | no | |
 | `device_id` | `text` | no | contract pattern, checked by the validator |
-| `msg_type` | `text` | no | `battery`, `heartbeat`, `location`, or a v0.2+ type (`CHECK msg_type ~ '^[a-z][a-z0-9_]{0,31}$'`) |
+| `msg_type` | `text` | no | `battery`, `heartbeat`, `location`, or a future type (`CHECK msg_type ~ '^[a-z][a-z0-9_]{0,31}$'`) |
 | `timestamp` | `timestamptz` | no | node time (or gateway time when `timestamp_source='gateway'`) |
 | `received_at` | `timestamptz` | no | **ingestor** receive time (constitution VI) |
-| `gw_received_at` | `timestamptz` | yes | v0.2 |
+| `gw_received_at` | `timestamptz` | yes | v0.1 §5.5: receive time at the first device off the mesh, not at HQ (D2, R18) |
 | `timestamp_source` | `text` | yes | `CHECK IN ('node','gateway')`; null means not stated (treated as `node`) |
-| `seq_num` | `bigint` | yes | `CHECK 0 … 4294967295` |
+| `seq_num` | `bigint` | yes | `CHECK 0 … 4294967295`; epoch × 65 536 + per-boot counter (D3, §11) |
 | `latency_sec` | `double precision` | yes | §1 rule |
 | `location_age_sec` | `double precision` | yes | §1 rule |
 | `voltage` | `double precision` | yes | battery only |
@@ -95,8 +95,8 @@ field names never start with `_` (pattern `^[a-z]`), so node fields can never co
 | `node_removed` | info | HA online state → empty (changed) | `previous` |
 | `clock_unsynchronized` | warning | time source becomes `gateway`, including on a node's first message | `previous`, `seq_num` |
 | `clock_resynchronized` | info | time source goes from `gateway` back to `node`/absent | `seq_num` |
-| `sequence_gap` | warning | `classify_seq` = `gap` | `expected_seq`, `received_seq`, `missing_count`, `missing_event_id` |
-| `sequence_reset` | info, or warning on a forward jump | `classify_seq` = `reset` | `previous_seq`, `received_seq`, `reason` (`zero`, `backward`, `forward_jump`) |
+| `sequence_gap` | warning | `classify_seq` = `gap` (same boot counter) | `expected_seq`, `received_seq`, `missing_count`, `epoch`, `missing_event_id` |
+| `sequence_reset` | info, warning for `forward_jump` | `classify_seq` = `reset` | `previous_seq`, `received_seq`, `reason` (`reboot`, `backward`, `zero`, `forward_jump`); for `reboot` also `previous_epoch`, `new_epoch` |
 | `message_rejected` | warning | contract validation failed, bad JSON, or a bad online payload | `topic`, `errors` (list of `{field, message}`), `payload_excerpt` (≤ 200 chars) |
 | `anomaly` | warning | \|z\| > 2.5 (R9) | `metric`, `value`, `mean`, `std`, `z`, `window_size`, `scaled` |
 | `storage_outage` | critical | after storage recovers | `started_at`, `ended_at`, `dropped` |
@@ -126,7 +126,7 @@ declared `GENERATED BY DEFAULT`), writes the `sequence_gap` audit with
 |---|---|---|
 | `device_id` | `text` PK | |
 | `first_seen` | `timestamptz` null | set once, on the first valid telemetry message, which triggers `node_onboarded` |
-| `last_seq` | `bigint` null | null until the first numbered message |
+| `last_seq` | `bigint` null | full `seq_num` (boot counter and per-boot counter); null until the first numbered message |
 | `last_seq_at` | `timestamptz` null | |
 | `last_time_source` | `text` null | `node` \| `gateway` |
 | `last_online_state` | `text` null | `online` \| `offline` \| `removed` |
@@ -184,3 +184,14 @@ node_state 1 ── * audit_logs                 (by device_id, nullable)
 audit_logs 1 ── 0..1 missing_data_events     (missing_data_events.audit_id FK)
 telemetry_records * ── window (M)            (last 50 per metric, rebuilt on start)
 ```
+
+## 11. Sequence numbers (W → M): decoding and classification (D3, A4, research R7)
+
+| Item | Rule |
+|---|---|
+| Encoding | `seq_num` = epoch × 65 536 + seq. epoch = boot counter, seq = per-boot counter (16 bit each). The firmware raises epoch at every reboot and when seq passes 65 535, so the value rises by 1 per message, also across that wrap |
+| Decoding | `E(s) = s >> 16`, `seq(s) = s & 0xFFFF`; `d = s − last` (plain integers) |
+| Order of checks | `uncounted` → `baseline` → `d == 1` = `next` → newer epoch = reset `reboot` → older epoch = reset `backward` → same epoch: `zero`, `gap` (1 < d ≤ 1 000), `forward_jump` (d > 1 000), `duplicate` (−1 000 ≤ d ≤ 0), `backward` (d < −1 000) |
+| State | `node_state.last_seq` changes on `baseline`, `next`, `gap` and every reset; not on `duplicate` |
+| Reasons | `reboot` is added to `zero`, `backward`, `forward_jump`; no `wrap` reason. `details.reason` has no DB CHECK, so no migration |
+| Accepted limitations | loss exactly across a wrap looks like a reboot (not counted); a late older-boot message resets the baseline (`backward`) |

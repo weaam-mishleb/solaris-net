@@ -17,6 +17,12 @@ check they fail before implementing.
 **Organization**: Tasks are grouped by user story so each story can be built and tested on its
 own.
 
+**Revision 2026-11-23** (spec decisions D1–D3, Yair's review): finished tasks keep their IDs and
+`[X]`. The former v0.2 tasks T035–T038, T057 and T067 are rewritten in place for D1. The new work
+for D2/D3 and Yair's answers A1–A4 is Phase 11 (T070–T086; T085 runs first). Superseded behaviour inside finished tasks (the old `seq_num`
+reset rule of T023/T024/T026/T027, the "+1 per message" simulator numbering of T056) is replaced
+by Phase 11, not by reopening them.
+
 ## Format: `[ID] [P?] [Story] Description`
 
 - **[P]**: can run in parallel (different files, no dependency on an unfinished task)
@@ -26,9 +32,12 @@ own.
 ## Gates (from the plan's Constitution Check)
 
 - **Constitution IV**: done. Constitution v2.0.2 (2026-11-23) lists `ingestor/` under Ron.
-- **Contract v0.2 sign-off** (constitution I): **blocks the US3 implementation tasks (T035–T042)
-  and the v0.2 fields in US6 (T057)**. The contract files under `contracts/` change only after all
-  4 reviewers sign [contracts/mqtt-v0.2-amendment.md](contracts/mqtt-v0.2-amendment.md).
+- **No contract v0.2 (D1)**: `gw_received_at` and `timestamp_source` are already in contract v0.1
+  §5.5, so nothing in the ingestor waits for a sign-off.
+- **Contract reviewers** (constitution I): T035, T036 and T085 edit the jointly owned
+  `contracts/`. Each is prepared as a change and merged only after the reviewers agree (who exactly
+  is settled in T067). T085 must be **opened** before T072; ingestor tasks never wait for a merge,
+  except T040 (needs T035).
 
 ---
 
@@ -116,7 +125,8 @@ no gap and no duplicate rows.
 - [X] T030 [P] [US2] Add `ingestor/tests/test_report.py`: `delivery` on an in-memory repo prints the expected table and CSV (pdr 4 decimals, empty when undefined), bad arguments exit 2
 - [X] T031 [US2] Run quickstart B4 and B7 against the stack, including the duplicate-row query and `report delivery`
 
-**Checkpoint**: US1 and US2 both work; PDR is measurable.
+**Checkpoint**: US1 and US2 both work; PDR is measurable. (The sequence rule of T023–T027 is
+replaced by the boot-counter rule in Phase 11, D3.)
 
 ---
 
@@ -124,12 +134,11 @@ no gap and no duplicate rows.
 
 **Goal**: per-message latency for battery/heartbeat, fix age for location, and clock-source audits.
 
-**Independent Test**: quickstart B5 and B6. A battery message 2.5 s older than its gateway time
-stores `latency_sec` 2.5; a location message stores `location_age_sec` and a NULL latency; a
-gateway-sourced heartbeat gives one `clock_unsynchronized`.
+**Independent Test**: quickstart B5 and B6. `battery__gateway_fields` stores `latency_sec` 2.400;
+a location message stores `location_age_sec` and a NULL latency; a gateway-sourced heartbeat gives
+one `clock_unsynchronized`. Latency is mesh latency only (D2, research R18).
 
-**⛔ Gate**: T032–T034 can be written now. **T035–T042 start only after contract v0.2 is signed**
-by Yair, Oshri, Weaam and Ron.
+No gate (D1). The tests T032–T033 exist as strict `xfail`; remove the markers in T039/T041.
 
 ### Tests for User Story 3 ⚠️
 
@@ -139,20 +148,22 @@ by Yair, Oshri, Weaam and Ron.
 
 ### Implementation for User Story 3
 
-- [ ] T035 [US3] (after sign-off) Create the signed contract `contracts/mqtt-v0.2.md` from [contracts/mqtt-v0.2-amendment.md](contracts/mqtt-v0.2-amendment.md) with the reviewers' decisions and dates and the Q2 answer, and add Q2 to `contracts/mqtt-v0.1.md` §7
-- [ ] T036 [P] [US3] (after sign-off) Create `contracts/schemas/mqtt-v0.2.schema.json`: a copy of `mqtt-v0.1.schema.json` plus the optional properties `gw_received_at` (same pattern as `timestamp`) and `timestamp_source` (enum `node`, `gateway`)
-- [ ] T037 [P] [US3] (after sign-off) Add the v0.2 fixtures listed in the amendment §3 under `contracts/examples/v0.2/valid/` (`battery__with_gateway_time`, `heartbeat__gateway_clock`, `location__with_fix_age`) and `contracts/examples/v0.2/invalid/` (`battery__bad_timestamp_source`, `heartbeat__gw_received_at_epoch`, `location__gw_received_at_no_z`), in the same file layout as `examples/v0.1/`
-- [ ] T038 [US3] (after sign-off) Make `contracts/validate_examples.py` version-aware (amendment §3): validate against the newest signed schema, run every v0.1 fixture against v0.2, and add `validate_common_fields(topic, payload)` for unknown types (contract v0.1 §5.1); `python contracts/validate_examples.py` exits 0
-- [ ] T039 [US3] Add the `latency_sec` and `location_age_sec` `computed_field`s to `ingestor/models/telemetry.py` exactly per DM §1 "Computed fields" and store them in DM §3 `telemetry_records.latency_sec` / `.location_age_sec` from `handle_message`. Done when T032 passes
-- [ ] T040 [US3] Use `validate_common_fields` for unknown `type` values in `handle_message` in `ingestor/worker.py`, so v0.2+ sub-topics are stored with `TelemetryBase` instead of rejected
-- [ ] T041 [US3] Add the clock-source tracking to `handle_message` in `ingestor/worker.py` (absent = `node`; audit only on change; first `gateway` message audited) with `clock_unsynchronized` / `clock_resynchronized` details per DM §4. Done when T033 passes
-- [ ] T042 [US3] Implement `latency_values` in both repositories (T034 passes), then run quickstart B5 and B6
+- [ ] T035 [US3] Contract change FR-031 (reviewers): add `validate_common_fields(topic, payload)` to `contracts/validate_examples.py` (topic shape, the 3 common fields, `device_id`/type match; no per-type rules) for sub-topic types it does not know (contract §5.1), with a unit check in its `main()` run; `python contracts/validate_examples.py` exits 0. Open it as a change for the reviewers in the contract header (research R3)
+- [ ] T036 [P] [US3] Contract change (reviewers; Yair reviews the contracts PR): add only the example still missing, `contracts/examples/v0.1/valid/location__fix_age.json` (a `location` with `gw_received_at` 40 s after `timestamp`, `timestamp_source` `node`). `battery__gateway_fields`, `heartbeat__clock_unsynced` and the invalid `battery__timestamp_source_unknown_value`, `heartbeat__gw_received_at_epoch` are already on `main` (PR #6, answer A2); `validate_examples.py` passes
+
+> T037 and T038 (the §5.5 wording of `gw_received_at` and `seq_num`) are retired: merged
+> into T085 (Phase 11), which runs before T072.
+
+- [X] T039 [US3] Add the `latency_sec` and `location_age_sec` `computed_field`s to `ingestor/models/telemetry.py` exactly per DM §1 "Computed fields" (no `gw_received_at` → `None`, A3) and store them in DM §3 `telemetry_records.latency_sec` / `.location_age_sec` from `handle_message`. Remove the strict `xfail` markers (`V02_PENDING`) in `ingestor/tests/test_models.py`; done when T032 and T086 pass
+- [ ] T040 [US3] (needs T035 merged) Use `validate_common_fields` for unknown `type` values in `handle_message` in `ingestor/worker.py`, so future sub-topics are stored with `TelemetryBase` instead of rejected; add a worker test with a `sensor_data` message
+- [X] T041 [US3] Add the clock-source tracking to `handle_message` in `ingestor/worker.py` (absent = `node`; audit only on change; first `gateway` message audited) with `clock_unsynchronized` / `clock_resynchronized` details per DM §4 and DM §6 `node_state.last_time_source`. Remove the `xfail` marker in `ingestor/tests/test_worker.py`; done when T033 passes
+- [X] T042 [US3] Rebuild the image and run quickstart B5 and B6 (`latency_values` already exists in both repositories, T034); check `report latency`
 
 ### Report for User Story 3
 
 - [X] T043 [US3] Implement the `latency` command in `ingestor/report.py` (count, mean, min, max, p50, p95 with 3 decimals, plus `ALL`) using `window_stats` and `percentiles` from `ingestor/analytics/stats.py` if T052 is done, otherwise add those two functions there first; extend `ingestor/tests/test_report.py`
 
-**Checkpoint**: latency is a KPI; contract v0.2 is in force.
+**Checkpoint**: latency (mesh latency) is a KPI.
 
 ---
 
@@ -213,7 +224,7 @@ issues, and prints exact counts.
 service's missing count per node equals the publisher's `skipped` exactly.
 
 - [X] T056 [US6] Add `--loop`, `--nodes`, `--interval`, `--drop-rate`, `--count`, `--seed` to `simulator/publish_fixture.py` per [contracts/cli.md](contracts/cli.md) §2 and research R15: node ids `sim-01…`, heartbeat and battery every tick, location every 10th tick, per-node `seq_num` incremented per message, skipped messages numbered but not sent, battery drain 0.2 %/tick from 4.10 V with uniform ±0.01 V noise, every message validated before sending (exit 1 on failure), and the per-node exit summary also on Ctrl-C. Without `--loop`, behaviour is unchanged (FR-030)
-- [ ] T057 [US6] (after v0.2 sign-off) Add `--gateway-clock-rate` and `--contract 0.1|0.2` to `simulator/publish_fixture.py`: `gw_received_at`, `timestamp_source`, the latency and fix-age distributions of research R15
+- [ ] T057 [US6] In `simulator/publish_fixture.py --loop`: always send `gw_received_at` (now) and `timestamp` = now − simulated mesh latency (uniform 0.2–2 s, 1 % spikes of 10–20 s; location: fix age 10–120 s), and add `--gateway-clock-rate P` (`timestamp_source: "gateway"`, `timestamp = gw_received_at`) per [contracts/cli.md](contracts/cli.md) §2 and research R15. No `--contract` option
 - [X] T058 [P] [US6] Document the new options and an example run in `simulator/README.md`
 - [X] T059 [US6] Run quickstart B10 (about 1 000 messages) and compare `report delivery` with the publisher summary; check `received_at − arrival < 2 s` (SC-002, SC-003)
 
@@ -242,9 +253,50 @@ and no module outside `ingestor/storage/postgres.py` and `ingestor/migrations/` 
 - [X] T064 [P] Complete `ingestor/README.md`: what it does, run, test, report commands, environment variables, the processing order of DM §9
 - [X] T065 [P] Update `docker/README.md`: the 2 new services, the new `.env` entries, connecting with `psql` on `127.0.0.1`, and resetting the `solaris-pgdata` volume (and that it deletes all history)
 - [X] T066 [P] Update the plan's Constitution Check row IV to PASS (constitution v2.0.2) in `specs/003-data-management-service/plan.md`
-- [ ] T067 (after v0.2 sign-off) Update the "MQTT topics & payload" row of the contract table in `.specify/memory/constitution.md` to `contracts/mqtt-v0.2.md` through `/speckit-constitution` (research R17)
+- [ ] T067 Through `/speckit-constitution`, point the "MQTT topics & payload" row of the contract table in `.specify/memory/constitution.md` at `contracts/mqtt-v0.1.md` (it still names `specs/001-…/mqtt-topics.md`); the former v0.2 follow-up is void (research R17)
 - [X] T068 Run the full quickstart B1–B12 from a stopped stack, timing B1 and B10, and record commands, timings, publisher summaries and the `report delivery`/`latency` outputs in `docs/validation/<date>-phase-b.md` (constitution VIII)
 - [X] T069 Run a final secrets check before any commit: `git status` shows no `docker/.env`, `docker/.mqtt-credentials`, `docker/.ha-token` or Mosquitto `passwd`
+
+---
+
+## Phase 11: Revision D2/D3 – boot-counter sequence numbers, store & forward (US2, US6)
+
+**Purpose**: apply decisions D3 (`seq_num` = epoch × 65 536 + per-boot counter) and D2 (mesh
+latency, store & forward) to the ingestor, the simulator and the demos.
+
+**Independent Test**: quickstart B4, B7 (boot:counter numbering), B13 (store & forward) and B14
+(reboots): `missing` = the publisher's `skipped`, one `sequence_reset` (reason `reboot`) per reboot,
+no duplicates or offline alerts from forwarded batches.
+
+### Contract record first (constitution I) ⚠️
+
+- [ ] T085 [US2] Contract change for the reviewers in the contract header (jointly owned `contracts/`; Yair reviews), **opened before T072**: in `contracts/mqtt-v0.1.md` §7 add answered entries (owner, date 2026-11-23): Q2 `seq_num` = epoch × 65 536 + seq with the wrap rule (D3, A4; Gateway G2), Q3 `gw_received_at` = first device that received the frame from the mesh, not arrival at HQ (D2), Q4 receiving-device clock: GPS (T-Beam L76K) + NTP over cellular, an unsynced Advanced Node sends no time to nodes and fills no `gw_received_at` (A3), Q5 command execution has no report: HA states queued → delivered (ACK) → failed (ERROR), never "executed" (A1); in §5.5 reword `gw_received_at` (D2), add the AN sync rule (A3), and redefine `seq_num` (D3, A4) replacing "+1 per message" and "planned to become required in v0.2"; update the matching descriptions in `contracts/schemas/mqtt-v0.1.schema.json`. `python contracts/validate_examples.py` exits 0 — **Status 2026-11-23**: done as branch `contract/mqtt-v0.1-seq-and-an-clock`, commit `f278b15` (validator OK), pushed; PR to `main`: <https://github.com/weaam-mishleb/solaris-net/compare/main...contract/mqtt-v0.1-seq-and-an-clock> (replace with the PR number once opened). Mark [X] when the PR is opened; merge waits for Yair, Weaam, Oshri
+
+### Tests for the revision ⚠️
+
+- [X] T086 [US3] (after T071, same file) Add to `ingestor/tests/test_worker.py`: a `battery` and a `heartbeat` **without** `gw_received_at` are stored with DM §3 `telemetry_records.latency_sec` NULL (answer A3), and one with `gw_received_at` but `timestamp_source: "gateway"` also NULL. (Passes today; it guards T039)
+
+- [X] T070 [P] [US2] Rewrite `ingestor/tests/test_sequence.py` for the research R7 table (DM §11), one case per row: `uncounted`, `baseline`, `next` incl. the wrap 5:65 535 → 6:0, `reboot` 3:65 000 → 4:0 (not a gap of 535) and 3:57 → 6:4, `backward` 6:0 → 5:9, same-epoch `zero`, `gap` 5:10 → 5:14 (missing 3), `forward_jump` (d = threshold + 1, warning), `duplicate` (d = 0 and d = −threshold), same-epoch `backward` (d = −threshold − 1); plus spec US2 AS1–AS6 as sequences
+- [X] T071 [P] [US2] Rewrite the US2 part of `ingestor/tests/test_worker.py`: B4/B7 in boot:counter form; a reboot gives one `sequence_reset` (info, `reason: reboot`, `previous_epoch`, `new_epoch`, `previous_seq`, `received_seq`), no gap and no missing event; the wrap 5:65 535 → 6:0 gives no audit; an older boot gives a `backward` reset that updates DM §6 `node_state.last_seq`; `forward_jump` stays a warning
+
+### Implementation for the revision
+
+- [X] T072 [US2] (after T085 is opened) Rewrite `classify_seq(last, s, threshold=RESET_THRESHOLD)` in `ingestor/worker.py` per research R7 / DM §11: `d = s − last`; `next` if `d == 1` first (covers the wrap, no special case); newer epoch → reset `reboot`; older epoch → reset `backward`; same epoch → the existing `zero` / `gap` / `forward_jump` / `duplicate` / `backward` rules. Keep `RESET_THRESHOLD` in `ingestor/config.py`. Done when T070 passes
+- [X] T073 [US2] Update the wiring in `handle_message` in `ingestor/worker.py`: `sequence_reset` details per DM §4 (`reason` incl. `reboot`; `previous_epoch`/`new_epoch` for `reboot`; info, warning only for `forward_jump`), `sequence_gap` details with `epoch`, DM §6 `node_state.last_seq` per DM §11 (unchanged only on `duplicate`). Done when T071 passes
+- [ ] T074 [US6] Boot counters in `simulator/publish_fixture.py --loop`, numbered like the firmware and the Gateway (A4): `seq_num` = epoch × 65 536 + seq, seq from 0, past 65 535 epoch + 1 and seq back to 0; per-node epochs in `simulator/.sim-state.json` (add it to `.gitignore`), + 1 per run, `--epoch E` override; `--reboot-rate R` (epoch + 1, seq = 0); never skip the first message of a boot, the message after a wrap, or (with `--count`) the last one; exit summary columns `sent skipped reboots delayed first_seq last_seq` ([contracts/cli.md](contracts/cli.md) §2, research R15)
+- [ ] T075 [US6] Store & forward in `simulator/publish_fixture.py --loop`: `--forward-nodes K --forward-delay SEC` hold the first K nodes' messages and release them in order in batches every SEC seconds, keeping the original `gw_received_at`; flush everything before exit; count `delayed` (research R18)
+- [ ] T076 [US6] Number messages per D3/A4 in `simulator/map_demo.py` (reuse the `.sim-state.json` boot counter, a new boot per run) and in `simulator/test_phase_b_dummy.py` (cases 4–6 and 10–12 in boot:counter form; case 11 becomes a reboot to the next epoch with reason `reboot`; case 12 stays a same-epoch `forward_jump`; add the wrap 5:65 535 → 6:0 as "next"); the demo still ends 0 failed. Needs T074
+- [ ] T077 [US6] Update `simulator/README.md` for T057, T074 and T075 (options, numbering incl. the wrap, `.sim-state.json`, summary columns). After T074/T075
+- [ ] T078 [P] [US2] Update `ingestor/README.md` ("What happens to one message": the boot-counter rule, reasons, mesh latency, store & forward note) and `docs/STATUS.md` (no v0.2, D1–D3, open questions OQ-1 to OQ-3)
+
+### Validation for the revision
+
+- [ ] T079 [US2] Rebuild and run quickstart B4 and B7 with boot:counter numbers (`docker compose -f docker/docker-compose.yml up -d --build data-ingestor`); run the full test suite in the stack (both back ends)
+- [ ] T080 [US6] Run quickstart B14 (reboots): per node, `sequence_reset` count = the publisher's `reboots`, `missing` = `skipped` (SC-012)
+- [ ] T081 [US6] Run quickstart B13 (store & forward, default HA offline window): no duplicate markers, no extra gaps, latency 0.2–2 s while `received_at − gw_received_at` reaches ~600 s, no `node_offline` audit, no HA offline alert (SC-011)
+- [ ] T082 [US3] Run quickstart B10 again with `--gateway-clock-rate 0.05` and record `report delivery` and `report latency` (needs T039, T041, T057)
+- [ ] T083 [US2] Record B4–B7, B10, B13 and B14 in a revision section of `docs/validation/2026-11-23-phase-b.md` (or a new dated file), with raw outputs (constitution VIII)
+- [ ] T084 [US2] Send the open questions to their owners and record the answers in spec.md *Open questions*: OQ-1 (Yair: receiving-device clock sync), OQ-2/OQ-3 (Weaam: encoding agreement, per-boot counter start, one number per message, counter rollover); adjust R7/FR-016 if OQ-3 is answered differently
 
 ---
 
@@ -257,9 +309,13 @@ and no module outside `ingestor/storage/postgres.py` and `ingestor/migrations/` 
 - **US1 (Phase 3)**: needs Foundational. Every later story extends `handle_message`, so US1 comes
   first.
 - **US2, US4, US5, US7**: need US1. They are otherwise independent of each other.
-- **US3**: tests need US1; implementation needs **contract v0.2 sign-off**.
-- **US6**: T056 needs only Phase A; T059 needs US2. T057 needs the v0.2 sign-off.
-- **Polish**: after the stories you deliver. T067 needs the sign-off.
+- **US3**: no external gate (D1). T039/T041 any time; T040 after T035 is merged; T042 after T039
+  and T041. The contract changes T035–T038 wait only for reviewer agreement.
+- **US6**: T056 needs only Phase A; T059 needs US2. T057 any time.
+- **Polish**: after the stories you deliver.
+- **Phase 11**: T085 opened first (reviewers) → T070/T071 → T072 → T073 → T079. T086 before
+  T039. T074 → T075 → T080/T081. T076 and T077 after T074 (T077 also after T057, T075). T082 needs
+  T039, T041, T057. T083 after the runs. T084 any time. T037/T038 are retired (merged into T085).
 
 ### Story dependency graph
 
@@ -268,7 +324,8 @@ Setup ─► Foundational ─► US1 ─┬─► US2 ─► US6 (T059)
                               ├─► US4
                               ├─► US5   (latency part uses US3 if done)
                               ├─► US7
-                              └─► US3   ◄── v0.2 sign-off (T035–T042, T057, T067)
+                              ├─► US3   (T040 ◄── T035 contract change merged)
+                              └─► Phase 11 (D3 sequence rule, simulator, demos)
 ```
 
 ### Within each story
@@ -284,7 +341,9 @@ Setup ─► Foundational ─► US1 ─┬─► US2 ─► US6 (T059)
 - Foundational: T010 and T013 alongside T009; T011 → T012 in sequence.
 - US1: T016, T017, T018 together.
 - US2: T023, T024, T025 together; T030 alongside T028.
-- US3: T032–T034 together now; after sign-off, T036 and T037 together.
+- US3: T035 and T036 together; T039 and T041 touch different files from T035/T036.
+- Phase 11: T070 and T071 together (T086 after T071, same file); T074/T075 (simulator) alongside T072/T073 (ingestor);
+  T078 any time.
 - US4/US5/US7 test tasks (T044, T045, T050, T051, T060) can be written together once US1 is done.
 - US6 T056 can be built at any time by a second person (it touches only `simulator/`).
 
@@ -315,14 +374,24 @@ Task: "Add delivery_counts cases to ingestor/tests/test_repository_contract.py" 
 ### Incremental delivery
 
 1. MVP (US1), then US2: PDR becomes measurable, the first KPI.
-2. Send the v0.2 amendment for sign-off **now**, so it is ready when US3 starts.
-3. US4 (audit trail), then US3 once signed: latency, the second KPI.
+2. Open the contract changes T035–T038 for the reviewers **now**; they don't block the ingestor.
+3. US4 (audit trail), then US3: latency, the second KPI (no gate since D1).
 4. US5, US6 and US7 in any order.
 5. Polish, with the recorded quickstart run.
+6. Phase 11 (D2/D3): boot-counter numbering and store & forward, then re-validate.
+
+### Remaining work after the revision (suggested order)
+
+1. Open T085 (contract record) for the reviewers, then T070 → T073 (sequence rule) and T086,
+   T039, T041 (latency, clock): small, test-first, ingestor only.
+2. T074, T075, T057 (simulator), then T076–T078 (demos, docs).
+3. T079–T083 (validation runs and record).
+4. In parallel, with the reviewers: T085, T035, T036, then T040; T067; T084.
 
 ## Notes
 
 - `[P]` = different files and no unfinished dependency.
 - Mark each task `[X]` when it is done.
 - Commit only when asked; never commit secrets (T069).
-- Contract files under `contracts/` change only with the v0.2 sign-off (constitution I).
+- Contract files under `contracts/` change only with the reviewers in the contract header
+  (constitution I).

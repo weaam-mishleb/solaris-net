@@ -4,7 +4,8 @@
 
 **Created**: 2026-11-23
 
-**Status**: Draft
+**Status**: Draft, revised 2026-11-23 after Yair's review of Phase B (decisions D1–D3, see
+*Revision 2026-11-23* at the end)
 
 **Input**: User description: "Phase B – Extensible Data Management Service (PostgreSQL,
 SQLAlchemy, Pydantic & NumPy): a service that listens to live MQTT traffic as the read-only
@@ -28,15 +29,20 @@ anything the Gateway, the nodes or Home Assistant already do.
 - **Operator**: a team member who looks at node history and events after the fact. In Phase B
   this is mostly Ron, and the whole team during the Stage F field test.
 - **KPI owner**: whoever reports Packet Delivery Ratio and latency for the field test.
-- **Message publisher**: the Gateway (Yair), the fixture publisher, or a person using Home
-  Assistant's `mqtt.publish`. It is unchanged by this feature.
+- **Message publisher**: the Gateway (Yair), the fixture publisher, or a person publishing as
+  the `publisher` broker user. Home Assistant's `mqtt.publish` cannot write node topics (broker
+  ACL). Publishers are unchanged by this feature.
+- **Receiving device**: the device that first receives a frame from the mesh and stamps
+  `gw_received_at`. In Phase B that is the Gateway; in the extended network it can be an
+  Advanced Node that later forwards stored messages to HQ over cellular (store & forward).
 - **Developer**: a future maintainer who may add new fields or replace the storage technology.
 
 ### KPI impact (constitution VIII)
 
-This feature makes two SRS KPIs **measurable**: **Packet Delivery Ratio**, from sequence gaps,
-and **end-to-end latency**, from the Gateway receive time compared with the node time. It does
-not change them. The values are computed per node and per time window, from stored raw data, so
+This feature makes two SRS KPIs **measurable**: **Packet Delivery Ratio**, from sequence gaps
+within each node boot, and **mesh latency**, from the time the receiving device got the message
+off the mesh compared with the node time. Mesh latency deliberately excludes any later
+store-and-forward or cellular delay on the way to HQ. It does not change either KPI. The values are computed per node and per time window, from stored raw data, so
 every reported figure can be traced back to individual messages.
 
 ## User Scenarios & Testing *(mandatory)*
@@ -80,35 +86,47 @@ message is there with its values and both extra fields.
 
 ### User Story 2 – Missing messages are detected and counted (Priority: P1)
 
-Each node numbers its messages with a sequence counter (contract §5, `seq_num`). The service
-remembers the last number it saw for each node. When numbers are skipped, it records how many
-messages went missing, so the team can compute the Packet Delivery Ratio per node and per time
-window.
+Each node numbers its messages (contract §5.5, `seq_num`). The number has two parts: the
+node's **boot counter** (epoch) and a **per-boot counter** (seq), and `seq_num` = epoch × 65 536 +
+seq (decision D3). The firmware raises the epoch by one at every reboot **and** when seq passes
+65 535 (then seq restarts at 0), so `seq_num` simply goes up by one per message, also across that
+wrap; only a reboot makes it jump (answer A4). The service remembers the last number per node. When
+numbers are skipped within a boot, it records how many messages went missing; a reboot is logged,
+not counted as loss. The team can then compute the Packet Delivery Ratio per node and time window.
 
 **Why this priority**: Packet Delivery Ratio is the project's main result (constitution VI and
 VIII), and the Data layer is where it is measured.
 
-**Independent Test**: For one node, publish messages with sequence numbers 1 and then 4. One
-missing-data event shows 2 missing messages (expected 2, received 4), with a matching audit
-entry. Restart the service, then publish 5: no new gap appears.
+**Independent Test**: For one node in boot 5, publish per-boot numbers 10 and then 14. One
+missing-data event shows 3 missing messages (expected 5:11, received 5:14), with a matching audit
+entry. Restart the service, then publish 5:15: no new gap appears. For a second node, publish 5:65 535
+and then 6:0: it is simply the next message. Publish 7:0 (the node rebooted): one "sequence reset" entry with reason
+"reboot", and no gap.
+
+In the scenarios below, `e:n` means boot counter *e* and per-boot counter *n*, i.e. `seq_num`
+= e × 65 536 + n.
 
 **Acceptance Scenarios**:
 
-1. **Given** the last sequence number stored for node-01 is 1, **When** a message with
-   sequence number 4 arrives, **Then** one missing-data event is recorded with expected 2,
-   received 4 and missing count 2, and one audit entry "sequence gap" with the same details.
-2. **Given** the last sequence number for node-01 is 7, **When** a message with sequence number
-   5 or 7 arrives (a late or repeated delivery), **Then** the message is still stored, marked as
-   a duplicate or out-of-order delivery, and no gap is recorded. The last sequence number stays
-   7.
-3. **Given** the service has stored sequence numbers up to 10 for node-01, **When** the service
-   restarts and the next message has sequence number 11, **Then** no gap is recorded. The last
-   sequence number per node survives restarts.
-4. **Given** a node reboots and its counter restarts (sequence number 0, or a number far below
-   the last one, see *Assumptions*), **When** that message arrives, **Then** it is treated as a
-   counter reset. An audit entry "sequence reset" is recorded, the new number becomes the
-   baseline, and no gap or duplicate is reported.
-5. **Given** a time window and a node, **When** the KPI owner asks for the delivery figures,
+1. **Given** the last number stored for node-01 is 3:1, **When** a message numbered 3:4 arrives,
+   **Then** one missing-data event is recorded with expected 3:2, received 3:4 and missing count
+   2, and one audit entry "sequence gap" with the same details.
+2. **Given** the last number for node-01 is 3:7, **When** a message numbered 3:5 or 3:7 arrives
+   (a late or repeated delivery), **Then** the message is still stored, marked as a
+   duplicate or out-of-order delivery, and no gap is recorded. The last number stays 3:7.
+3. **Given** the service has stored numbers up to 3:10 for node-01, **When** the service
+   restarts and the next message is 3:11, **Then** no gap is recorded. The last number per node
+   survives restarts.
+4. **Given** the last number for node-01 is 3:65 000, **When** a message from a newer boot
+   arrives that is not the next number (e.g. 4:0), **Then** it is a reboot: one audit entry
+   "sequence reset" with reason "reboot" (info) and both boot counters, the new number becomes the
+   baseline, and nothing is counted as missing (not a gap of 535).
+5. **Given** the last number for node-01 is 5:65 535, **When** 6:0 arrives, **Then** it is the next
+   message (the per-boot counter wrapped): no reset, no gap.
+6. **Given** the last number for node-01 is 6:0, **When** a message from an older boot arrives
+   (e.g. 5:9), **Then** it is a counter reset with reason "backward": an audit entry, a new
+   baseline, no gap and no duplicate marker.
+7. **Given** a time window and a node, **When** the KPI owner asks for the delivery figures,
    **Then** the service reports messages received, messages missing and the delivery ratio,
    received ÷ (received + missing), for that node and window.
 
@@ -116,14 +134,16 @@ entry. Restart the service, then publish 5: no new gap appears.
 
 ### User Story 3 – Network latency is measured without GPS noise (Priority: P2)
 
-When the Gateway states when it received a message, the service computes how long the message
-took to cross the network. It does this only for `battery` and `heartbeat` messages, whose
-timestamp is the moment the node sent them. For `location` messages, the timestamp is when the
+When the receiving device states when it took a message off the mesh (`gw_received_at`), the
+service computes how long the message took to cross the **mesh**. Any later store-and-forward
+or cellular delay to HQ is not part of it. It does this only for `battery` and `heartbeat`
+messages, whose timestamp is the moment the node sent them. For `location` messages, the timestamp is when the
 GPS fix was taken, which can be much older. That difference is stored separately as "location
 age", so it never inflates latency figures.
 
-**Why this priority**: Latency is the second headline KPI, but it depends on Gateway-supplied
-information (see FR-009), so it comes after the P1 stories.
+**Why this priority**: Latency is the second headline KPI. It depends on the receiving device's
+fields (FR-009), which contract v0.1 already defines and the Gateway already sends, so it has no
+external gate; it comes after the P1 stories only by value.
 
 **Independent Test**: Publish a `battery` message whose node time is 2.5 s before its Gateway
 receive time and whose time source is "node". Its latency is 2.5 s. Publish a `location`
@@ -229,8 +249,9 @@ records equals the number the publisher reports it skipped.
 **Acceptance Scenarios**:
 
 1. **Given** continuous mode with N nodes, **When** it runs, **Then** each node publishes
-   `battery`, `heartbeat` and occasional `location` messages at a set interval, with an
-   increasing sequence number and a battery level that slowly falls.
+   `battery`, `heartbeat` and occasional `location` messages at a set interval, numbered like a
+   real node (boot counter × 65 536 + per-boot counter, each run being a new boot), with a
+   battery level that slowly falls.
 2. **Given** a skip rate of p, **When** it runs, **Then** about that share of messages is
    numbered but not sent, and when it stops the publisher prints how many it skipped per node.
 3. **Given** an unsynchronized-clock option, **When** it runs, **Then** a share of messages
@@ -250,7 +271,7 @@ implementation (for example, in memory) passes the same behaviour tests as the p
 That proves a later move (for example to a time-series or search store) would touch only the
 storage part.
 
-**Why this priority**: The request asks for it explicitly, as a hedge for v0.2+ (TimescaleDB,
+**Why this priority**: The request asks for it explicitly, as a hedge for later phases (TimescaleDB,
 Elasticsearch). It has no user-visible effect in Phase B.
 
 **Independent Test**: Run one behaviour test suite against both storage implementations. Both
@@ -273,17 +294,31 @@ pass. The message-handling code imports no storage-specific code.
   and causes no gap, duplicate flag or audit entry.
 - **No sequence number.** `seq_num` is optional in v0.1. Such messages are stored normally, but
   take no part in gap detection, and the delivery figures report them as "not countable".
-- **Huge forward jump** (e.g. 5 → 4 000 000). It is above the reset threshold, so it is treated
-  as a counter reset (audit "sequence reset", severity `warning`), not as millions of missing
-  messages.
-- **Counter wrap-around** (2³²−1 → 0). It is treated as a counter reset.
+- **Several reboots while unheard** (e.g. 3:57 → 6:4). One "sequence reset", reason "reboot";
+  nothing is counted as missing.
+- **Messages lost exactly across a per-boot wrap** (e.g. 5:65 530 → 6:3). Accepted limitation: this
+  looks the same as a reboot and is not counted as missing. It can only happen once per 65 536
+  messages of a node (about 680 days at 15-minute reports).
+- **Late message from an older boot** (e.g. a store-and-forward batch interleaved with live
+  traffic). It is a reset with reason "backward" and becomes the baseline, so the next live message
+  is logged as a reboot. Accepted limitation: forwarding devices send a node's messages in order
+  (research R18), so this needs two delivery paths at once.
+- **Store & forward delay** (extended network). A message received from the mesh by an Advanced
+  Node may reach HQ minutes later, in a batch. Such a message is stored as a normal record: it
+  is not a replay (its content is new) and not a duplicate (its number is in order). Its latency
+  is unaffected, because it uses the receiving device's time, not the arrival at HQ; the arrival
+  delay stays visible as the difference between this service's receive time and
+  `gw_received_at`. A delay shorter than Home Assistant's offline window (missed reports ×
+  interval, default 3 × 15 min) MUST NOT produce an offline alert or "node offline" entry. A
+  longer delay may, and that is correct: HQ really heard nothing from the node for that long.
 - **Timestamp in the future** (node clock ahead). Latency is clamped to 0, the record keeps the
   raw values, and the audit trail does not flag it in Phase B.
 - **Reserved topics** (`…/cmd`, `solaris/gateway/…`). The service ignores them. The ACL already
   blocks publishing to them in v0.1.
-- **Unknown message types** on `solaris/nodes/<id>/<new_type>` (v0.2+, e.g. `sensor_data`). If
-  the common fields are valid, the message is stored with its type and all its other fields kept
-  as extra fields. Otherwise it is rejected (audit "message rejected").
+- **Unknown message types** on `solaris/nodes/<id>/<new_type>` (future types, e.g.
+  `sensor_data`). If the common fields are valid, the message is stored with its type and all its
+  other fields kept as extra fields. Otherwise it is rejected (audit "message rejected"). This
+  needs the common-fields check in the shared contract tooling (FR-031).
 - **Storage temporarily unavailable.** The service keeps running, buffers incoming messages in
   memory up to a limit (see *Assumptions*), writes them in arrival order when storage returns,
   and records an audit entry for the outage. If the buffer overflows, the dropped count is logged
@@ -291,9 +326,9 @@ pass. The message-handling code imports no storage-specific code.
 - **Broker unavailable.** The service reconnects automatically. Missed live messages are
   recovered only as far as retained messages allow, and sequence-gap detection reports the rest
   as missing.
-- **Very old message** (e.g. flushed from a Gateway buffer after an outage). It is stored with
-  its original timestamp. Its latency reflects the real delay, and it may be flagged as an
-  anomaly, which is correct.
+- **Very old message** (e.g. flushed from a receiving device's buffer after an outage). It is
+  stored with its original timestamp. Its latency covers only the mesh part (see *Store & forward
+  delay*); only a real mesh delay can make it a latency anomaly.
 - **Two messages from different nodes at the same instant.** They are independent. Per-node
   state is never shared.
 
@@ -329,23 +364,23 @@ pass. The message-handling code imports no storage-specific code.
 
 **Latency**
 
-- **FR-009**: The Gateway receive time and the time source MUST be defined in a **contract v0.2
-  amendment** (`contracts/mqtt-v0.2.md`, an additive minor version, contract §5.3) as two
-  **optional** fields on all node messages:
-  - `gw_received_at`: when the Gateway received the message from the mesh, UTC, in the same
-    format as `timestamp`.
+- **FR-009**: The data service MUST use the two optional fields that contract **v0.1 §5.5**
+  already defines (amended 2026-11-22), read through the shared contract definitions. There is
+  no separate contract version and no sign-off gate for them (decision D1):
+  - `gw_received_at`: when the **receiving device** (the first device that received the frame
+    from the mesh: the Gateway, or an Advanced Node in the extended network) received it, UTC, in
+    the same format as `timestamp`. It is **not** the arrival time at HQ after store & forward
+    (decision D2). An arrival time at HQ may become a separate field later; that is out of scope.
   - `timestamp_source`: `node` (the node's clock set `timestamp`) or `gateway` (the node's clock
-    is not synchronized, so the Gateway set `timestamp`). When the field is absent, the value is
-    `node`.
+    was unknown, so the receiving device set `timestamp`). When absent, the value is `node`.
 
-  The amendment, with its schema and example fixtures, MUST be signed off by the MQTT contract's
-  reviewers before FR-010 to FR-012 are implemented (constitution I). The data service MUST read
-  both fields through the shared contract definitions. v0.1 messages without them stay valid and
-  are handled as in FR-010.
+  Messages without these fields stay valid and are handled as in FR-010.
 - **FR-010**: Latency MUST be computed only for `battery` and `heartbeat` messages that have a
-  Gateway receive time and time source "node". It is the Gateway receive time minus the node
-  timestamp, in seconds, and never below 0. In every other case latency MUST be empty.
-- **FR-011**: For `location` messages with a Gateway receive time, the same difference MUST be
+  `gw_received_at` and time source "node". It is `gw_received_at` minus the node timestamp, in
+  seconds, never below 0, and it measures **mesh latency only**. In every other case latency MUST
+  be empty, in particular when `gw_received_at` is missing (e.g. from an Advanced Node whose clock
+  is not synced yet, contract §5.5, answer A3).
+- **FR-011**: For `location` messages with a `gw_received_at`, the same difference MUST be
   stored as **location age** (never below 0), and latency MUST be empty.
 - **FR-012**: For each node, the data service MUST record an audit entry when its time source
   changes, "clock unsynchronized" (to "gateway") or "clock resynchronized" (back to "node"), and
@@ -353,17 +388,23 @@ pass. The message-handling code imports no storage-specific code.
 
 **Missing data**
 
-- **FR-013**: For each node, the data service MUST keep the last accepted sequence number and
-  restore it after any restart.
-- **FR-014**: When a message's sequence number is greater than the last + 1, the service MUST
-  record one missing-data event (node, detection time, expected number, received number, missing
-  count) and one audit entry "sequence gap" with the same details.
-- **FR-015**: A sequence number equal to or below the last, but within the reset threshold, MUST
-  be stored with a duplicate/out-of-order marker in its record. It MUST NOT change the last
-  sequence number or produce a gap.
-- **FR-016**: A sequence number of 0, or one that differs from the last (in either direction) by
-  more than the reset threshold, MUST be treated as a counter reset. That means an audit entry
-  "sequence reset" and a new baseline, with no gap and no duplicate marker.
+- **FR-013**: The data service MUST read `seq_num` as boot counter = ⌊seq_num ÷ 65 536⌋ and
+  per-boot counter = seq_num mod 65 536 (decision D3). For each node it MUST keep the last
+  accepted number and restore it after any restart. With d = new − last:
+- **FR-014**: If d = 1, the message is the next one, also when the per-boot counter wrapped into the
+  next boot counter (A4). Otherwise, within the **same** boot counter, when d is above 1 and at most
+  the reset threshold, the service MUST record one missing-data event (node, detection time,
+  expected number, received number, missing count) and one audit entry "sequence gap" with the
+  same details.
+- **FR-015**: Within the same boot counter, a number equal to or below the last, but within the
+  reset threshold, MUST be stored with a duplicate/out-of-order marker in its record. It MUST NOT
+  change the last number or produce a gap.
+- **FR-016**: Otherwise the message MUST be treated as a counter reset: an audit entry "sequence
+  reset" and a new baseline, with no gap and no duplicate marker. The reason is `reboot` (info) for
+  a newer boot counter, `backward` (info) for an older boot counter, and within the same boot
+  counter `zero` (number 0 after a higher one, info), `forward_jump` (above the threshold,
+  warning) or `backward` (below minus the threshold, info). A reboot is never counted as missing
+  messages.
 - **FR-017**: Replayed retained messages (identical node, type, timestamp and sequence number to
   a stored record) MUST NOT be stored again, and MUST NOT affect gap, duplicate, clock or anomaly
   logic.
@@ -412,11 +453,31 @@ pass. The message-handling code imports no storage-specific code.
 - **FR-028**: The fixture publisher MUST offer an optional continuous mode. Its settings are the
   number of nodes, the publish interval, a skip rate (0–1) for deliberately skipped sequence
   numbers, and a share of messages with time source "gateway". Battery levels MUST fall gradually
-  over time.
+  over time. Its `seq_num` MUST follow FR-013 like the firmware: each run is a new boot, and a
+  per-boot counter past 65 535 raises the boot counter (A4). It MUST also offer simulated reboots
+  (a share of ticks on which a node reboots) and simulated store & forward (some nodes' messages
+  held and released later in order, with their original `gw_received_at`), and it SHOULD fill
+  `gw_received_at` as the Gateway does.
 - **FR-029**: In continuous mode, every message MUST pass the shared contract check before it is
-  sent. That is the v0.2 check when it sends `gw_received_at` or `timestamp_source`, so the mock
-  follows the contract exactly (constitution II). On exit, the publisher MUST print per-node counts of sent and skipped messages.
+  sent, so the mock follows the contract exactly (constitution II). On exit, the publisher MUST
+  print per-node counts of sent and skipped messages.
 - **FR-030**: Without the continuous option, the publisher MUST behave exactly as in Phase A.
+
+**Contract changes this feature needs** (jointly owned `contracts/`: each MUST be agreed by the
+reviewers named in the contract header, constitution I)
+
+- **FR-031**: The shared contract tooling MUST offer a common-fields-only check for message types
+  it does not know (contract §5.1), so consumers can accept future types (see *Edge Cases*). Any
+  new example messages go under `contracts/examples/v0.1/` and MUST NOT duplicate the existing
+  `battery__gateway_fields` and `heartbeat__clock_unsynced`.
+- **FR-032**: Contract §5.5 MUST be reworded so that `gw_received_at` means the time the first
+  device that received the frame from the mesh got it, not arrival at HQ (decision D2), and MUST
+  state the receiving-device clock rule (answer A3): an Advanced Node that is not yet synced sends
+  no time to nodes and does not fill `gw_received_at`.
+- **FR-033**: Contract §5.5 MUST redefine `seq_num` as boot counter × 65 536 + per-boot counter,
+  including the wrap rule (A4), replacing "+1 per message" and "planned to become required in
+  v0.2". The decisions D2/D3 and Yair's answers A1, A3 and A4 MUST be recorded in contract §7 as
+  answered questions (owner, date); A2 is not a contract question. The contract has only Q1 so far; these become new entries (task T085).
 
 ### Key Entities
 
@@ -429,8 +490,9 @@ pass. The message-handling code imports no storage-specific code.
   severity, and structured details. It is append-only.
 - **Missing-Data Event**: one detected gap: node, detection time, expected sequence number,
   received sequence number, missing count. Linked to the matching audit entry.
-- **Node Sequence State**: per node, the last accepted sequence number, when it was last updated,
-  the last time source, and the last online state recorded. It survives restarts.
+- **Node Sequence State**: per node, the last accepted number (boot counter and per-boot
+  counter), when it was last updated, the last time source, and the last online state recorded.
+  It survives restarts.
 - **Rolling Window** (derived, not stored): per node and metric (voltage, latency), the recent
   values and the statistics computed from them. It is rebuilt from history on start.
 - **Delivery Summary** (derived): per node and time window, received, missing, not countable and
@@ -464,33 +526,49 @@ pass. The message-handling code imports no storage-specific code.
   unchanged afterwards.
 - **SC-010**: The KPI owner can produce a per-node Packet Delivery Ratio and latency (p50/p95)
   report for any time window in under 5 minutes, following the README.
+- **SC-011**: In a run where a share of messages reaches HQ up to 10 minutes late in batches
+  (simulated store & forward), 100 % are stored exactly once, none is marked duplicate or causes a
+  gap, every latency equals its mesh latency (within 1 ms), and no offline alert or "node offline"
+  entry is produced.
+- **SC-012**: In a run with simulated reboots, every reboot produces exactly one "sequence reset"
+  (reason "reboot") and the missing count equals the messages the publisher skipped within boots.
 
 ## Assumptions
 
 ### Scope and dependencies
 
-- **Contract**: `contracts/mqtt-v0.1.md` (signed off, task T045 of feature 002) is the source of
-  truth for topics and payloads. Phase B only adds a consumer. The only contract change is the
-  v0.2 minor amendment in FR-009, which adds 2 optional fields. It is additive, so existing v0.1
-  publishers, Home Assistant and the Phase A fixtures keep working unchanged.
-- **Sign-off dependency**: US3 (latency) and the clock audit entries (FR-012) are blocked until
-  the v0.2 amendment is signed. US1, US2, US4, US5 and US7 do not depend on it and can proceed
-  in parallel. The Gateway (Yair) adopts the fields in its own layer's work; until then,
-  latency is measured with the continuous test mode (US6).
+- **Contract**: `contracts/mqtt-v0.1.md` (signed off, amended 2026-11-22 with §5.5's
+  `gw_received_at` and `timestamp_source`) is the source of truth for topics and payloads. There
+  is no contract v0.2 in this feature (D1). The contract changes this feature still needs are
+  FR-031 to FR-033: wording and redefinitions inside v0.1 plus tooling, each agreed by the
+  contract's reviewers. Existing publishers, Home Assistant and the Phase A fixtures keep working.
+- **Gateway readiness**: the Gateway fills `gw_received_at` and `timestamp_source`, with tests,
+  on branch `feature/gateway-publish` (not merged into `main` yet; Yair's sign-off for the Gateway
+  side). The v0.1 examples for both fields are already on `main` (PR #6: 2 valid, 2 invalid). US3
+  and the clock audit entries (FR-012) therefore have no external gate.
+- **Receiving-device clock** (answer A3): the Gateway and Advanced Nodes sync their clocks from GPS
+  (T-Beam L76K) and from NTP over cellular when available. A device that is not synced yet does not
+  fill `gw_received_at`, so those messages simply have no latency (FR-010).
 - **Read-only**: the data service only listens. Home Assistant remains the only writer of
   `solaris/ha/#` and the only decider of online/offline (feature 002). The service records HA's
   decisions; it does not repeat them.
-- **Layer ownership**: the data service is in the Data & HA layer (Ron). Its code needs a new
-  top-level folder (for example `ingestor/`). That folder must be added to Ron's list in
-  constitution IV, which is a PATCH amendment proposed during planning.
+- **Layer ownership**: the data service is in the Data & HA layer (Ron), in `ingestor/`
+  (constitution v2.0.2, done).
 - **Out of scope**: dashboard redesign and node grouping (Phase E); downlink commands, command
   queuing and command authentication (Phases D/E); data export and visualization beyond the
   delivery and latency summaries; data retention or purge rules.
+- **Constraints recorded for the later downlink feature** (answer A1, not built in 003): the
+  protocol has no execution report. A node sends ERROR when a command fails; success shows in its
+  next report (e.g. REPORT_NOW reports at once). Command states in HA are therefore queued →
+  delivered (ACK) → failed (ERROR), never "executed". A separate "executed" state only if the Edge
+  layer (Oshri) adds an execution report later.
 
 ### Defaults chosen (adjustable in planning)
 
-- **Reset threshold** for sequence numbers: 1 000. At the default 15-minute reporting interval
-  this is more than 10 days of messages, so a real outage still shows as a gap.
+- **Sequence numbering** (D3, A4): the per-boot counter starts at 0 at every boot and wraps into
+  the next boot counter after 65 535 (`MeshCommBase::takeSeq`, tested in the firmware). **Reset
+  threshold** within one boot counter: 1 000, as before. Still open (OQ-3): whether every per-boot
+  number becomes exactly one MQTT message.
 - **Rolling window**: the last 50 values per node and metric. **Minimum** before anomaly
   detection: 10 values.
 - **Storage outage buffer**: up to 10 000 messages held in memory.
@@ -522,4 +600,23 @@ requirements on behaviour:
   `simulator/publish_fixture.py`.
 - **Complexity tracking**: the storage abstraction with two implementations, and a second
   database service, are added complexity under constitution VII. They are justified by the
-  request's explicit v0.2+ storage-swap goal and by FR-027.
+  request's explicit storage-swap goal for later phases and by FR-027.
+
+### Questions for other layers
+
+| # | To | Question | Status |
+|---|---|---|---|
+| OQ-1 | Yair | How is the receiving device's clock synchronized? | **Answered 2026-11-23 (A3)**: GPS (T-Beam L76K) and NTP over cellular; an unsynced Advanced Node fills no `gw_received_at` |
+| OQ-2 | Weaam, Yair | Agree `seq_num` = epoch × 65 536 + seq. | **Answered 2026-11-23 (A4)**: matches Weaam's firmware (`takeSeq`) and Yair's Gateway; formalised in contract §5.5/§7 by T085 |
+| OQ-3 | Weaam | Does the per-boot counter start at 0? What at 65 535? Does every per-boot number become exactly one MQTT message? | Start and wrap **answered (A4)**: starts at 0, wraps into epoch + 1. Still open: one number per MQTT message (no control frames or retransmissions with their own numbers); assumed yes |
+| A1 | Yair | (downlink, out of scope) How is command execution reported? | **Answered 2026-11-23**: see *Constraints recorded for the later downlink feature* |
+| A2 | Yair | Are v0.1 examples for the gateway fields missing? | **Answered 2026-11-23**: on `main` since PR #6; only a `location` fix-age example is missing (T036) |
+
+## Revision 2026-11-23 (Yair's review of Phase B)
+
+| Decision | Change to this spec |
+|---|---|
+| **D1** No contract v0.2: `gw_received_at` and `timestamp_source` are already in v0.1 §5.5 with the meaning this spec assumed | FR-009 rewritten; the v0.2 amendment and every sign-off gate removed (US3, Assumptions); the remaining contract work is FR-031 (common-fields check, examples without duplicates) |
+| **D2** `gw_received_at` = receive time at the first device off the mesh, not arrival at HQ; latency = mesh latency | Actors, KPI impact, US3, FR-009/010, FR-032, *Store & forward delay* edge case, SC-011, receiving-device clock assumption, OQ-1 |
+| **D3** `seq_num` = epoch × 65 536 + seq (rule refined by A4 below) | US2 rewritten; FR-013 to FR-016 (gaps within a boot, reboot from the boot counter, no reset threshold), FR-028, FR-033, edge cases, SC-012, OQ-2/OQ-3. The request text was cut off at "classify_seq … must"; the rule used here follows Gateway open question G2 and the mesh replay window (`firmware/lib/solaris_protocol/replay_window.h`): gaps counted within an epoch, a newer epoch is a reboot, serial-number comparison |
+| **A1–A4** Yair's answers (2026-11-23) | A1: downlink constraints note (out of scope). A2: examples exist, T036 shrunk. A3: receiving-device clock rule, FR-010/FR-032, OQ-1 answered. A4: per-boot wrap goes into epoch + 1, so `seq_num` is continuous: US2 AS4–AS6, FR-013–FR-016 (d = 1 first; `reboot` added beside `zero`/`backward`/`forward_jump`; reset threshold back within a boot; no missing count at a reboot), edge cases, OQ-2/OQ-3 |

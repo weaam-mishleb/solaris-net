@@ -50,36 +50,34 @@ Each decision has a Decision, a Rationale and the Alternatives considered. Requi
     `worker.py`. Pure functions there keep it just as testable.
   - A web API for reports: not needed for 1 KPI owner (VII).
 
-## R3. Contract v0.2 amendment (spec FR-009, option A)
+## R3. Contract fields (spec FR-009, FR-031 to FR-033) — revised 2026-11-23 (D1)
 
 - **Decision**:
-  1. `contracts/mqtt-v0.2.md` is a **delta document**: "v0.2 = v0.1 + these additive changes",
-     with its own sign-off table (the same 4 reviewers as v0.1). v0.1 is frozen once v0.2 is
-     signed. The draft text is in
-     [contracts/mqtt-v0.2-amendment.md](contracts/mqtt-v0.2-amendment.md).
-  2. It adds **2 optional fields** on every node message:
-     - `gw_received_at`: same format as `timestamp`;
-     - `timestamp_source`: enum `node` | `gateway`, `node` when absent.
-  3. `contracts/schemas/mqtt-v0.2.schema.json` is a full copy of v0.1 plus those 2 properties.
-  4. `contracts/examples/v0.2/` gets new valid and invalid fixtures.
-  5. `validate_examples.py` becomes version-aware. It validates against the newest signed schema,
-     and it runs **every v0.1 fixture against the v0.2 schema** to prove v0.2 is additive.
-  6. The validator gains a **common-fields-only check for unknown types**, as contract §5.1
-     says: new types keep the 3 common fields. It is used by consumers (the ingestor), never by
-     the publisher, which only sends known types.
-  7. `seq_num` stays **optional** in v0.2.
-- **Rationale**:
-  - Constitution I requires the sign-off.
-  - A delta document avoids two near-identical contract texts. Field names keep the v0.1
-    style (lower snake case, UTC `Z` timestamps).
-  - Contract §5 says `seq_num` is "planned to become required in v0.2", but §5.4 defines
-    "making an optional field required" as a **major** change. These conflict. The plan does not
-    settle that silently: the amendment raises it as open question Q2 in contract §7, and
-    proposes keeping it optional until v1.
-- **Alternatives**:
-  - Editing `mqtt-v0.1.md` in place (it was signed as v0.1).
-  - A `$ref`-based v0.2 schema (needs a `referencing` registry; Complexity Tracking).
-  - Making `seq_num` required (major).
+  1. **No contract v0.2.** `gw_received_at` and `timestamp_source` are already reserved optional
+     fields in contract **v0.1 §5.5** (amended 2026-11-22), in the schema, and in the examples
+     `battery__gateway_fields` and `heartbeat__clock_unsynced`. The ingestor reads them through
+     the shared validator as it is; nothing waits for a sign-off. The Gateway already fills both
+     (branch `feature/gateway-publish`, with tests).
+  2. The proposed amendment (`contracts/mqtt-v0.2-amendment.md` of this feature) is withdrawn.
+  3. Three changes inside v0.1 remain, all in the jointly owned `project/contracts/`, each agreed
+     by the reviewers in the contract header (constitution I):
+     - **FR-031** `validate_common_fields(topic, payload)` in `validate_examples.py`: common
+       fields only, for unknown sub-topic types (contract §5.1). Consumers only; publishers keep
+       sending known types. Examples only where the existing two don't cover a case (e.g. a
+       `location` with `gw_received_at` for the fix-age rule).
+     - **FR-032** §5.5 wording for `gw_received_at`: "the first device that received the frame
+       from the mesh (Gateway, or Advanced Node), not arrival at HQ" (D2, R18).
+     - **FR-033** §5.5 `seq_num` = epoch × 65 536 + seq with the wrap rule (A4), replacing
+       "+1 per message"; answers recorded in §7 (T085).
+  4. **Constitution I procedure**: before the ingestor codes the new rule (T072), task **T085**
+     records the decisions D2/D3 and Yair's answers A1–A4 in contract **§7** as answered entries
+     (owner, date) and proposes the matching §5.5 wording, for the reviewers. The contract has only
+     Q1 so far, so these are new entries, not a "replaced Q2". The rule reads a "+1 per message"
+     counter exactly as before for a node that never reboots, and nobody sends `seq_num` yet.
+- **Rationale**: D1. The fields mean exactly what the plan assumed ("absent = node"), so a second
+  version would only add a document and a gate.
+- **Alternatives**: keep the v0.2 amendment (duplicates v0.1 §5.5); put the common-fields check
+  in the ingestor (duplicates contract rules, constitution III).
 
 ## R4. Validation pipeline: contract first, Pydantic second
 
@@ -151,28 +149,40 @@ Each decision has a Decision, a Rationale and the Alternatives considered. Requi
   - A persistent MQTT session (`clean_session=False`): this still replays retained messages,
     and adds broker-side state.
 
-## R7. Sequence classification (FR-013–FR-016)
+## R7. Sequence classification (FR-013–FR-016) — revised 2026-11-23 (D3, answer A4)
 
-- **Decision**: a pure function `classify_seq(last, s, threshold=1000)`. Let `d = s − last`.
+- **Decision**: `seq_num` = epoch × 65 536 + seq. The firmware (`MeshCommBase::takeSeq`, tested)
+  raises the epoch at every reboot **and** when seq passes 65 535 (seq restarts at 0), so the value
+  rises by exactly 1 per message, also across a wrap (5:65 535 → 6:0 is +1). Only a reboot jumps.
+  A pure function `classify_seq(last, s, threshold=1000)` in `worker.py`, with `d = s − last`
+  (plain integers), `E(x) = x >> 16`:
 
-  | Condition (checked in order) | Class | Effect |
+  | Condition (checked in order) | Class / reason | Effect |
   |---|---|---|
   | `s` is None | `uncounted` | none (reported as not countable) |
-  | `last` is None (first numbered message) | `baseline` | `last := s` |
-  | `s == 0 and last > 0` | `reset` | audit `sequence_reset` (info), `last := 0` |
-  | `d == 1` | `next` | `last := s` |
-  | `1 < d ≤ threshold` | `gap` | missing event and audit `sequence_gap`, `missing = d − 1`, `last := s` |
-  | `d > threshold` | `reset` | audit `sequence_reset` (**warning**: forward jump), `last := s` |
-  | `−threshold ≤ d ≤ 0` | `duplicate` | `extra_data._ingest.duplicate = true`, `last` unchanged |
-  | `d < −threshold` | `reset` | audit `sequence_reset` (info; reboot or 2³² wrap), `last := s` |
+  | `last` is None | `baseline` | `last := s` |
+  | `d == 1` | `next` | `last := s` (covers the per-boot wrap; no special case) |
+  | `E(s) > E(last)` | `reset`, reason `reboot` | audit `sequence_reset` (info, previous/new epoch), **no missing count**, `last := s` |
+  | `E(s) < E(last)` | `reset`, reason `backward` | audit `sequence_reset` (info), `last := s` |
+  | same epoch, `s == 0 and last > 0` | `reset`, reason `zero` | audit (info), `last := 0` (only possible in epoch 0) |
+  | same epoch, `1 < d ≤ threshold` | `gap` | missing event and `sequence_gap` audit, `missing = d − 1`; `last := s` |
+  | same epoch, `d > threshold` | `reset`, reason `forward_jump` | audit (**warning**), `last := s` |
+  | same epoch, `−threshold ≤ d ≤ 0` | `duplicate` | `_ingest.duplicate = true`, `last` unchanged |
+  | same epoch, `d < −threshold` | `reset`, reason `backward` | audit (info), `last := s` |
 
-- **Rationale**:
-  - This is exactly spec FR-014 to FR-016, as a table that tests can enumerate.
-  - The threshold of 1 000 is more than 10 days at 15-min reporting (spec *Assumptions*).
-  - A wrap from 2³²−1 to small numbers falls in the last row.
-- **Alternatives**:
-  - Treating every decrease as a duplicate (a rebooted node would be ignored forever).
-  - Using `uptime_sec` to detect reboots (it is optional, and absent from `battery`/`location`).
+  - `reboot` is **added** to the reasons `zero`, `backward`, `forward_jump`; nothing is renamed, so
+    stored audit entries stay valid. There is no `wrap` reason.
+  - **Accepted limitations**: (1) messages lost exactly across a wrap (5:65 530 → 6:3) look like a
+    reboot and are not counted (once per 65 536 messages of a node); (2) a late message from an older
+    boot resets the baseline (`backward`), and the next live message then logs a `reboot`. Forwarded
+    batches arrive in order (R18), so (2) needs two delivery paths at once.
+  - **Tests (A4)**: 5:65 535 → 6:0 is `next`; 3:65 000 → 4:0 is `reboot` (not a gap of 535);
+    5:10 → 5:14 is a gap of 3; 6:0 → 5:9 is `backward`.
+- **Rationale**: matches how the firmware and the Gateway number messages, so the Mesh, Gateway and
+  Data counts agree; keeps the proven Phase B rules within a boot.
+- **Alternatives**: counting the numbers skipped at the start of a new boot (dropped with A4: a
+  reboot is never counted as loss); a 32-bit serial comparison as in the mesh replay window (not
+  needed once the wrap is continuous).
 
 ## R8. Per-node state (`node_state` table)
 
@@ -229,13 +239,13 @@ Each decision has a Decision, a Rationale and the Alternatives considered. Requi
   0.2 %/tick → 1.65 %; 0.02 % → 0.98 %; **0.01 % → 0.3 %**; no drain → 0.18 %. The simulator now
   drains 0.01 %/tick (a full battery in ~104 days at 15-min reports). For real nodes, a node
   discharging unusually fast is reported as `anomaly`, which is the wanted behaviour. A
-  detrended score is a possible v0.2 analytics option.
+  detrended score is a possible later analytics option.
 - **Also found**: identical readings give a rounding-error std (~1e-16), not 0, so a constant
   window would flag every value. `zscore` treats std ≤ 1e-9 × |mean| as no spread.
 - **Alternatives**:
   - pandas rolling windows (a heavy dependency for 50-value windows).
   - EWMA, or a median/MAD robust z (better against heavy tails, but not what was asked; it can
-    be a v0.2 analytics option).
+    be a later analytics option).
 
 ## R10. Repository interface (`storage/base.py`)
 
@@ -365,19 +375,27 @@ Each decision has a Decision, a Rationale and the Alternatives considered. Requi
 
   Per node and tick:
   - **Messages**: `heartbeat` every tick, `battery` every tick, `location` every 10th tick.
-  - **Sequence**: `seq_num` starts at 0 and increases per message; with probability `P` the
-    message is **numbered but not sent** (it counts as skipped). A node's first and (with
-    `--count`) last message are never skipped, so every skip is detectable.
+  - **Sequence** (revised, D3/A4): `seq_num` = epoch × 65 536 + seq, numbered like the firmware
+    and the Gateway: seq starts at 0, and past 65 535 the epoch goes up by one and seq restarts at
+    0. Each node's epoch is kept in `simulator/.sim-state.json` (git-ignored, like a node's NVS)
+    and goes up by one per run, so a re-run is a reboot (`--epoch E` overrides). With probability
+    `P` a message is **numbered but not sent** (counts as skipped). Never skipped: the first
+    message of every boot, the message right after a wrap, and (with `--count`) the last message,
+    because a reboot or wrap is never counted as loss; so `skipped == missing`.
+  - **Reboots**: `--reboot-rate R`, the per-tick chance that a node reboots (epoch + 1, n = 0).
+    The summary counts them (SC-012).
+  - **Store & forward**: `--forward-nodes K --forward-delay SEC` (R18).
+  - **Clock**: `--gateway-clock-rate P` sends `timestamp_source: "gateway"` with
+    `timestamp = gw_received_at`. No `--contract` option: everything is v0.1.
   - **Battery**: starts at 100 % / 4.10 V, drains **0.01 %** per tick, with uniform ±0.01 V noise.
     *Changed during implementation (was 0.2 %)*: see the R9 trend finding.
-  - **v0.2 fields**: `gw_received_at` = now; `timestamp` = now − latency, where latency is
+  - **Gateway fields (v0.1 §5.5)**: `gw_received_at` = now; `timestamp` = now − latency, where latency is
     uniform 0.2–2.0 s, plus a 10–20 s spike with probability 1 %; location `timestamp` = now −
     10…120 s (the fix age). With probability `--gateway-clock-rate`: `timestamp_source:
     "gateway"` and `timestamp` = `gw_received_at`.
 
-  Every message passes the shared validator (v0.2 once signed; before that, v0.2 fields are
-  emitted only with `--contract 0.2`). On exit it prints per node: sent, skipped, first and last
-  `seq_num`.
+  Every message passes the shared validator. On exit it prints per node: sent, skipped,
+  reboots, delayed, first and last `seq_num`.
 - **Rationale**: one file, already the team's mock (II). Exit counts make SC-003 checkable
   exactly.
 - **Finding: manual tests through Home Assistant's `mqtt.publish` do not reach the
@@ -412,10 +430,35 @@ Each decision has a Decision, a Rationale and the Alternatives considered. Requi
 ## R17. Folder ownership (constitution IV)
 
 - **Decision**: before the first implementation task, run `/speckit-constitution` for a
-  **PATCH** (v2.0.1 → v2.0.2) that adds `ingestor/` to "Data & Home Assistant (Ron)". After the
-  v0.2 sign-off, also update the "MQTT topics & payload" row of the contract table to
-  `contracts/mqtt-v0.2.md`.
+  **PATCH** (v2.0.1 → v2.0.2) that adds `ingestor/` to "Data & Home Assistant (Ron)". Done 2026-11-23
+  (v2.0.2). The earlier follow-up "point the contract table at `mqtt-v0.2.md`" is void (D1).
 - **Rationale**: it is a clarification of ownership for a new folder, with no new principle.
   The constitution's own versioning makes that a PATCH.
 - **Alternatives**: putting the service under `docker/` or `simulator/` to avoid the amendment
   (it mixes concerns, VII).
+
+## R18. Store & forward and the meaning of `gw_received_at` (spec FR-009/010, D2, SC-011)
+
+- **Decision**:
+  - `gw_received_at` is the receive time at the **first device off the mesh** (Gateway now,
+    Advanced Node later). Latency = `gw_received_at − timestamp` = mesh latency only. The arrival
+    delay at HQ stays visible as `received_at − gw_received_at`; no new column (a cloud-arrival
+    field may come later, out of scope).
+  - Delayed batches need **no special handling** in the ingestor: a forwarding device sends a
+    node's messages in order, so they classify as `next`/`gap` normally; the replay key includes
+    the node timestamp, so they are not replays. Only interleaving with another path would make
+    some look late: same-boot ones are stored and marked duplicate; an older-boot one resets the
+    baseline (`backward`, R7 accepted limitation). Nothing is lost.
+  - **Offline alerts** stay Home Assistant's (feature 002): its window is missed reports ×
+    interval (default 45 min), based on arrival. Delays below that raise nothing (SC-011 uses
+    10 min). This is documented, not coded.
+  - **Simulation**: `publish_fixture.py --loop --forward-nodes K --forward-delay SEC` holds the
+    messages of the first K nodes and releases them in order, in batches every SEC seconds, with
+    `gw_received_at` kept at the original receive time (R15).
+  - **Clock** (answer A3): the Gateway and Advanced Nodes sync from GPS (T-Beam L76K) and NTP over
+    cellular. An unsynced device fills no `gw_received_at`, so its messages have no latency
+    (FR-010). Latencies below 0 are clamped to 0 (unchanged).
+- **Rationale**: D2. Keeping the ingestor unaware of the transport path keeps it simple
+  (constitution VII) and correct for both Gateway and Advanced Node.
+- **Alternatives**: reorder late batches by node time before classifying (needs a hold-back
+  buffer and a timeout; not needed while forwarding is in order).
