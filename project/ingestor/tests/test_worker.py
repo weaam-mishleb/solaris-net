@@ -105,44 +105,78 @@ def test_unnumbered_message_does_not_touch_sequence(handler, memory_repo, device
     assert memory_repo.missing_events(device_id=device_id) == []
 
 
-# --- US2: sequence gaps -------------------------------------------------------------------------
+# --- US2: sequence numbers, seq_num = epoch * 65536 + seq (research R7, D3/A4) --------------------
 
-def test_us2_gap_duplicate_reset_restart(memory_repo, device_id):
+def sn(epoch: int, seq: int) -> int:
+    return epoch * 65536 + seq
+
+
+def test_us2_gap_duplicate_restart(memory_repo, device_id):
+    """Quickstart B4 + B7 (first part): gap within one boot, late duplicate, restart."""
     h = Handler(memory_repo)
-    send(h, battery(device_id, 0, seq=1), 0)
-    send(h, battery(device_id, 10, seq=4), 10)
+    send(h, battery(device_id, 0, seq=sn(5, 10)), 0)
+    send(h, battery(device_id, 10, seq=sn(5, 14)), 10)
 
     (ev,) = memory_repo.missing_events(device_id=device_id)
-    assert (ev.expected_seq, ev.received_seq, ev.missing_count, ev.detected_at) == (2, 4, 2, at(11))
+    assert (ev.expected_seq, ev.received_seq, ev.missing_count, ev.detected_at) == (sn(5, 11), sn(5, 14), 3, at(11))
     (gap,) = audits(memory_repo, device_id, AuditEvent.SEQUENCE_GAP)
     assert gap.severity is Severity.WARNING
-    assert gap.details == {"expected_seq": 2, "received_seq": 4, "missing_count": 2, "missing_event_id": ev.id}
+    assert gap.details == {"expected_seq": sn(5, 11), "received_seq": sn(5, 14), "missing_count": 3,
+                           "epoch": 5, "missing_event_id": ev.id}
     assert ev.audit_id == gap.id
 
-    send(h, battery(device_id, 20, seq=3), 20)  # late/duplicate
-    late = [r for r in memory_repo.records(device_id=device_id) if r.seq_num == 3][0]
+    send(h, battery(device_id, 20, seq=sn(5, 12)), 20)  # late, same boot
+    late = [r for r in memory_repo.records(device_id=device_id) if r.seq_num == sn(5, 12)][0]
     assert late.extra_data["_ingest"] == {"duplicate": True}
     assert len(memory_repo.missing_events(device_id=device_id)) == 1
-    assert memory_repo.get_node_state(device_id).last_seq == 4  # unchanged by a duplicate
-
-    send(h, battery(device_id, 30, seq=0), 30)  # reboot
-    (reset,) = audits(memory_repo, device_id, AuditEvent.SEQUENCE_RESET)
-    assert reset.severity is Severity.INFO
-    assert reset.details == {"previous_seq": 4, "received_seq": 0, "reason": "zero"}
+    assert memory_repo.get_node_state(device_id).last_seq == sn(5, 14)  # unchanged by a duplicate
 
     restarted = Handler(memory_repo)  # service restart: state comes from storage
-    send(restarted, battery(device_id, 40, seq=1), 40)
+    send(restarted, battery(device_id, 30, seq=sn(5, 15)), 30)
     assert len(memory_repo.missing_events(device_id=device_id)) == 1
-    assert memory_repo.get_node_state(device_id).last_seq == 1
+    assert memory_repo.get_node_state(device_id).last_seq == sn(5, 15)
 
     # retained replay of an earlier message after the restart: nothing new
-    assert send(restarted, battery(device_id, 10, seq=4), 50) is None
-    assert len(memory_repo.records(device_id=device_id)) == 5
+    assert send(restarted, battery(device_id, 10, seq=sn(5, 14)), 50) is None
+    assert len(memory_repo.records(device_id=device_id)) == 4
 
 
-def test_forward_jump_is_warning_reset(handler, memory_repo, device_id):
-    send(handler, battery(device_id, 0, seq=10), 0)
-    send(handler, battery(device_id, 10, seq=5000), 10)
+def test_wrap_into_next_epoch_is_next(handler, memory_repo, device_id):
+    """A4: 5:65535 -> 6:0 is exactly +1, so no audit and no gap."""
+    send(handler, battery(device_id, 0, seq=sn(5, 65535)), 0)
+    send(handler, battery(device_id, 10, seq=sn(6, 0)), 10)
+    assert [a.event_type for a in audits(memory_repo, device_id)] == [AuditEvent.NODE_ONBOARDED]
+    assert memory_repo.missing_events(device_id=device_id) == []
+    assert memory_repo.get_node_state(device_id).last_seq == sn(6, 0)
+
+
+def test_reboot_is_info_reset_without_missing(handler, memory_repo, device_id):
+    """A4: 3:65000 -> 4:0 is a reboot, not a gap of 535."""
+    send(handler, battery(device_id, 0, seq=sn(3, 65000)), 0)
+    send(handler, battery(device_id, 10, seq=sn(4, 0)), 10)
+    (reset,) = audits(memory_repo, device_id, AuditEvent.SEQUENCE_RESET)
+    assert reset.severity is Severity.INFO
+    assert reset.details == {"previous_seq": sn(3, 65000), "received_seq": sn(4, 0), "reason": "reboot",
+                             "previous_epoch": 3, "new_epoch": 4}
+    assert audits(memory_repo, device_id, AuditEvent.SEQUENCE_GAP) == []
+    assert memory_repo.missing_events(device_id=device_id) == []
+    assert memory_repo.get_node_state(device_id).last_seq == sn(4, 0)
+
+
+def test_older_epoch_is_backward_reset(handler, memory_repo, device_id):
+    """A4: 6:0 -> 5:9 resets the baseline (accepted limitation for late older-boot messages)."""
+    send(handler, battery(device_id, 0, seq=sn(6, 0)), 0)
+    send(handler, battery(device_id, 10, seq=sn(5, 9)), 10)
+    (reset,) = audits(memory_repo, device_id, AuditEvent.SEQUENCE_RESET)
+    assert reset.severity is Severity.INFO and reset.details["reason"] == "backward"
+    assert "previous_epoch" not in reset.details
+    assert memory_repo.get_node_state(device_id).last_seq == sn(5, 9)
+    assert memory_repo.records(device_id=device_id)[-1].extra_data == {}  # no duplicate marker
+
+
+def test_forward_jump_within_a_boot_is_warning_reset(handler, memory_repo, device_id):
+    send(handler, battery(device_id, 0, seq=sn(5, 10)), 0)
+    send(handler, battery(device_id, 10, seq=sn(5, 5000)), 10)
     (reset,) = audits(memory_repo, device_id, AuditEvent.SEQUENCE_RESET)
     assert reset.severity is Severity.WARNING and reset.details["reason"] == "forward_jump"
     assert memory_repo.missing_events(device_id=device_id) == []
@@ -150,16 +184,15 @@ def test_forward_jump_is_warning_reset(handler, memory_repo, device_id):
 
 def test_sequence_shared_across_message_types(handler, memory_repo, device_id):
     """seq_num is one counter per node (contract), not per type."""
-    send(handler, battery(device_id, 0, seq=1), 0)
-    hb = {"device_id": device_id, "type": "heartbeat", "timestamp": ts(5), "seq_num": 2}
+    send(handler, battery(device_id, 0, seq=sn(2, 1)), 0)
+    hb = {"device_id": device_id, "type": "heartbeat", "timestamp": ts(5), "seq_num": sn(2, 2)}
     send(handler, hb, 5)
-    send(handler, battery(device_id, 10, seq=3), 10)
+    send(handler, battery(device_id, 10, seq=sn(2, 3)), 10)
     assert memory_repo.missing_events(device_id=device_id) == []
 
 
-# --- US3: clock source (implementation T041 waits for the contract v0.2 sign-off) --------------
+# --- US3: clock source (FR-012) and latency guards (answer A3) --------------------------------------
 
-@pytest.mark.xfail(strict=True, reason="contract v0.2 not signed yet (tasks T041)")
 def test_clock_source_audited_on_change_only(handler, memory_repo, device_id):
     def hb(sec, seq, source=None):
         p = {"device_id": device_id, "type": "heartbeat", "timestamp": ts(sec), "seq_num": seq,
@@ -183,6 +216,21 @@ def test_clock_source_audited_on_change_only(handler, memory_repo, device_id):
     assert resync.severity is Severity.INFO and resync.details == {"seq_num": 3}
     gw_rows = [r for r in memory_repo.records(device_id=device_id) if r.timestamp_source == "gateway"]
     assert len(gw_rows) == 2 and all(r.latency_sec is None for r in gw_rows)
+
+
+@pytest.mark.parametrize("msg_type,fields", [("battery", {"voltage": 3.7, "percentage": 60}), ("heartbeat", {})])
+def test_no_gateway_time_means_no_latency(handler, memory_repo, device_id, msg_type, fields):
+    """Answer A3: an unsynced receiving device fills no gw_received_at, so no latency is stored."""
+    send(handler, {"device_id": device_id, "type": msg_type, "timestamp": ts(0), "seq_num": 1, **fields}, 0)
+    (r,) = memory_repo.records(device_id=device_id)
+    assert r.gw_received_at is None and r.latency_sec is None and r.location_age_sec is None
+
+
+def test_gateway_clock_means_no_latency(handler, memory_repo, device_id):
+    send(handler, {"device_id": device_id, "type": "heartbeat", "timestamp": ts(0), "seq_num": 1,
+                   "gw_received_at": ts(0), "timestamp_source": "gateway"}, 0)
+    (r,) = memory_repo.records(device_id=device_id)
+    assert r.gw_received_at is not None and r.latency_sec is None
 
 
 def test_replay_stored_once(handler, memory_repo, device_id):

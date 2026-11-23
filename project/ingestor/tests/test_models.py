@@ -84,10 +84,6 @@ def test_optional_v02_fields_default_none():
 
 
 # --- US3: selective timing (data-model.md section 1 "Computed fields") ---------------------------
-# Implementation (tasks T039) waits for the contract v0.2 sign-off. strict=True: these start
-# failing the suite as soon as the feature lands, so the marker gets removed with it.
-V02_PENDING = pytest.mark.xfail(strict=True, reason="contract v0.2 not signed yet (tasks T039)")
-
 
 def timed(msg_type, ts="2026-11-23T10:00:00.000Z", gw="2026-11-23T10:00:02.500Z", source=None, **kw):
     p = {"device_id": "n1", "type": msg_type, "timestamp": ts, "gw_received_at": gw, **kw}
@@ -96,7 +92,6 @@ def timed(msg_type, ts="2026-11-23T10:00:00.000Z", gw="2026-11-23T10:00:02.500Z"
     return parse_message(p)
 
 
-@V02_PENDING
 @pytest.mark.parametrize("msg_type,kw", [("battery", {"voltage": 3.7, "percentage": 60}), ("heartbeat", {})])
 @pytest.mark.parametrize("source", [None, "node"])
 def test_latency_for_battery_and_heartbeat(msg_type, kw, source):
@@ -105,26 +100,22 @@ def test_latency_for_battery_and_heartbeat(msg_type, kw, source):
     assert msg.location_age_sec is None
 
 
-@V02_PENDING
 def test_no_latency_when_gateway_clock():
     msg = timed("heartbeat", source="gateway")  # US3 AS3
     assert msg.latency_sec is None
 
 
-@V02_PENDING
 def test_location_gets_fix_age_not_latency():
     msg = timed("location", gw="2026-11-23T10:00:40.000Z", lat=32.0, lon=34.0)  # US3 AS2
     assert msg.latency_sec is None
     assert msg.location_age_sec == pytest.approx(40.0)
 
 
-@V02_PENDING
 def test_negative_difference_clamped():
     msg = timed("heartbeat", gw="2026-11-23T09:59:59.000Z")
     assert msg.latency_sec == 0.0
 
 
-@V02_PENDING
 def test_no_gateway_time_no_timing():
     msg = parse_message({"device_id": "n1", "type": "location", "timestamp": "2026-11-23T10:00:00Z",
                          "lat": 1.0, "lon": 2.0})

@@ -60,27 +60,46 @@ ONLINE_AUDITS = {
 }
 
 
+EPOCH_SHIFT = 16  # seq_num = epoch * 65536 + seq (contract v0.1 §5.5, Q2)
+
+
+def epoch_of(seq_num: int) -> int:
+    return seq_num >> EPOCH_SHIFT
+
+
 @dataclass(frozen=True)
 class SeqResult:
-    kind: str                 # uncounted | baseline | reset | next | gap | duplicate
+    kind: str                 # uncounted | baseline | next | gap | duplicate | reset
     last: int | None          # the node's last_seq after this message
     missing: int = 0          # gap only
     expected: int | None = None
     received: int | None = None
-    reason: str | None = None  # reset only: zero | backward | forward_jump
+    reason: str | None = None  # reset only: reboot | backward | zero | forward_jump
+    previous_epoch: int | None = None  # reboot only
+    new_epoch: int | None = None       # reboot only
 
 
 def classify_seq(last: int | None, s: int | None, threshold: int = config.RESET_THRESHOLD) -> SeqResult:
-    """Research R7, rows checked in order (spec FR-013 to FR-016)."""
+    """Research R7 (D3, answer A4), rows checked in order (spec FR-013 to FR-016).
+
+    The firmware raises the epoch at a reboot and when seq passes 65535, so seq_num rises by 1
+    per message, also across that wrap: d == 1 is always "next". Only a reboot jumps.
+    """
     if s is None:
         return SeqResult("uncounted", last)
     if last is None:
         return SeqResult("baseline", s)
-    if s == 0 and last > 0:
-        return SeqResult("reset", 0, reason="zero")
     d = s - last
     if d == 1:
         return SeqResult("next", s)
+    old_epoch, new_epoch = epoch_of(last), epoch_of(s)
+    if new_epoch > old_epoch:
+        return SeqResult("reset", s, reason="reboot", previous_epoch=old_epoch, new_epoch=new_epoch)
+    if new_epoch < old_epoch:
+        return SeqResult("reset", s, reason="backward")
+    # same epoch: the Phase B rules
+    if s == 0 and last > 0:
+        return SeqResult("reset", 0, reason="zero")
     if 1 < d <= threshold:
         return SeqResult("gap", s, missing=d - 1, expected=last + 1, received=s)
     if d > threshold:
@@ -145,16 +164,30 @@ class Handler:
                                      {"msg_type": msg.type, "seq_num": msg.seq_num}))
             state = replace(state, first_seen=received_at)
 
+        # Clock source (FR-012): audit only when it changes; absent means "node".
+        source = msg.timestamp_source or "node"
+        previous_source = state.last_time_source
+        if source == "gateway" and previous_source != "gateway":
+            audits.append(AuditEntry(AuditEvent.CLOCK_UNSYNCHRONIZED, msg.device_id, received_at, Severity.WARNING,
+                                     {"previous": previous_source, "seq_num": msg.seq_num}))
+        elif source == "node" and previous_source == "gateway":
+            audits.append(AuditEntry(AuditEvent.CLOCK_RESYNCHRONIZED, msg.device_id, received_at, Severity.INFO,
+                                     {"seq_num": msg.seq_num}))
+        state = replace(state, last_time_source=source)
+
         missing = None
         seq = classify_seq(state.last_seq, msg.seq_num)
         if seq.kind == "gap":
             missing = MissingDataEvent(msg.device_id, received_at, seq.expected, seq.received, seq.missing)
             audits.append(AuditEntry(AuditEvent.SEQUENCE_GAP, msg.device_id, received_at, Severity.WARNING, {
-                "expected_seq": seq.expected, "received_seq": seq.received, "missing_count": seq.missing}))
+                "expected_seq": seq.expected, "received_seq": seq.received, "missing_count": seq.missing,
+                "epoch": epoch_of(seq.received)}))
         elif seq.kind == "reset":
             severity = Severity.WARNING if seq.reason == "forward_jump" else Severity.INFO
             audits.append(AuditEntry(AuditEvent.SEQUENCE_RESET, msg.device_id, received_at, severity, {
-                "previous_seq": state.last_seq, "received_seq": msg.seq_num, "reason": seq.reason}))
+                "previous_seq": state.last_seq, "received_seq": msg.seq_num, "reason": seq.reason,
+                **({"previous_epoch": seq.previous_epoch, "new_epoch": seq.new_epoch}
+                   if seq.reason == "reboot" else {})}))
         elif seq.kind == "duplicate":
             extra[INGEST_MARKER] = {"duplicate": True}
         if seq.kind in ("baseline", "next", "gap", "reset"):
@@ -163,6 +196,7 @@ class Handler:
         record = TelemetryRow(
             device_id=msg.device_id, msg_type=msg.type, timestamp=msg.timestamp, received_at=received_at,
             gw_received_at=msg.gw_received_at, timestamp_source=msg.timestamp_source, seq_num=msg.seq_num,
+            latency_sec=msg.latency_sec, location_age_sec=msg.location_age_sec,
             voltage=getattr(msg, "voltage", None), percentage=getattr(msg, "percentage", None),
             lat=getattr(msg, "lat", None), lon=getattr(msg, "lon", None), extra_data=extra)
         # Anomalies: score against the window before the value is added (research R9).
