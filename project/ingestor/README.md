@@ -1,0 +1,136 @@
+# ingestor/ – Solaris Net data management service (Phase B)
+
+Owner: Ron (Data & HA). Spec, plan and design: `../specs/003-data-management-service/`.
+
+`data-ingestor` is a Compose service. It listens to MQTT as the **read-only `observer`** user and
+keeps every node message as permanent history in PostgreSQL. It also:
+- counts missing messages per node from `seq_num` (the Packet Delivery Ratio KPI);
+- keeps an append-only, tamper-proof **audit trail**;
+- flags sudden voltage (and, after contract v0.2, latency) changes with a z-score on a sliding
+  window;
+- answers KPI questions with a small report CLI.
+
+It never publishes anything.
+
+## Layout
+
+| Path | Role |
+|---|---|
+| `models/telemetry.py` | Pydantic v2 message models. Declared fields become columns; everything else goes to `extra_data` |
+| `analytics/stats.py` | NumPy statistics: window stats, p50/p95, min-max scaling, z-score anomaly rule |
+| `storage/base.py` | The `TelemetryRepository` interface and the dataclasses that cross it |
+| `storage/memory.py` | In-memory implementation (tests, decoupling proof) |
+| `storage/postgres.py` | PostgreSQL implementation (SQLAlchemy 2.0 Core, psycopg 3) |
+| `migrations/` | Alembic. `0001_initial` creates 4 tables and the immutability trigger |
+| `worker.py` | MQTT subscriber, message pipeline (`Handler`), sequence/clock/online logic, processing thread |
+| `report.py` | `python -m ingestor.report`: delivery, latency, stats, audit |
+| `config.py` | Settings and thresholds, and the only place that picks a storage back end |
+
+Dependencies point one way: `worker → models, analytics, storage.base`;
+`storage.postgres → storage.base`. A test checks that `worker`, `models`, `analytics` and
+`report` never import SQLAlchemy or psycopg.
+
+## What happens to one message
+
+1. Parse JSON. Non-UTF-8, non-JSON or non-object payloads → `message_rejected` audit.
+2. Validate with the shared contract validator (`../contracts/validate_examples.py`). If it fails
+   → `message_rejected` audit naming the fields; nothing is stored. Numbers sent as text
+   (`"3.7"`) are rejected, as the contract says.
+3. Drop it silently if the same (node, type, timestamp, seq_num) is already stored. Retained
+   messages are re-delivered on every reconnect.
+4. Build the typed model. Unknown fields (`rssi`, `temperature`, …) go to `extra_data`.
+5. First message of a node → `node_onboarded`.
+6. Classify `seq_num` against the node's last one: next, gap (→ `missing_data_events` row and
+   `sequence_gap` audit), late/duplicate (stored, marked `"_ingest": {"duplicate": true}`), or
+   reset (0, or a jump of more than 1000 → `sequence_reset`).
+7. Score voltage (and latency) against the node's last 50 values; |z| > 2.5 → `anomaly`.
+8. Save record, audits, missing event and node state in **one transaction**.
+
+Home Assistant's `solaris/ha/nodes/<id>/online` state gives `node_online`, `node_offline` or
+`node_removed`, only when it changes. Restarts are therefore silent.
+
+## Run
+
+It starts with the stack (from `project/`):
+
+```bash
+docker compose -f docker/docker-compose.yml up -d --build    # migrations run automatically
+docker compose -f docker/docker-compose.yml logs -f data-ingestor
+```
+
+`docker/.env` needs `POSTGRES_PASSWORD` and `MQTT_OBSERVER_PASSWORD` (see `../docker/README.md`).
+
+| Variable | Set by | Meaning |
+|---|---|---|
+| `MQTT_HOST`, `MQTT_PORT`, `MQTT_USER`, `MQTT_PASS` | compose | broker connection (`observer`) |
+| `DATABASE_URL` | compose | `postgresql+psycopg://solaris:…@postgres:5432/solaris` |
+| `TEST_DATABASE_URL` | compose | throwaway `solaris_test` database for the tests |
+| `LOG_LEVEL` | `INGESTOR_LOG_LEVEL` in `.env` | default `INFO`: one line per rejected or anomalous message |
+
+Thresholds (window 50, minimum 10 samples, |z| > 2.5, reset jump 1000, buffer 10 000 messages)
+are constants in `config.py`.
+
+**Health**: the container is healthy while it is connected to MQTT and the database answers. If
+the database goes away, messages wait in memory (up to 10 000) and are retried. A
+`storage_outage` audit with start, end and dropped count is written once it is back.
+
+## Reports
+
+```bash
+R="docker compose -f docker/docker-compose.yml exec data-ingestor python -m ingestor.report"
+$R delivery --since 2026-11-23T10:00Z [--until …] [--device sim-01] [--format csv]
+$R latency  --since 2026-11-23T10:00Z            # needs contract v0.2 data
+$R stats    --device sim-01                      # the live window: mean, min, max, std, latest
+$R audit    --since 2026-11-23T10:00Z [--type sequence_gap]
+```
+
+Times are ISO-8601, UTC when no offset is given. Exit codes: 0 ok, 2 bad arguments,
+3 database unreachable. Full description: `../specs/003-data-management-service/contracts/cli.md`.
+
+## SQL access
+
+From the host, the database is on `127.0.0.1:${POSTGRES_PORT:-5432}` (user `solaris`). Or:
+
+```bash
+docker compose -f docker/docker-compose.yml exec postgres psql -U solaris -d solaris
+```
+
+```sql
+SELECT * FROM telemetry_records WHERE extra_data ? 'temperature';          -- by field name
+SELECT * FROM telemetry_records WHERE extra_data @> '{"rssi": -97}';       -- by name and value
+SELECT * FROM missing_data_events ORDER BY detected_at DESC LIMIT 20;
+```
+
+`audit_logs` and `missing_data_events` refuse `UPDATE`, `DELETE` and `TRUNCATE` (trigger
+`solaris_forbid_change`), even for the table owner.
+
+## Test
+
+```bash
+# host (fast; PostgreSQL tests are skipped with the reason shown):
+.venv/Scripts/pip install -r ingestor/requirements.txt        # Linux/macOS: .venv/bin/pip
+.venv/Scripts/python -m pytest ingestor/tests
+
+# inside the stack (both storage back ends):
+docker compose -f docker/docker-compose.yml run --rm --no-deps --entrypoint "" data-ingestor \
+  python -m pytest ingestor/tests -p no:cacheprovider
+```
+
+Tests marked `xfail` are the latency and clock-source features. They wait for the contract v0.2
+sign-off (`../specs/003-data-management-service/contracts/mqtt-v0.2-amendment.md`). They are
+strict, so they fail the suite as soon as the feature lands, and the marker must then be removed.
+
+## Adding a storage back end
+
+Nothing outside `storage/` changes:
+1. Add a class implementing `TelemetryRepository` (`storage/base.py`), following the rules in
+   `../specs/003-data-management-service/contracts/repository.md`.
+2. Add one entry to `BACKENDS` and the `repo` fixture in `tests/conftest.py`. The whole contract
+   suite then runs against it.
+3. Add one branch to `config.make_repository()` for its URL scheme.
+
+## Schema changes
+
+Add a migration in `migrations/versions/` (never edit an applied one), then add the column to
+`storage/postgres.py`, the field to the dataclass and to the model. New contract fields need no
+migration: they land in `extra_data` automatically.

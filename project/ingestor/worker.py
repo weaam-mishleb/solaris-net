@@ -1,0 +1,444 @@
+"""Data-ingestor worker: MQTT ``observer`` subscriber -> validation -> state logic -> storage.
+
+Two halves (research R12):
+  * ``Handler``: pure message logic (data-model.md section 9). No MQTT, no storage technology;
+    tests drive it directly with the in-memory repository.
+  * ``main()``: the runtime. The paho callback only enqueues; one processing thread handles
+    messages in arrival order, retries during storage outages, and keeps the health file fresh.
+
+Run: ``python -m ingestor.worker`` (container entrypoint, after the migrations).
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import queue
+import re
+import signal
+import sys
+import threading
+import time
+from dataclasses import dataclass, replace
+from datetime import datetime, timezone
+from pathlib import Path
+
+from pydantic import ValidationError
+
+from ingestor import config
+from ingestor.analytics.stats import Windows
+from ingestor.models.telemetry import TelemetryBase, parse_message
+from ingestor.storage.base import (
+    INGEST_MARKER,
+    AuditEntry,
+    AuditEvent,
+    IngestResult,
+    MissingDataEvent,
+    NodeState,
+    ReplayKey,
+    Severity,
+    StorageError,
+    StorageUnavailable,
+    TelemetryRepository,
+    TelemetryRow,
+)
+
+# The shared contract validator is the single source of topic and payload rules (constitution III).
+CONTRACTS_DIR = Path(__file__).resolve().parent.parent / "contracts"
+if str(CONTRACTS_DIR) not in sys.path:
+    sys.path.insert(0, str(CONTRACTS_DIR))
+from validate_examples import RESERVED_TOPIC_RES, TOPIC_RE, load_schema, validate_message  # noqa: E402
+
+log = logging.getLogger("ingestor")
+
+ONLINE_TOPIC_RE = re.compile(r"^solaris/ha/nodes/(?P<device_id>[^/]+)/online$")
+ONLINE_STATES = {"online": "online", "offline": "offline", "": "removed"}
+ONLINE_AUDITS = {
+    "online": (AuditEvent.NODE_ONLINE, Severity.INFO),
+    "offline": (AuditEvent.NODE_OFFLINE, Severity.WARNING),
+    "removed": (AuditEvent.NODE_REMOVED, Severity.INFO),
+}
+
+
+EPOCH_SHIFT = 16  # seq_num = epoch * 65536 + seq (contract v0.1 §5.5, Q2)
+
+
+def epoch_of(seq_num: int) -> int:
+    return seq_num >> EPOCH_SHIFT
+
+
+@dataclass(frozen=True)
+class SeqResult:
+    kind: str                 # uncounted | baseline | next | gap | duplicate | reset
+    last: int | None          # the node's last_seq after this message
+    missing: int = 0          # gap only
+    expected: int | None = None
+    received: int | None = None
+    reason: str | None = None  # reset only: reboot | backward | zero | forward_jump
+    previous_epoch: int | None = None  # reboot only
+    new_epoch: int | None = None       # reboot only
+
+
+def classify_seq(last: int | None, s: int | None, threshold: int = config.RESET_THRESHOLD) -> SeqResult:
+    """Research R7 (D3, answer A4), rows checked in order (spec FR-013 to FR-016).
+
+    The firmware raises the epoch at a reboot and when seq passes 65535, so seq_num rises by 1
+    per message, also across that wrap: d == 1 is always "next". Only a reboot jumps.
+    """
+    if s is None:
+        return SeqResult("uncounted", last)
+    if last is None:
+        return SeqResult("baseline", s)
+    d = s - last
+    if d == 1:
+        return SeqResult("next", s)
+    old_epoch, new_epoch = epoch_of(last), epoch_of(s)
+    if new_epoch > old_epoch:
+        return SeqResult("reset", s, reason="reboot", previous_epoch=old_epoch, new_epoch=new_epoch)
+    if new_epoch < old_epoch:
+        return SeqResult("reset", s, reason="backward")
+    # same epoch: the Phase B rules
+    if s == 0 and last > 0:
+        return SeqResult("reset", 0, reason="zero")
+    if 1 < d <= threshold:
+        return SeqResult("gap", s, missing=d - 1, expected=last + 1, received=s)
+    if d > threshold:
+        return SeqResult("reset", s, reason="forward_jump")
+    if d >= -threshold:
+        return SeqResult("duplicate", last)
+    return SeqResult("reset", s, reason="backward")
+
+
+class Rejected(Exception):
+    def __init__(self, errors: list[tuple[str, str]]):
+        super().__init__("; ".join(f"{f}: {m}" for f, m in errors))
+        self.errors = errors
+
+
+# =================================================================================================
+# Message logic
+# =================================================================================================
+
+class Handler:
+    """Turns one MQTT delivery into one atomic ``IngestResult`` and saves it."""
+
+    def __init__(self, repo: TelemetryRepository, schema: dict | None = None, windows: Windows | None = None):
+        self.repo = repo
+        self.schema = schema or load_schema()
+        self.windows = windows or Windows()
+
+    # --- entry point ------------------------------------------------------------------------------
+    def process(self, topic: str, body: bytes, received_at: datetime) -> IngestResult | None:
+        if ONLINE_TOPIC_RE.match(topic):
+            return self.handle_online(topic, body, received_at)
+        if any(r.match(topic) for r in RESERVED_TOPIC_RES):
+            log.debug("ignoring reserved topic %s", topic)
+            return None
+        return self.handle_message(topic, body, received_at)
+
+    # --- node telemetry ---------------------------------------------------------------------------
+    def handle_message(self, topic: str, body: bytes, received_at: datetime) -> IngestResult | None:
+        if not body:  # zero-length publish = a retained message being cleared (operator action)
+            log.debug("retained message cleared: %s", topic)
+            return None
+        try:
+            payload = _decode(body)
+            errors = validate_message(topic, payload, retain=True, root=self.schema)
+            if errors:
+                raise Rejected(errors)
+            msg = _parse(payload)
+        except Rejected as exc:
+            return self._reject(topic, body, received_at, exc.errors)
+
+        key = ReplayKey(msg.device_id, msg.type, msg.timestamp, msg.seq_num)
+        if self.repo.is_replay(key):
+            log.debug("replay dropped: %s seq=%s", topic, msg.seq_num)
+            return None
+
+        state = self.repo.get_node_state(msg.device_id) or NodeState(msg.device_id, updated_at=received_at)
+        audits: list[AuditEntry] = []
+        extra = dict(msg.model_extra or {})
+
+        if state.first_seen is None:
+            audits.append(AuditEntry(AuditEvent.NODE_ONBOARDED, msg.device_id, received_at, Severity.INFO,
+                                     {"msg_type": msg.type, "seq_num": msg.seq_num}))
+            state = replace(state, first_seen=received_at)
+
+        # Clock source (FR-012): audit only when it changes; absent means "node".
+        source = msg.timestamp_source or "node"
+        previous_source = state.last_time_source
+        if source == "gateway" and previous_source != "gateway":
+            audits.append(AuditEntry(AuditEvent.CLOCK_UNSYNCHRONIZED, msg.device_id, received_at, Severity.WARNING,
+                                     {"previous": previous_source, "seq_num": msg.seq_num}))
+        elif source == "node" and previous_source == "gateway":
+            audits.append(AuditEntry(AuditEvent.CLOCK_RESYNCHRONIZED, msg.device_id, received_at, Severity.INFO,
+                                     {"seq_num": msg.seq_num}))
+        state = replace(state, last_time_source=source)
+
+        missing = None
+        seq = classify_seq(state.last_seq, msg.seq_num)
+        if seq.kind == "gap":
+            missing = MissingDataEvent(msg.device_id, received_at, seq.expected, seq.received, seq.missing)
+            audits.append(AuditEntry(AuditEvent.SEQUENCE_GAP, msg.device_id, received_at, Severity.WARNING, {
+                "expected_seq": seq.expected, "received_seq": seq.received, "missing_count": seq.missing,
+                "epoch": epoch_of(seq.received)}))
+        elif seq.kind == "reset":
+            severity = Severity.WARNING if seq.reason == "forward_jump" else Severity.INFO
+            audits.append(AuditEntry(AuditEvent.SEQUENCE_RESET, msg.device_id, received_at, severity, {
+                "previous_seq": state.last_seq, "received_seq": msg.seq_num, "reason": seq.reason,
+                **({"previous_epoch": seq.previous_epoch, "new_epoch": seq.new_epoch}
+                   if seq.reason == "reboot" else {})}))
+        elif seq.kind == "duplicate":
+            extra[INGEST_MARKER] = {"duplicate": True}
+        if seq.kind in ("baseline", "next", "gap", "reset"):
+            state = replace(state, last_seq=seq.last, last_seq_at=received_at)
+
+        record = TelemetryRow(
+            device_id=msg.device_id, msg_type=msg.type, timestamp=msg.timestamp, received_at=received_at,
+            gw_received_at=msg.gw_received_at, timestamp_source=msg.timestamp_source, seq_num=msg.seq_num,
+            latency_sec=msg.latency_sec, location_age_sec=msg.location_age_sec,
+            voltage=getattr(msg, "voltage", None), percentage=getattr(msg, "percentage", None),
+            lat=getattr(msg, "lat", None), lon=getattr(msg, "lon", None), extra_data=extra)
+        # Anomalies: score against the window before the value is added (research R9).
+        self.windows.ensure_loaded(msg.device_id, self.repo)
+        values = {m: v for m, v in (("voltage", record.voltage), ("latency", record.latency_sec)) if v is not None}
+        for metric, value in values.items():
+            details = self.windows.score(msg.device_id, metric, value)
+            if details:
+                audits.append(AuditEntry(AuditEvent.ANOMALY, msg.device_id, received_at, Severity.WARNING, details))
+                log.info("anomaly %s %s=%s z=%s", msg.device_id, metric, value, details["z"])
+
+        result = IngestResult(record=record, audits=audits, missing=missing,
+                              state=replace(state, updated_at=received_at))
+        self.repo.save(result)
+        for metric, value in values.items():
+            self.windows.append(msg.device_id, metric, value)
+        return result
+
+    def _reject(self, topic, body, received_at, errors) -> IngestResult:
+        m = TOPIC_RE.match(topic) or ONLINE_TOPIC_RE.match(topic)
+        device_id = m.group("device_id") if m else None
+        details = {
+            "topic": topic,
+            "errors": [{"field": f, "message": msg} for f, msg in errors],
+            "payload_excerpt": body.decode("utf-8", errors="replace")[: config.PAYLOAD_EXCERPT_CHARS],
+        }
+        log.info("rejected %s: %s", topic, "; ".join(f"{f}: {msg}" for f, msg in errors))
+        result = IngestResult(audits=[AuditEntry(AuditEvent.MESSAGE_REJECTED, device_id, received_at,
+                                                 Severity.WARNING, details)])
+        self.repo.save(result)
+        return result
+
+    # --- Home Assistant online state ----------------------------------------------------------
+    def handle_online(self, topic: str, body: bytes, received_at: datetime) -> IngestResult | None:
+        """Home Assistant's view of a node (data-model.md section 2). Audit only on change (FR-021)."""
+        device_id = ONLINE_TOPIC_RE.match(topic).group("device_id")
+        text = body.decode("utf-8", errors="replace").strip()
+        new = ONLINE_STATES.get(text)
+        if new is None:
+            return self._reject(topic, body, received_at, [
+                ("(root)", f"online payload must be 'online', 'offline' or empty, got {text[:40]!r}")])
+        state = self.repo.get_node_state(device_id)
+        previous = state.last_online_state if state else None
+        if new == previous:
+            return None  # includes the retained state re-delivered after a restart
+        event, severity = ONLINE_AUDITS[new]
+        state = state or NodeState(device_id, updated_at=received_at)
+        result = IngestResult(
+            audits=[AuditEntry(event, device_id, received_at, severity, {"previous": previous})],
+            state=replace(state, last_online_state=new, updated_at=received_at))
+        self.repo.save(result)
+        log.info("node %s: %s -> %s", device_id, previous, new)
+        return result
+
+
+def _decode(body: bytes):
+    try:
+        text = body.decode("utf-8")
+    except UnicodeDecodeError:
+        raise Rejected([("(root)", "payload is not UTF-8")])
+    try:
+        payload = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise Rejected([("(root)", f"payload is not JSON: {exc.msg}")])
+    if not isinstance(payload, dict):
+        raise Rejected([("(root)", "payload must be a JSON object")])
+    return payload
+
+
+def _parse(payload: dict) -> TelemetryBase:
+    try:
+        return parse_message(payload)
+    except ValidationError as exc:  # only reachable for fields the contract version does not cover
+        raise Rejected([(".".join(str(p) for p in e["loc"]) or "(root)", e["msg"]) for e in exc.errors()])
+
+
+# =================================================================================================
+# Runtime
+# =================================================================================================
+
+@dataclass
+class Delivery:
+    topic: str
+    body: bytes
+    received_at: datetime
+
+
+class Worker:
+    """Processing thread: one message at a time, in arrival order (research R12)."""
+
+    def __init__(self, handler: Handler, health_file: str = config.HEALTH_FILE):
+        self.handler = handler
+        self.queue: queue.Queue[Delivery] = queue.Queue(maxsize=config.QUEUE_MAX)
+        self.health_file = Path(health_file)
+        self.mqtt_connected = threading.Event()
+        self.stopping = threading.Event()
+        self.db_ok = True
+        self.dropped = 0
+        self._last_touch = 0.0
+        self._last_db_check = time.monotonic()
+        self._outage_start: datetime | None = None
+        self._outage_dropped_at_start = 0
+        self._dropped_at_last_success = 0
+
+    # called from the paho network thread: never blocks
+    def enqueue(self, delivery: Delivery) -> None:
+        try:
+            self.queue.put_nowait(delivery)
+        except queue.Full:
+            self.dropped += 1
+            if self.dropped == 1 or self.dropped % 100 == 0:
+                log.warning("queue full (%d), dropped %d message(s) so far", config.QUEUE_MAX, self.dropped)
+
+    def run(self) -> None:
+        while not (self.stopping.is_set() and self.queue.empty()):
+            try:
+                delivery = self.queue.get(timeout=1)
+            except queue.Empty:
+                self._idle()
+                continue
+            self._process_with_retry(delivery)
+            self._touch()
+
+    def _process_with_retry(self, d: Delivery) -> None:
+        backoff = config.BACKOFF_MIN_SEC
+        while True:
+            try:
+                self.handler.process(d.topic, d.body, d.received_at)
+                self._storage_recovered()
+                return
+            except StorageUnavailable as exc:
+                self._storage_down(exc)
+                if self.stopping.is_set():
+                    log.error("stopping during a storage outage; message on %s not stored", d.topic)
+                    return
+                time.sleep(backoff)
+                backoff = min(backoff * 2, config.BACKOFF_MAX_SEC)
+            except StorageError as exc:
+                log.error("storage refused message on %s: %s", d.topic, exc)
+                return
+            except Exception:  # a bug must not stop the service
+                log.exception("unexpected error processing %s", d.topic)
+                return
+
+    def _storage_down(self, exc: Exception) -> None:
+        self.db_ok = False
+        if self._outage_start is None:
+            self._outage_start = datetime.now(timezone.utc)
+            self._outage_dropped_at_start = self._dropped_at_last_success
+            log.error("storage unavailable, buffering (up to %d messages): %s", config.QUEUE_MAX, exc)
+
+    def _storage_recovered(self) -> None:
+        self.db_ok = True
+        if self._outage_start is None:
+            self._dropped_at_last_success = self.dropped
+            return
+        ended = datetime.now(timezone.utc)
+        audit = AuditEntry(AuditEvent.STORAGE_OUTAGE, None, ended, Severity.CRITICAL, {
+            "started_at": self._outage_start.isoformat(), "ended_at": ended.isoformat(),
+            "dropped": self.dropped - self._outage_dropped_at_start})
+        try:
+            self.handler.repo.save(IngestResult(audits=[audit]))
+        except StorageError:
+            return  # keep the outage open; the next success records it
+        log.warning("storage recovered after %s", ended - self._outage_start)
+        self._outage_start = None
+        self._dropped_at_last_success = self.dropped
+
+    def _idle(self) -> None:
+        now = time.monotonic()
+        if now - self._last_db_check >= config.HEALTH_INTERVAL_SEC:
+            self._last_db_check = now
+            self.db_ok = self.handler.repo.health()
+            if self.db_ok:
+                self._storage_recovered()
+        self._touch()
+
+    def _touch(self) -> None:
+        now = time.monotonic()
+        if self.mqtt_connected.is_set() and self.db_ok and now - self._last_touch >= 5:
+            try:
+                self.health_file.touch()
+                self._last_touch = now
+            except OSError:
+                log.exception("cannot touch health file %s", self.health_file)
+
+
+def main() -> int:
+    import paho.mqtt.client as mqtt
+
+    settings = config.Settings.from_env()
+    logging.basicConfig(level=settings.log_level, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logging.getLogger("sqlalchemy").setLevel(logging.WARNING)
+    if not settings.database_url:
+        log.error("DATABASE_URL is not set")
+        return 2
+
+    repo = config.make_repository(settings.database_url)
+    worker = Worker(Handler(repo))
+
+    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=config.MQTT_CLIENT_ID,
+                         protocol=mqtt.MQTTv311, clean_session=True)
+    client.username_pw_set(settings.mqtt_user, settings.mqtt_pass)
+    client.reconnect_delay_set(config.BACKOFF_MIN_SEC, config.BACKOFF_MAX_SEC)
+
+    def on_connect(c, _userdata, _flags, reason_code, _props):
+        if reason_code.is_failure:
+            log.error("broker refused connection: %s", reason_code)
+            return
+        c.subscribe([(config.TELEMETRY_SUBSCRIPTION, 1), (config.ONLINE_SUBSCRIPTION, 1)])
+        worker.mqtt_connected.set()
+        log.info("connected to %s:%d as %s", settings.mqtt_host, settings.mqtt_port, settings.mqtt_user)
+
+    def on_disconnect(_c, _userdata, _flags, reason_code, _props):
+        worker.mqtt_connected.clear()
+        if not worker.stopping.is_set():
+            log.warning("disconnected from broker (%s), reconnecting", reason_code)
+
+    def on_message(_c, _userdata, message):
+        worker.enqueue(Delivery(message.topic, bytes(message.payload), datetime.now(timezone.utc)))
+
+    client.on_connect = on_connect
+    client.on_disconnect = on_disconnect
+    client.on_message = on_message
+
+    def stop(_signum, _frame):
+        worker.stopping.set()
+        client.disconnect()
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+
+    thread = threading.Thread(target=worker.run, name="processing", daemon=True)
+    thread.start()
+    client.connect_async(settings.mqtt_host, settings.mqtt_port, keepalive=30)
+    client.loop_forever(retry_first_connection=True)
+    worker.stopping.set()
+    thread.join(timeout=10)
+    repo.close()
+    log.info("stopped")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

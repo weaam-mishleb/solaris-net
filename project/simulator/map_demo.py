@@ -1,0 +1,165 @@
+"""Put simulated nodes on the Home Assistant map (and optionally walk one around).
+
+Each node gets a contract `location` message (plus `battery` and `heartbeat`, so its HA device
+page is complete). HA turns every location into a pin: sidebar -> Map, entity
+`device_tracker.solaris_<id>_location`. The data service stores the same points in
+`telemetry_records` (lat/lon columns).
+
+Examples (from project/, stack up):
+    .venv/Scripts/python simulator/map_demo.py                  # 6 nodes around Ariel
+    .venv/Scripts/python simulator/map_demo.py --nodes 10 --spread 800
+    .venv/Scripts/python simulator/map_demo.py --walk 60        # then move map-01 for 60 steps
+    .venv/Scripts/python simulator/map_demo.py --clear          # remove the pins' retained topics
+
+Every message passes the shared contract validator first (constitution II). Credentials:
+SOLARIS_MQTT_USER / SOLARIS_MQTT_PASSWORD from the environment, else docker/.mqtt-credentials.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import random
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+import paho.mqtt.client as mqtt
+
+PROJECT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(PROJECT / "contracts"))
+from validate_examples import TOPIC_TEMPLATE, load_schema, validate_message  # noqa: E402
+
+DEFAULT_LAT, DEFAULT_LON = 32.1054, 35.1742   # Ariel (same point as test_phase_b_dummy.py)
+METERS_PER_DEG_LAT = 111_320.0
+TYPES = ("location", "battery", "heartbeat")
+
+
+def credentials() -> tuple[str, str]:
+    user, password = os.getenv("SOLARIS_MQTT_USER"), os.getenv("SOLARIS_MQTT_PASSWORD")
+    creds = PROJECT / "docker" / ".mqtt-credentials"
+    if (not user or not password) and creds.exists():
+        values = dict(line.split("=", 1) for line in creds.read_text(encoding="utf-8").splitlines()
+                      if "=" in line and not line.lstrip().startswith("#"))
+        user = user or values.get("SOLARIS_MQTT_USER", "").strip()
+        password = password or values.get("SOLARIS_MQTT_PASSWORD", "").strip()
+    if not user or not password:
+        sys.exit("publisher credentials missing: set SOLARIS_MQTT_USER/SOLARIS_MQTT_PASSWORD "
+                 "or create docker/.mqtt-credentials (docker/README.md)")
+    return user, password
+
+
+def now_iso() -> str:
+    t = datetime.now(timezone.utc)
+    return t.strftime("%Y-%m-%dT%H:%M:%S.") + f"{t.microsecond // 1000:03d}Z"
+
+
+def offset(lat: float, lon: float, north_m: float, east_m: float) -> tuple[float, float]:
+    """Move a point by metres (fine for the few kilometres of a field test)."""
+    dlat = north_m / METERS_PER_DEG_LAT
+    dlon = east_m / (METERS_PER_DEG_LAT * math.cos(math.radians(lat)))
+    return round(lat + dlat, 6), round(lon + dlon, 6)
+
+
+def layout(n: int, lat: float, lon: float, spread_m: float, rng: random.Random) -> list[tuple[float, float]]:
+    """Node 1 in the centre (like a gateway-side node), the rest on a jittered ring around it."""
+    points = [(lat, lon)]
+    for i in range(1, n):
+        angle = 2 * math.pi * (i - 1) / max(1, n - 1)
+        r = spread_m * rng.uniform(0.6, 1.0)
+        points.append(offset(lat, lon, r * math.cos(angle), r * math.sin(angle)))
+    return points
+
+
+class Publisher:
+    def __init__(self, client: mqtt.Client):
+        self.client, self.schema, self.seq = client, load_schema(), {}
+
+    def send(self, device: str, msg_type: str, **fields) -> None:
+        seq = self.seq.get(device, 0)
+        payload = {"device_id": device, "type": msg_type, "timestamp": now_iso(), "seq_num": seq, **fields}
+        topic = TOPIC_TEMPLATE.format(device_id=device, type=msg_type)
+        errors = validate_message(topic, payload, True, self.schema)
+        if errors:  # a mock must never send what the contract forbids
+            sys.exit(f"refusing to publish invalid message for {device}: {errors}")
+        info = self.client.publish(topic, json.dumps(payload, separators=(",", ":")), qos=1, retain=True)
+        info.wait_for_publish(timeout=10)
+        self.seq[device] = seq + 1
+
+
+def connect(host: str, port: int) -> mqtt.Client:
+    user, password = credentials()
+    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, protocol=mqtt.MQTTv311)
+    client.username_pw_set(user, password)
+    try:
+        client.connect(host, port, keepalive=30)
+    except OSError as exc:
+        sys.exit(f"cannot connect to {host}:{port}: {exc} (is the stack up?)")
+    client.loop_start()
+    return client
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--nodes", type=int, default=6, help="how many nodes (map-01 .. map-NN, default 6)")
+    ap.add_argument("--lat", type=float, default=DEFAULT_LAT, help="centre latitude (default Ariel)")
+    ap.add_argument("--lon", type=float, default=DEFAULT_LON, help="centre longitude")
+    ap.add_argument("--spread", type=float, default=500, help="ring radius in metres (default 500)")
+    ap.add_argument("--walk", type=int, default=0, metavar="STEPS",
+                    help="afterwards, move map-01 around the ring for this many steps")
+    ap.add_argument("--interval", type=float, default=2, help="seconds between walk steps (default 2)")
+    ap.add_argument("--seed", type=int, default=1, help="layout seed (same seed = same map)")
+    ap.add_argument("--clear", action="store_true", help="clear the nodes' retained topics instead")
+    ap.add_argument("--host", default=os.getenv("SOLARIS_MQTT_HOST", "localhost"))
+    ap.add_argument("--port", type=int, default=int(os.getenv("SOLARIS_MQTT_PORT", "1883")))
+    args = ap.parse_args()
+    if not 1 <= args.nodes <= 99:
+        ap.error("--nodes must be 1..99")
+
+    devices = [f"map-{i:02d}" for i in range(1, args.nodes + 1)]
+    client = connect(args.host, args.port)
+    try:
+        if args.clear:
+            for d in devices:
+                for t in TYPES:  # an empty retained publish clears the topic
+                    client.publish(TOPIC_TEMPLATE.format(device_id=d, type=t), b"", qos=1, retain=True) \
+                          .wait_for_publish(timeout=10)
+            print(f"cleared retained topics of {devices[0]}..{devices[-1]}. To delete the HA devices, run "
+                  "script.solaris_remove_node for each id (Developer tools -> Actions).")
+            return 0
+
+        rng = random.Random(args.seed)
+        pub = Publisher(client)
+        points = layout(args.nodes, args.lat, args.lon, args.spread, rng)
+        print(f"{'node':8} {'lat':>10} {'lon':>10}  battery")
+        for d, (lat, lon) in zip(devices, points):
+            pct = rng.randint(35, 100)
+            pub.send(d, "heartbeat", uptime_sec=rng.randint(600, 86_400))
+            pub.send(d, "battery", voltage=round(3.3 + 0.8 * pct / 100, 2), percentage=pct)
+            pub.send(d, "location", lat=lat, lon=lon)
+            print(f"{d:8} {lat:>10} {lon:>10}  {pct:>3} %")
+        print("\nOpen http://localhost:8123 -> Map (sidebar). Pins are named 'Solaris map-NN Location'.")
+
+        if args.walk:
+            print(f"\nwalking map-01 for {args.walk} steps (Ctrl-C to stop) ...")
+            radius = args.spread * 0.5
+            for step in range(args.walk):
+                angle = 2 * math.pi * step / max(args.walk, 24)
+                lat, lon = offset(args.lat, args.lon, radius * math.cos(angle), radius * math.sin(angle))
+                pub.send("map-01", "location", lat=lat, lon=lon)
+                print(f"  step {step + 1:3}: {lat}, {lon}", end="\r")
+                time.sleep(args.interval)
+            print()
+    except KeyboardInterrupt:
+        print()
+    finally:
+        client.loop_stop()
+        client.disconnect()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

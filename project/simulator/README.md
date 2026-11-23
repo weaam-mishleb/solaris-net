@@ -1,8 +1,11 @@
 # simulator/
 
-Phase A contains only the **fixture publisher**, `publish_fixture.py`. It publishes the
-contract's valid example messages (`../contracts/examples/v0.1/valid/`) to the broker, so it
-acts as a Gateway mock (constitution II). The real node simulator is Phase B work.
+The **fixture publisher**, `publish_fixture.py`, is the team's Gateway mock (constitution II).
+It has two modes:
+- **fixtures** (Phase A): publishes the contract's valid example messages
+  (`../contracts/examples/v0.1/valid/`);
+- **`--loop`** (Phase B): continuous multi-node traffic with battery drain and skipped sequence
+  numbers, to exercise the data service (`../ingestor/`).
 
 Owner: Ron (Data & HA).
 
@@ -38,6 +41,44 @@ python simulator/publish_fixture.py --now --all
 Every message is validated against the contract before it is sent. The tool refuses to
 publish anything the contract forbids.
 
+## Continuous mode (`--loop`)
+
+```bash
+python simulator/publish_fixture.py --loop                     # 3 nodes, one tick every 5 s, until Ctrl-C
+python simulator/publish_fixture.py --loop --nodes 10 --interval 1 --count 50 --drop-rate 0.1 --seed 7
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--loop` | off | continuous mode. Without it, the tool behaves exactly as above |
+| `--nodes N` | 3 | simulated nodes `sim-01` … `sim-NN` |
+| `--interval SEC` | 5 | seconds between ticks |
+| `--drop-rate P` | 0 | 0–1: share of messages that get a `seq_num` but are **not sent** (a gap) |
+| `--count M` | unlimited | stop after M ticks per node |
+| `--seed S` | random | reproducible run (same drops, same noise) |
+
+Per node and tick: a `heartbeat` and a `battery` message, plus a `location` every 10th tick.
+Every message is retained, QoS 1, and checked with the contract validator first (exit 1 if one
+ever fails: that is a simulator bug).
+
+- **Sequence numbers** start at 0 on every run, like a freshly booted node, so the data service
+  logs one `sequence_reset` per node when you run again.
+- **Battery** starts at 100 % / 4.10 V, drains 0.01 % per tick (a full battery in about 104 days
+  at 15-minute reports) with uniform ±0.01 V noise. Much faster drains make the anomaly detector
+  flag the trend itself (see `specs/003-data-management-service/research.md` R9).
+- A node's **first** message, and with `--count` its **last** message, are never skipped. A gap is
+  only detectable between two delivered messages, so the `skipped` column below equals the
+  data service's `missing` count exactly.
+
+On exit (also on Ctrl-C) it prints one line per node:
+
+```text
+node      sent  skipped  first_seq  last_seq
+sim-01      99        6          0       104
+```
+
+Compare with `python -m ingestor.report delivery --since <start>` (see `../ingestor/README.md`).
+
 ## Alert walk-through (quickstart Q6/Q7)
 
 ```bash
@@ -52,5 +93,5 @@ after the last message.
 
 ## Test
 
-`python contracts/validate_examples.py` checks the fixtures this tool sends. An end-to-end
-check is a run of quickstart Q4 against the running stack.
+`python contracts/validate_examples.py` checks the fixtures this tool sends. End-to-end checks
+are quickstart Q4 (Phase A) and B10 (Phase B, `--loop`) against the running stack.
