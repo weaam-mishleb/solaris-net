@@ -80,9 +80,10 @@ def parse_line(line: str) -> tuple[bytes, float | None, float | None] | None:
 
 def run(lines: Iterable[str], send: Callable[[MqttMessage], None],
         clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
-        log: Callable[[str], None] = print) -> Stats:
-    """The loop. `send` publishes one message; `clock` gives the receive time."""
-    stats = Stats()
+        log: Callable[[str], None] = print, stats: Stats | None = None) -> Stats:
+    """The loop. `send` publishes one message; `clock` gives the receive time.
+    Pass your own `stats` to keep the counts if the loop is interrupted (Ctrl+C)."""
+    stats = stats if stats is not None else Stats()
     for number, line in enumerate(lines, 1):
         try:
             parsed = parse_line(line)

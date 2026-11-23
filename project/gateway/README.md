@@ -14,6 +14,8 @@ the gateway folders are still `TODO(LAYER_FOLDERS)`.
 | `tests/test_translate.py` | Runs every golden frame through the translator and checks each result against the MQTT contract. |
 | `publish.py` | The publishing loop: frames in (one hex line each, from a file, stdin or the golden vectors), translated, published to the broker as the `publisher` user. Bad frames are counted and skipped; the loop never stops on one. |
 | `tests/test_publish.py` | The loop against a fake broker: radio fields, skipped types, bad lines, every golden frame. |
+| `tools/fake_nodes.py` | Stand-in for the radio: a few fake nodes send real binary HEARTBEAT and BATTERY_STATUS frames every few seconds (batteries drain; the last node has no synced clock; `--loss` drops frames on the air). `--publish` feeds them straight into `publish.py`. |
+| `tests/test_fake_nodes.py` | Every fake frame passes the Gateway; seq grows per node; lost frames leave seq gaps. |
 | `tools/watch.py` | Prints every message on the broker as it arrives, marked `[RETAINED]` or `[LIVE]`, with the local receive time. Useful to every layer. |
 
 Not written yet: the radio side (receiving frames from MeshCore), the outage buffer, the
@@ -98,6 +100,13 @@ Translator, standard library plus `jsonschema` (pytest optional):
 ```bash
 python gateway/tests/test_translate.py
 python gateway/tests/test_publish.py
+```
+
+A live stream through the Gateway, until Ctrl+C (watch it with `tools/watch.py`):
+
+```bash
+python gateway/tools/fake_nodes.py --publish                 # 3 nodes, a round every 5 s
+python gateway/tools/fake_nodes.py --publish --loss 0.1      # 10% of frames lost on the air
 ```
 
 Publisher end to end, against any running broker: start `gateway/tools/watch.py` in one
