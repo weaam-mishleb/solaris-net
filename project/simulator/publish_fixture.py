@@ -1,14 +1,18 @@
 """Publish contract fixtures (contracts/examples/v0.1/valid/) to the Solaris MQTT broker.
 
-Phase A tool only - NOT the Phase B node simulator. It acts as a Gateway mock (constitution II):
-it publishes exactly the contract's valid example messages, optionally re-targeted to another
-device_id and re-stamped with the current time.
+A Gateway mock (constitution II). Two modes:
+  * fixtures (Phase A): publish exactly the contract's valid example messages, optionally
+    re-targeted to another device_id and re-stamped with the current time;
+  * --loop (Phase B, specs/003 FR-028..FR-030): continuous multi-node traffic with battery drain,
+    skipped sequence numbers (gaps) and a per-node exit summary. Options:
+    specs/003-data-management-service/contracts/cli.md section 2.
 
 Examples (from project/):
     python simulator/publish_fixture.py --list
     python simulator/publish_fixture.py --now battery__nominal heartbeat__with_uptime location__nominal
     python simulator/publish_fixture.py --now --device-id node-02 battery__nominal
     python simulator/publish_fixture.py --now --all
+    python simulator/publish_fixture.py --loop --nodes 10 --interval 1 --count 50 --drop-rate 0.1 --seed 7
 
 Credentials: --user/--password, or env SOLARIS_MQTT_USER / SOLARIS_MQTT_PASSWORD
 (the `publisher` user created per docker/README.md). Host/port: --host/--port or
@@ -21,8 +25,11 @@ import argparse
 import copy
 import json
 import os
+import random
 import sys
 import threading
+import time
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -70,6 +77,127 @@ def prepare(fx: dict, device_id: str | None, now: bool) -> tuple[str, dict, bool
     return topic, payload, bool(fx["retain"])
 
 
+def connect(args) -> mqtt.Client:
+    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="", protocol=mqtt.MQTTv311)
+    client.username_pw_set(args.user, args.password)
+    connected = threading.Event()
+    result: dict = {}
+
+    def on_connect(_client, _userdata, _flags, reason_code, _props):
+        result["rc"] = reason_code
+        connected.set()
+
+    client.on_connect = on_connect
+    try:
+        client.connect(args.host, args.port, keepalive=30)
+    except OSError as exc:
+        raise SystemExit(f"cannot connect to {args.host}:{args.port}: {exc}")
+    client.loop_start()
+    if not connected.wait(10) or result["rc"].is_failure:
+        client.loop_stop()
+        raise SystemExit(f"broker refused connection: {result.get('rc', 'timeout')} (check user/password)")
+    return client
+
+
+def publish(client: mqtt.Client, name: str, topic: str, payload: dict, retain: bool) -> None:
+    info = client.publish(topic, json.dumps(payload, separators=(",", ":")), qos=1, retain=retain)
+    info.wait_for_publish(timeout=10)
+    if info.rc != mqtt.MQTT_ERR_SUCCESS or not info.is_published():
+        raise SystemExit(f"{name}: publish failed (rc={info.rc}); check credentials/ACL")
+
+
+# --- continuous mode (--loop) -----------------------------------------------------------------------
+
+LOCATION_EVERY = 10          # ticks between location messages
+FULL_VOLTAGE, EMPTY_VOLTAGE = 4.10, 3.30
+DRAIN_PCT_PER_TICK = 0.01   # 100 % in 10 000 ticks: ~104 days at 15-min reports (specs/003 R15)
+VOLTAGE_NOISE = 0.01         # bounded uniform noise (specs/003 research R9: keeps |z| <= sqrt(3))
+
+
+@dataclass
+class SimNode:
+    device_id: str
+    lat: float
+    lon: float
+    seq: int = 0             # next seq_num; counters start at 0 like a freshly booted node (FR-016)
+    pct: float = 100.0
+    sent: int = 0
+    skipped: int = 0
+    first_seq: int | None = None
+    last_seq: int | None = None
+
+
+def loop_messages(node: SimNode, tick: int, rng: random.Random) -> list[dict]:
+    """One tick of one node: heartbeat and battery, plus location every 10th tick."""
+    now = utc_now_iso()
+    msgs = [{"device_id": node.device_id, "type": "heartbeat", "timestamp": now, "uptime_sec": tick}]
+    node.pct = max(0.0, node.pct - DRAIN_PCT_PER_TICK)
+    volts = EMPTY_VOLTAGE + (FULL_VOLTAGE - EMPTY_VOLTAGE) * node.pct / 100
+    volts += rng.uniform(-VOLTAGE_NOISE, VOLTAGE_NOISE)
+    msgs.append({"device_id": node.device_id, "type": "battery", "timestamp": now,
+                 "voltage": round(volts, 3), "percentage": round(node.pct, 1)})
+    if tick % LOCATION_EVERY == 0:
+        msgs.append({"device_id": node.device_id, "type": "location", "timestamp": now,
+                     "lat": round(node.lat + rng.uniform(-1e-4, 1e-4), 6),
+                     "lon": round(node.lon + rng.uniform(-1e-4, 1e-4), 6)})
+    return msgs
+
+
+def summary(nodes: list[SimNode]) -> str:
+    lines = [f"{'node':8}{'sent':>6}{'skipped':>9}{'first_seq':>11}{'last_seq':>10}"]
+    for n in nodes:
+        first = "" if n.first_seq is None else n.first_seq
+        last = "" if n.last_seq is None else n.last_seq
+        lines.append(f"{n.device_id:8}{n.sent:>6}{n.skipped:>9}{first:>11}{last:>10}")
+    return "\n".join(lines)
+
+
+def run_loop(args, schema: dict) -> int:
+    if not 0 <= args.drop_rate <= 1:
+        raise SystemExit("--drop-rate must be between 0 and 1")
+    if args.nodes < 1 or args.interval < 0 or (args.count is not None and args.count < 1):
+        raise SystemExit("--nodes and --count must be >= 1, --interval >= 0")
+    rng = random.Random(args.seed)
+    nodes = [SimNode(f"sim-{i:02d}", 32.7767 + i * 0.001, 35.0231 + i * 0.001) for i in range(1, args.nodes + 1)]
+    client = connect(args)
+    tick = 0
+    try:
+        while args.count is None or tick < args.count:
+            started = time.monotonic()
+            last_tick = args.count is not None and tick == args.count - 1
+            for node in nodes:
+                msgs = loop_messages(node, tick, rng)
+                for i, payload in enumerate(msgs):
+                    seq, node.seq = node.seq, node.seq + 1
+                    payload["seq_num"] = seq
+                    # Never skip a node's first or (with --count) last message: a gap is only
+                    # detectable between two delivered messages, so "skipped" stays exact (SC-003).
+                    protected = node.first_seq is None or (last_tick and i == len(msgs) - 1)
+                    if not protected and rng.random() < args.drop_rate:
+                        node.skipped += 1
+                        continue
+                    topic = TOPIC_TEMPLATE.format(device_id=node.device_id, type=payload["type"])
+                    errors = validate_message(topic, payload, True, schema)
+                    if errors:  # a mock must never send what the contract forbids: a simulator bug
+                        print(f"{node.device_id}: invalid message, aborting: {errors}", file=sys.stderr)
+                        print(summary(nodes))
+                        return 1
+                    publish(client, node.device_id, topic, payload, retain=True)
+                    node.sent += 1
+                    node.first_seq = seq if node.first_seq is None else node.first_seq
+                    node.last_seq = seq
+            tick += 1
+            if args.count is None or tick < args.count:
+                time.sleep(max(0.0, args.interval - (time.monotonic() - started)))
+    except KeyboardInterrupt:
+        pass
+    finally:
+        client.loop_stop()
+        client.disconnect()
+    print(summary(nodes))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Publish Solaris v0.1 contract fixtures.")
     ap.add_argument("fixtures", nargs="*", help="fixture names, e.g. battery__nominal")
@@ -81,7 +209,20 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--port", type=int, default=int(os.getenv("SOLARIS_MQTT_PORT", "1883")))
     ap.add_argument("--user", default=os.getenv("SOLARIS_MQTT_USER"))
     ap.add_argument("--password", default=os.getenv("SOLARIS_MQTT_PASSWORD"))
+    loop = ap.add_argument_group("continuous mode (Phase B)")
+    loop.add_argument("--loop", action="store_true", help="publish simulated multi-node traffic")
+    loop.add_argument("--nodes", type=int, default=3, help="simulated nodes sim-01..sim-NN (default 3)")
+    loop.add_argument("--interval", type=float, default=5, help="seconds between ticks (default 5)")
+    loop.add_argument("--drop-rate", type=float, default=0.0,
+                      help="0-1: share of messages numbered but not sent (sequence gaps)")
+    loop.add_argument("--count", type=int, default=None, help="stop after this many ticks per node")
+    loop.add_argument("--seed", type=int, default=None, help="random seed for a reproducible run")
     args = ap.parse_args(argv)
+
+    if args.loop:
+        if not args.user or not args.password:
+            ap.error("MQTT credentials missing: --user/--password or SOLARIS_MQTT_USER/SOLARIS_MQTT_PASSWORD")
+        return run_loop(args, load_schema())
 
     if args.list:
         for p in sorted(VALID_DIR.glob("*.json")):
@@ -104,30 +245,10 @@ def main(argv: list[str] | None = None) -> int:
             raise SystemExit(f"{name}: refusing to publish invalid message: {errors}")
         messages.append((name, topic, payload, retain))
 
-    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="", protocol=mqtt.MQTTv311)
-    client.username_pw_set(args.user, args.password)
-    connected = threading.Event()
-    result: dict = {}
-
-    def on_connect(_client, _userdata, _flags, reason_code, _props):
-        result["rc"] = reason_code
-        connected.set()
-
-    client.on_connect = on_connect
-    try:
-        client.connect(args.host, args.port, keepalive=30)
-    except OSError as exc:
-        raise SystemExit(f"cannot connect to {args.host}:{args.port}: {exc}")
-    client.loop_start()
-    if not connected.wait(10) or result["rc"].is_failure:
-        client.loop_stop()
-        raise SystemExit(f"broker refused connection: {result.get('rc', 'timeout')} (check user/password)")
+    client = connect(args)
     try:
         for name, topic, payload, retain in messages:
-            info = client.publish(topic, json.dumps(payload, separators=(",", ":")), qos=1, retain=retain)
-            info.wait_for_publish(timeout=10)
-            if info.rc != mqtt.MQTT_ERR_SUCCESS or not info.is_published():
-                raise SystemExit(f"{name}: publish failed (rc={info.rc}); check credentials/ACL")
+            publish(client, name, topic, payload, retain)
             print(f"published {name:24} -> {topic}")
     finally:
         client.loop_stop()

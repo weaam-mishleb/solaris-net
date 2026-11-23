@@ -1,0 +1,18 @@
+# Build context is project/; send only what the image needs (research R13).
+.git/
+.venv/
+venv/
+**/__pycache__/
+**/*.pyc
+**/.pytest_cache/
+.env
+.env.*
+**/.env
+**/.env.*
+docker/
+specs/
+docs/
+ha/
+simulator/
+.specify/
+.claude/

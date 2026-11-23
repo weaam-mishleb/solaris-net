@@ -1,0 +1,208 @@
+"""Storage boundary: the abstract ``TelemetryRepository`` and the dataclasses that cross it.
+
+Contract: specs/003-data-management-service/contracts/repository.md. Field definitions:
+data-model.md sections 3-7. Nothing here imports a storage library (spec FR-026).
+"""
+
+from __future__ import annotations
+
+import enum
+from abc import ABC, abstractmethod
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any
+
+
+class AuditEvent(str, enum.Enum):
+    """The audit catalogue (data-model.md section 4). The migration's CHECK is built from this."""
+
+    NODE_ONBOARDED = "node_onboarded"
+    NODE_ONLINE = "node_online"
+    NODE_OFFLINE = "node_offline"
+    NODE_REMOVED = "node_removed"
+    CLOCK_UNSYNCHRONIZED = "clock_unsynchronized"
+    CLOCK_RESYNCHRONIZED = "clock_resynchronized"
+    SEQUENCE_GAP = "sequence_gap"
+    SEQUENCE_RESET = "sequence_reset"
+    MESSAGE_REJECTED = "message_rejected"
+    ANOMALY = "anomaly"
+    STORAGE_OUTAGE = "storage_outage"
+
+
+class Severity(str, enum.Enum):
+    INFO = "info"
+    WARNING = "warning"
+    CRITICAL = "critical"
+
+
+class _Missing:
+    def __repr__(self) -> str:
+        return "MISSING"
+
+
+MISSING: Any = _Missing()
+"""Sentinel for ``find_by_extra``: match on the key only."""
+
+INGEST_MARKER = "_ingest"
+"""Reserved ``extra_data`` key for service markers (data-model.md section 3)."""
+
+
+class StorageError(Exception):
+    """A storage bug or a rejected write. Retrying will not help."""
+
+
+class StorageUnavailable(StorageError):
+    """Storage cannot be reached right now. Retry later."""
+
+
+@dataclass(frozen=True)
+class TelemetryRow:
+    device_id: str
+    msg_type: str
+    timestamp: datetime
+    received_at: datetime
+    gw_received_at: datetime | None = None
+    timestamp_source: str | None = None
+    seq_num: int | None = None
+    latency_sec: float | None = None
+    location_age_sec: float | None = None
+    voltage: float | None = None
+    percentage: float | None = None
+    lat: float | None = None
+    lon: float | None = None
+    extra_data: dict = field(default_factory=dict)
+
+    @property
+    def replay_key(self) -> "ReplayKey":
+        return ReplayKey(self.device_id, self.msg_type, self.timestamp, self.seq_num)
+
+    @property
+    def is_duplicate(self) -> bool:
+        marker = self.extra_data.get(INGEST_MARKER)
+        return isinstance(marker, dict) and marker.get("duplicate") is True
+
+
+@dataclass(frozen=True)
+class AuditEntry:
+    event_type: AuditEvent
+    device_id: str | None
+    occurred_at: datetime
+    severity: Severity
+    details: dict = field(default_factory=dict)
+    id: int | None = None
+    """Set by the repository on read; ignored on save."""
+
+
+@dataclass(frozen=True)
+class MissingDataEvent:
+    device_id: str
+    detected_at: datetime
+    expected_seq: int
+    received_seq: int
+    missing_count: int
+    id: int | None = None
+    audit_id: int | None = None
+    """Both set by the repository (on read); ignored on save."""
+
+
+@dataclass(frozen=True)
+class NodeState:
+    device_id: str
+    updated_at: datetime
+    first_seen: datetime | None = None
+    last_seq: int | None = None
+    last_seq_at: datetime | None = None
+    last_time_source: str | None = None
+    last_online_state: str | None = None
+
+
+@dataclass(frozen=True)
+class ReplayKey:
+    device_id: str
+    msg_type: str
+    timestamp: datetime
+    seq_num: int | None
+
+
+@dataclass(frozen=True)
+class IngestResult:
+    """Everything one incoming message produces, saved atomically by ``save``."""
+
+    record: TelemetryRow | None = None
+    audits: list[AuditEntry] = field(default_factory=list)
+    missing: MissingDataEvent | None = None
+    state: NodeState | None = None
+
+
+@dataclass(frozen=True)
+class DeliveryCounts:
+    device_id: str
+    received: int
+    missing: int
+    uncountable: int
+    ratio: float | None
+
+
+def delivery_ratio(received: int, missing: int) -> float | None:
+    total = received + missing
+    return received / total if total else None
+
+
+class TelemetryRepository(ABC):
+    """The only way the ingestor and the report CLI read or write stored data.
+
+    Rules (contracts/repository.md): atomic ``save``; append-only (no update or delete methods);
+    replay-safe; timezone-aware UTC datetimes in and out; only these dataclasses cross the boundary.
+    """
+
+    @abstractmethod
+    def save(self, result: IngestResult) -> None:
+        """Store audits (in order), the missing event, the record (skipped if its replay key
+        exists) and the node state, all or nothing.
+
+        When ``result.missing`` is set, the repository links it to the ``sequence_gap`` audit in
+        the same result both ways: the event's ``audit_id`` and the audit's
+        ``details["missing_event_id"]`` (both rows are immutable, so the ids are reserved first).
+        """
+
+    @abstractmethod
+    def is_replay(self, key: ReplayKey) -> bool: ...
+
+    @abstractmethod
+    def get_node_state(self, device_id: str) -> NodeState | None: ...
+
+    @abstractmethod
+    def recent_values(self, device_id: str, metric: str, limit: int) -> list[float]:
+        """Last ``limit`` values, oldest first. ``metric``: ``voltage`` or ``latency``."""
+
+    @abstractmethod
+    def records(self, device_id: str | None = None, since: datetime | None = None,
+                until: datetime | None = None, msg_type: str | None = None) -> list[TelemetryRow]:
+        """Ordered by ``received_at``; window ``[since, until)`` on ``received_at``."""
+
+    @abstractmethod
+    def find_by_extra(self, key: str, value: Any = MISSING) -> list[TelemetryRow]: ...
+
+    @abstractmethod
+    def audit_entries(self, device_id: str | None = None, event_type: AuditEvent | None = None,
+                      since: datetime | None = None, until: datetime | None = None) -> list[AuditEntry]:
+        """Ordered by ``occurred_at``."""
+
+    @abstractmethod
+    def missing_events(self, device_id: str | None = None, since: datetime | None = None,
+                       until: datetime | None = None) -> list[MissingDataEvent]:
+        """Ordered by ``detected_at``."""
+
+    @abstractmethod
+    def delivery_counts(self, since: datetime, until: datetime,
+                        device_id: str | None = None) -> list[DeliveryCounts]: ...
+
+    @abstractmethod
+    def latency_values(self, since: datetime, until: datetime,
+                       device_id: str | None = None) -> dict[str, list[float]]: ...
+
+    @abstractmethod
+    def health(self) -> bool: ...
+
+    def close(self) -> None:  # optional resource cleanup
+        return None

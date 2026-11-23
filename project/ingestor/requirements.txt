@@ -1,0 +1,10 @@
+# Exact pins (constitution V, research R1). Keep paho-mqtt/jsonschema equal to
+# contracts/requirements.txt and simulator/requirements.txt.
+SQLAlchemy==2.0.58
+alembic==1.20.1
+psycopg[binary]==3.3.9
+pydantic==2.14.4
+numpy==2.5.5
+pytest==9.2.0
+paho-mqtt==2.1.0
+jsonschema==4.25.1

@@ -1,0 +1,320 @@
+"""PostgreSQL ``TelemetryRepository``: SQLAlchemy 2.0 Core + psycopg 3 (research R10, R11).
+
+The schema is created by Alembic (``ingestor/migrations``); the ``Table`` objects below only
+describe it for queries. Only dataclasses from ``storage.base`` leave this module.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Any
+
+import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import JSONB, insert as pg_insert
+
+from ingestor.storage.base import (
+    MISSING,
+    AuditEntry,
+    AuditEvent,
+    DeliveryCounts,
+    IngestResult,
+    MissingDataEvent,
+    NodeState,
+    ReplayKey,
+    Severity,
+    StorageError,
+    StorageUnavailable,
+    TelemetryRepository,
+    TelemetryRow,
+    delivery_ratio,
+)
+
+TZ = sa.TIMESTAMP(timezone=True)
+metadata = sa.MetaData()
+
+telemetry_records = sa.Table(
+    "telemetry_records", metadata,
+    sa.Column("id", sa.BigInteger, primary_key=True),
+    sa.Column("device_id", sa.Text, nullable=False),
+    sa.Column("msg_type", sa.Text, nullable=False),
+    sa.Column("timestamp", TZ, nullable=False),
+    sa.Column("received_at", TZ, nullable=False),
+    sa.Column("gw_received_at", TZ),
+    sa.Column("timestamp_source", sa.Text),
+    sa.Column("seq_num", sa.BigInteger),
+    sa.Column("latency_sec", sa.Double),
+    sa.Column("location_age_sec", sa.Double),
+    sa.Column("voltage", sa.Double),
+    sa.Column("percentage", sa.Double),
+    sa.Column("lat", sa.Double),
+    sa.Column("lon", sa.Double),
+    sa.Column("extra_data", JSONB, nullable=False),
+)
+
+audit_logs = sa.Table(
+    "audit_logs", metadata,
+    sa.Column("id", sa.BigInteger, primary_key=True),
+    sa.Column("event_type", sa.Text, nullable=False),
+    sa.Column("device_id", sa.Text),
+    sa.Column("occurred_at", TZ, nullable=False),
+    sa.Column("severity", sa.Text, nullable=False),
+    sa.Column("details", JSONB, nullable=False),
+    sa.Column("recorded_at", TZ),
+)
+
+missing_data_events = sa.Table(
+    "missing_data_events", metadata,
+    sa.Column("id", sa.BigInteger, primary_key=True),
+    sa.Column("device_id", sa.Text, nullable=False),
+    sa.Column("detected_at", TZ, nullable=False),
+    sa.Column("expected_seq", sa.BigInteger, nullable=False),
+    sa.Column("received_seq", sa.BigInteger, nullable=False),
+    sa.Column("missing_count", sa.Integer, nullable=False),
+    sa.Column("audit_id", sa.BigInteger, nullable=False),
+)
+
+node_state = sa.Table(
+    "node_state", metadata,
+    sa.Column("device_id", sa.Text, primary_key=True),
+    sa.Column("first_seen", TZ),
+    sa.Column("last_seq", sa.BigInteger),
+    sa.Column("last_seq_at", TZ),
+    sa.Column("last_time_source", sa.Text),
+    sa.Column("last_online_state", sa.Text),
+    sa.Column("updated_at", TZ, nullable=False),
+)
+
+RECORD_COLUMNS = [c.name for c in telemetry_records.columns if c.name != "id"]
+STATE_COLUMNS = [c.name for c in node_state.columns]
+DUPLICATE_MARKER = {"_ingest": {"duplicate": True}}
+METRIC_COLUMNS = {"voltage": telemetry_records.c.voltage, "latency": telemetry_records.c.latency_sec}
+
+
+def _aware(value: datetime | None, what: str) -> None:
+    if value is not None and (value.tzinfo is None or value.utcoffset() is None):
+        raise StorageError(f"{what} must be timezone-aware (UTC)")
+
+
+def _utc(value: datetime | None) -> datetime | None:
+    return value.astimezone(timezone.utc) if value is not None else None
+
+
+def _window(query, column, since, until):
+    if since is not None:
+        query = query.where(column >= since)
+    if until is not None:
+        query = query.where(column < until)
+    return query
+
+
+def _row_to_record(m) -> TelemetryRow:
+    return TelemetryRow(
+        device_id=m["device_id"], msg_type=m["msg_type"], timestamp=_utc(m["timestamp"]),
+        received_at=_utc(m["received_at"]), gw_received_at=_utc(m["gw_received_at"]),
+        timestamp_source=m["timestamp_source"], seq_num=m["seq_num"], latency_sec=m["latency_sec"],
+        location_age_sec=m["location_age_sec"], voltage=m["voltage"], percentage=m["percentage"],
+        lat=m["lat"], lon=m["lon"], extra_data=m["extra_data"] or {})
+
+
+def _row_to_audit(m) -> AuditEntry:
+    return AuditEntry(event_type=AuditEvent(m["event_type"]), device_id=m["device_id"],
+                      occurred_at=_utc(m["occurred_at"]), severity=Severity(m["severity"]),
+                      details=m["details"] or {}, id=m["id"])
+
+
+def _row_to_missing(m) -> MissingDataEvent:
+    return MissingDataEvent(device_id=m["device_id"], detected_at=_utc(m["detected_at"]),
+                            expected_seq=m["expected_seq"], received_seq=m["received_seq"],
+                            missing_count=m["missing_count"], id=m["id"], audit_id=m["audit_id"])
+
+
+def _row_to_state(m) -> NodeState:
+    return NodeState(device_id=m["device_id"], updated_at=_utc(m["updated_at"]),
+                     first_seen=_utc(m["first_seen"]), last_seq=m["last_seq"],
+                     last_seq_at=_utc(m["last_seq_at"]), last_time_source=m["last_time_source"],
+                     last_online_state=m["last_online_state"])
+
+
+class PostgresTelemetryRepository(TelemetryRepository):
+    def __init__(self, url: str) -> None:
+        self._engine = sa.create_engine(
+            url, pool_pre_ping=True, pool_size=2, max_overflow=2,
+            connect_args={"options": "-c timezone=UTC", "connect_timeout": 5})
+
+    # --- error mapping -------------------------------------------------------------------------
+    def _run(self, fn, write: bool = False):
+        try:
+            if write:
+                with self._engine.begin() as conn:
+                    return fn(conn)
+            with self._engine.connect() as conn:
+                return fn(conn)
+        except StorageError:
+            raise
+        except (sa.exc.OperationalError, sa.exc.InterfaceError) as exc:
+            if getattr(exc, "connection_invalidated", False) or isinstance(exc, sa.exc.InterfaceError) \
+                    or "connect" in str(exc.orig).lower() or "terminat" in str(exc.orig).lower():
+                raise StorageUnavailable(str(exc.orig).strip()) from exc
+            raise StorageError(str(exc.orig).strip()) from exc
+        except sa.exc.DBAPIError as exc:
+            raise StorageError(str(exc.orig).strip()) from exc
+
+    # --- write ---------------------------------------------------------------------------------
+    def save(self, result: IngestResult) -> None:
+        rec = result.record
+        if rec is not None:
+            for name in ("timestamp", "received_at", "gw_received_at"):
+                _aware(getattr(rec, name), name)
+        if result.state is not None:
+            for name in ("updated_at", "first_seen", "last_seq_at"):
+                _aware(getattr(result.state, name), name)
+        for a in result.audits:
+            _aware(a.occurred_at, "occurred_at")
+        gap_index = None
+        if result.missing is not None:
+            _aware(result.missing.detected_at, "detected_at")
+            gaps = [i for i, a in enumerate(result.audits) if a.event_type is AuditEvent.SEQUENCE_GAP]
+            if len(gaps) != 1:
+                raise StorageError("a missing-data event needs exactly one sequence_gap audit in the result")
+            gap_index = gaps[0]
+
+        def tx(conn):
+            missing_id = None
+            if result.missing is not None:
+                missing_id = conn.execute(sa.text(
+                    "SELECT nextval(pg_get_serial_sequence('missing_data_events', 'id'))")).scalar_one()
+            audit_ids = []
+            for i, a in enumerate(result.audits):
+                details = dict(a.details)
+                if i == gap_index:
+                    details["missing_event_id"] = missing_id
+                audit_ids.append(conn.execute(
+                    audit_logs.insert().returning(audit_logs.c.id),
+                    {"event_type": a.event_type.value, "device_id": a.device_id,
+                     "occurred_at": a.occurred_at, "severity": a.severity.value, "details": details},
+                ).scalar_one())
+            if result.missing is not None:
+                m = result.missing
+                conn.execute(missing_data_events.insert(), {
+                    "id": missing_id, "device_id": m.device_id, "detected_at": m.detected_at,
+                    "expected_seq": m.expected_seq, "received_seq": m.received_seq,
+                    "missing_count": m.missing_count, "audit_id": audit_ids[gap_index]})
+            if rec is not None:
+                values = {c: getattr(rec, c) for c in RECORD_COLUMNS}
+                conn.execute(pg_insert(telemetry_records).values(values).on_conflict_do_nothing())
+            if result.state is not None:
+                values = {c: getattr(result.state, c) for c in STATE_COLUMNS}
+                stmt = pg_insert(node_state).values(values)
+                conn.execute(stmt.on_conflict_do_update(
+                    index_elements=[node_state.c.device_id],
+                    set_={c: stmt.excluded[c] for c in STATE_COLUMNS if c != "device_id"}))
+
+        self._run(tx, write=True)
+
+    # --- read ----------------------------------------------------------------------------------
+    def is_replay(self, key: ReplayKey) -> bool:
+        t = telemetry_records
+        seq_cond = t.c.seq_num.is_(None) if key.seq_num is None else t.c.seq_num == key.seq_num
+        q = sa.select(sa.literal(1)).where(
+            t.c.device_id == key.device_id, t.c.msg_type == key.msg_type,
+            t.c.timestamp == key.timestamp, seq_cond).limit(1)
+        return self._run(lambda c: c.execute(q).first() is not None)
+
+    def get_node_state(self, device_id: str) -> NodeState | None:
+        q = sa.select(node_state).where(node_state.c.device_id == device_id)
+        m = self._run(lambda c: c.execute(q).mappings().first())
+        return _row_to_state(m) if m else None
+
+    def recent_values(self, device_id: str, metric: str, limit: int) -> list[float]:
+        col = METRIC_COLUMNS[metric]
+        t = telemetry_records
+        q = (sa.select(col).where(t.c.device_id == device_id, col.is_not(None))
+             .order_by(t.c.received_at.desc(), t.c.id.desc()).limit(limit))
+        values = self._run(lambda c: c.execute(q).scalars().all())
+        return [float(v) for v in reversed(values)]
+
+    def _records(self, q) -> list[TelemetryRow]:
+        q = q.order_by(telemetry_records.c.received_at, telemetry_records.c.id)
+        return [_row_to_record(m) for m in self._run(lambda c: c.execute(q).mappings().all())]
+
+    def records(self, device_id=None, since=None, until=None, msg_type=None) -> list[TelemetryRow]:
+        t = telemetry_records
+        q = sa.select(t)
+        if device_id is not None:
+            q = q.where(t.c.device_id == device_id)
+        if msg_type is not None:
+            q = q.where(t.c.msg_type == msg_type)
+        return self._records(_window(q, t.c.received_at, since, until))
+
+    def find_by_extra(self, key: str, value: Any = MISSING) -> list[TelemetryRow]:
+        t = telemetry_records
+        if value is MISSING:
+            return self._records(sa.select(t).where(t.c.extra_data.has_key(key)))
+        # GIN containment narrows; exact equality (not containment) is checked here.
+        rows = self._records(sa.select(t).where(t.c.extra_data.contains({key: value})))
+        return [r for r in rows if r.extra_data.get(key) == value]
+
+    def audit_entries(self, device_id=None, event_type=None, since=None, until=None) -> list[AuditEntry]:
+        a = audit_logs
+        q = sa.select(a)
+        if device_id is not None:
+            q = q.where(a.c.device_id == device_id)
+        if event_type is not None:
+            q = q.where(a.c.event_type == AuditEvent(event_type).value)
+        q = _window(q, a.c.occurred_at, since, until).order_by(a.c.occurred_at, a.c.id)
+        return [_row_to_audit(m) for m in self._run(lambda c: c.execute(q).mappings().all())]
+
+    def missing_events(self, device_id=None, since=None, until=None) -> list[MissingDataEvent]:
+        m = missing_data_events
+        q = sa.select(m)
+        if device_id is not None:
+            q = q.where(m.c.device_id == device_id)
+        q = _window(q, m.c.detected_at, since, until).order_by(m.c.detected_at, m.c.id)
+        return [_row_to_missing(r) for r in self._run(lambda c: c.execute(q).mappings().all())]
+
+    def delivery_counts(self, since, until, device_id=None) -> list[DeliveryCounts]:
+        t, m = telemetry_records, missing_data_events
+        is_dup = t.c.extra_data.contains(DUPLICATE_MARKER)
+        rq = sa.select(
+            t.c.device_id,
+            sa.func.count().filter(t.c.seq_num.is_not(None), sa.not_(is_dup)).label("received"),
+            sa.func.count().filter(t.c.seq_num.is_(None)).label("uncountable"),
+        ).group_by(t.c.device_id)
+        mq = sa.select(m.c.device_id, sa.func.sum(m.c.missing_count).label("missing")).group_by(m.c.device_id)
+        if device_id is not None:
+            rq = rq.where(t.c.device_id == device_id)
+            mq = mq.where(m.c.device_id == device_id)
+        rq = _window(rq, t.c.received_at, since, until)
+        mq = _window(mq, m.c.detected_at, since, until)
+
+        def run(conn):
+            return conn.execute(rq).all(), conn.execute(mq).all()
+
+        rec_rows, miss_rows = self._run(run)
+        received = {r.device_id: (r.received, r.uncountable) for r in rec_rows}
+        missing = {r.device_id: int(r.missing) for r in miss_rows}
+        out = []
+        for d in sorted(set(received) | set(missing)):
+            rcv, unc = received.get(d, (0, 0))
+            out.append(DeliveryCounts(d, rcv, missing.get(d, 0), unc, delivery_ratio(rcv, missing.get(d, 0))))
+        return out
+
+    def latency_values(self, since, until, device_id=None) -> dict[str, list[float]]:
+        t = telemetry_records
+        q = sa.select(t.c.device_id, t.c.latency_sec).where(t.c.latency_sec.is_not(None))
+        if device_id is not None:
+            q = q.where(t.c.device_id == device_id)
+        q = _window(q, t.c.received_at, since, until).order_by(t.c.received_at, t.c.id)
+        out: dict[str, list[float]] = {}
+        for d, v in self._run(lambda c: c.execute(q).all()):
+            out.setdefault(d, []).append(float(v))
+        return out
+
+    def health(self) -> bool:
+        try:
+            return self._run(lambda c: c.execute(sa.text("SELECT 1")).scalar_one() == 1)
+        except StorageError:
+            return False
+
+    def close(self) -> None:
+        self._engine.dispose()

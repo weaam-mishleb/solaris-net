@@ -1,13 +1,18 @@
 # docker/: Solaris Net team dev stack
 
-This folder runs **Mosquitto** (MQTT broker, port 1883) and **Home Assistant** (port 8123) on
-one Docker bridge network, `solaris-net`. Use it to develop and test any layer against the
-v0.1 contract (`../contracts/mqtt-v0.1.md`). Owner: Ron (Data & HA).
+This folder runs 4 services on one Docker bridge network, `solaris-net`:
+- **Mosquitto** (MQTT broker, port 1883) and **Home Assistant** (port 8123): Phase A;
+- **PostgreSQL** (port 5432, localhost only) and **data-ingestor**, the data management service
+  (`../ingestor/`): Phase B.
+
+Use it to develop and test any layer against the v0.1 contract (`../contracts/mqtt-v0.1.md`).
+Owner: Ron (Data & HA).
 
 ## Prerequisites
 
 - Docker Desktop (Windows/macOS) or Docker Engine (Linux) with Compose v2
-- Ports 1883 and 8123 free. To use other ports, see [Changing ports](#changing-ports).
+- Ports 1883, 8123 and 5432 free. A PostgreSQL installed on your machine usually holds 5432.
+  To use other ports, see [Changing ports](#changing-ports).
 
 All commands below run from `project/`.
 
@@ -24,7 +29,11 @@ docker compose -f docker/docker-compose.yml run --rm --no-deps --entrypoint mosq
 docker compose -f docker/docker-compose.yml run --rm --no-deps --entrypoint mosquitto_passwd \
   mosquitto -b /mosquitto/config/passwd observer '<observer-password>'
 
-docker compose -f docker/docker-compose.yml up -d
+# Data service secrets in docker/.env (git-ignored): replace both change-me values.
+#   POSTGRES_PASSWORD=<any new password>      (set once; see Reset to change it later)
+#   MQTT_OBSERVER_PASSWORD=<observer-password> (the one you gave observer above)
+
+docker compose -f docker/docker-compose.yml up -d --build
 ```
 
 `--entrypoint mosquitto_passwd` is required because the service's own entrypoint starts the
@@ -69,8 +78,11 @@ automatically. See `../ha/README.md`.
 | Task | Command |
 |---|---|
 | Start | `docker compose -f docker/docker-compose.yml up -d` |
-| Status | `docker compose -f docker/docker-compose.yml ps` (both should be `healthy`) |
-| Logs | `docker compose -f docker/docker-compose.yml logs -f mosquitto` (or `homeassistant`) |
+| Status | `docker compose -f docker/docker-compose.yml ps` (all 4 should be `healthy`) |
+| Logs | `docker compose -f docker/docker-compose.yml logs -f mosquitto` (or `homeassistant`, `postgres`, `data-ingestor`) |
+| Rebuild the data service after changing `ingestor/` | `docker compose -f docker/docker-compose.yml up -d --build data-ingestor` |
+| KPI reports (delivery ratio, latency, audit) | `docker compose -f docker/docker-compose.yml exec data-ingestor python -m ingestor.report delivery --since <time>` (see `../ingestor/README.md`) |
+| SQL shell | `docker compose -f docker/docker-compose.yml exec postgres psql -U solaris -d solaris` |
 | Stop | `docker compose -f docker/docker-compose.yml down` (data is kept) |
 | Restart HA after editing `ha/packages/*.yaml` | `docker compose -f docker/docker-compose.yml restart homeassistant` |
 | Check HA config | `docker compose -f docker/docker-compose.yml exec homeassistant python -m homeassistant --script check_config -c /config` |
@@ -88,10 +100,20 @@ find docker/homeassistant/config -mindepth 1 ! -name configuration.yaml -exec rm
 
 MQTT users (`docker/mosquitto/config/passwd`) are kept. Delete that file to recreate them.
 
+The data service keeps its database in the Docker volume `solaris-pgdata`, not in a folder
+(PostgreSQL refuses Windows bind mounts). To start the database from scratch, or after changing
+`POSTGRES_PASSWORD`:
+
+```bash
+docker compose -f docker/docker-compose.yml down
+docker volume rm solaris-pgdata      # deletes ALL stored history and audit entries
+```
+
 ## Changing ports
 
-Edit `docker/.env`, for example `MQTT_PORT=11883` or `HA_PORT=18123`, then run `up -d`
-again. Inside the stack, HA always reaches the broker at `mosquitto:1883`.
+Edit `docker/.env`, for example `MQTT_PORT=11883`, `HA_PORT=18123` or `POSTGRES_PORT=5433`, then
+run `up -d` again. Inside the stack, services always use `mosquitto:1883` and `postgres:5432`.
+PostgreSQL is published on `127.0.0.1` only, never on the LAN.
 
 ## Broker users and permissions
 
@@ -101,7 +123,7 @@ The ACL is `mosquitto/config/acl`, which is committed and contains no secrets.
 |---|---|---|
 | `publisher` (Gateway, simulator, you) | `solaris/nodes/+/battery\|heartbeat\|location` | nothing |
 | `homeassistant` | `homeassistant/#`, `solaris/ha/#` | `solaris/nodes/#`, `solaris/ha/#`, `homeassistant/#` |
-| `observer` (read-only monitoring, debugging) | nothing | `solaris/#`, `homeassistant/#` |
+| `observer` (data-ingestor, read-only monitoring, debugging) | nothing | `solaris/#`, `homeassistant/#` |
 
 Watch all traffic without being able to change anything:
 
@@ -130,6 +152,8 @@ files on disk are never chowned (research D10).
 |---|---|---|
 | Mosquitto | `eclipse-mosquitto:2@sha256:fa12172a…d8e4` (the `:2` tag, which was **Mosquitto 2.1.4**) | 2026-11-21, `docker buildx imagetools inspect`; broker log `mosquitto version 2.1.4` |
 | Home Assistant | `ghcr.io/home-assistant/home-assistant:2026.11.2` (index digest `sha256:493a07e8…a28f`) | 2026-11-21 |
+| PostgreSQL | `postgres:18.7-trixie@sha256:eb63372c…41e1a` | 2026-11-23, `docker buildx imagetools inspect` |
+| data-ingestor | built from `../ingestor/Dockerfile` on `python:3.12.16-slim-trixie@sha256:5e2bdb1b…4fa5b`; Python packages pinned in `../ingestor/requirements.txt` | 2026-11-23 |
 
 Docker Hub publishes no exact `2.1.x` tag, which is why Mosquitto is pinned by digest. To
 upgrade, run `docker buildx imagetools inspect eclipse-mosquitto:2`. Then put the new digest
@@ -144,3 +168,7 @@ in `docker-compose.yml`, update this table, and test (constitution V).
 | Clients get `not authorised` | Wrong user or password, or the topic isn't allowed by the ACL table above |
 | HA log: `mqtt_not_setup_cannot_subscribe` | Add the MQTT integration (see above), then restart HA once |
 | Fixture publisher: `--password: expected one argument` | The password starts with `-`. Write it as `--password=<pw>` |
+| `required variable POSTGRES_PASSWORD is missing a value` (or `MQTT_OBSERVER_PASSWORD`) | Add it to `docker/.env` (First-time setup) |
+| `Ports are not available … 5432` | A local PostgreSQL uses 5432. Set `POSTGRES_PORT=5433` in `docker/.env` |
+| `data-ingestor` restarts, log `password authentication failed for user "solaris"` | `POSTGRES_PASSWORD` changed after the first start. Put the old one back, or reset the `solaris-pgdata` volume |
+| `data-ingestor` log `broker refused connection: Not authorized` | `MQTT_OBSERVER_PASSWORD` doesn't match the `observer` user. Fix `.env`, then `up -d data-ingestor` |

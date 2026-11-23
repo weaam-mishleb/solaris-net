@@ -1,0 +1,69 @@
+"""Settings and thresholds: the one place the ingestor reads its configuration (constitution III).
+
+Also the only module that chooses a concrete storage back end (research R2): every other module
+works with the abstract ``TelemetryRepository``.
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+
+from ingestor.storage.base import TelemetryRepository
+
+# --- Thresholds (spec Assumptions, research R7/R9/R12) ------------------------------------------
+WINDOW_SIZE = 50          # values kept per (device, metric) sliding window
+MIN_SAMPLES = 10          # no anomaly verdict before this many values
+Z_THRESHOLD = 2.5         # |z| above this is an anomaly
+RESET_THRESHOLD = 1000    # sequence jump treated as a counter reset, not a gap
+QUEUE_MAX = 10_000        # messages buffered in memory during a storage outage
+HEALTH_FILE = "/tmp/ingestor-alive"
+HEALTH_INTERVAL_SEC = 10  # touch the health file at least this often
+BACKOFF_MIN_SEC = 1
+BACKOFF_MAX_SEC = 30
+PAYLOAD_EXCERPT_CHARS = 200
+
+# --- MQTT (research R12) --------------------------------------------------------------------------
+MQTT_CLIENT_ID = "solaris-ingestor"
+TELEMETRY_SUBSCRIPTION = "solaris/nodes/+/+"
+ONLINE_SUBSCRIPTION = "solaris/ha/nodes/+/online"
+
+
+@dataclass(frozen=True)
+class Settings:
+    mqtt_host: str
+    mqtt_port: int
+    mqtt_user: str
+    mqtt_pass: str
+    database_url: str
+    test_database_url: str | None
+    log_level: str
+
+    @classmethod
+    def from_env(cls, env: dict[str, str] | None = None) -> "Settings":
+        env = os.environ if env is None else env
+        return cls(
+            mqtt_host=env.get("MQTT_HOST", "localhost"),
+            mqtt_port=int(env.get("MQTT_PORT", "1883")),
+            mqtt_user=env.get("MQTT_USER", "observer"),
+            mqtt_pass=env.get("MQTT_PASS", ""),
+            database_url=env.get("DATABASE_URL", ""),
+            test_database_url=env.get("TEST_DATABASE_URL") or None,
+            log_level=env.get("LOG_LEVEL", "INFO").upper(),
+        )
+
+
+def make_repository(url: str) -> TelemetryRepository:
+    """Return the repository for ``url``: ``memory`` or a ``postgresql+psycopg://`` URL.
+
+    Adding a back end means one new branch here (see ingestor/README.md).
+    """
+    if url == "memory":
+        from ingestor.storage.memory import InMemoryTelemetryRepository
+
+        return InMemoryTelemetryRepository()
+    if url.startswith("postgresql"):
+        from ingestor.storage.postgres import PostgresTelemetryRepository
+
+        return PostgresTelemetryRepository(url)
+    raise ValueError("unsupported storage URL scheme (expected 'memory' or 'postgresql+psycopg://...')")

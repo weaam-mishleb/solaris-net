@@ -1,4 +1,5 @@
-# Solaris Net - Phase A team dev stack (specs/002-phase-a-mqtt-mvp, research D1).
+# Solaris Net team dev stack: Phase A broker + HA (specs/002, research D1) and Phase B
+# PostgreSQL + data-ingestor (specs/003, research R13).
 # Start:  docker compose -f docker/docker-compose.yml up -d   (from project/)
 # Images are pinned exactly (constitution V). Bump deliberately and record in README.md.
 name: solaris
@@ -55,6 +56,65 @@ services:
       timeout: 5s
       retries: 20
       start_period: 60s
+
+  # --- Phase B: data management (specs/003-data-management-service, research R13) -------------
+  postgres:
+    # 18.7-trixie pinned to the digest it resolved to on 2026-11-23.
+    image: postgres:18.7-trixie@sha256:eb63372c1e05c755f55fa30cbd07aecc443676fc6c0fa90b9002d01537841e1a
+    container_name: solaris-postgres
+    restart: unless-stopped
+    environment:
+      TZ: UTC
+      POSTGRES_DB: solaris
+      POSTGRES_USER: solaris
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in docker/.env}
+    # Named volume, not a bind mount: initdb's ownership checks fail on Windows bind mounts.
+    volumes:
+      - solaris-pgdata:/var/lib/postgresql
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    networks: [solaris-net]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U solaris -d solaris"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  data-ingestor:
+    build:
+      context: ..
+      dockerfile: ingestor/Dockerfile
+    image: solaris-data-ingestor:local
+    container_name: solaris-data-ingestor
+    restart: unless-stopped
+    environment:
+      TZ: UTC
+      MQTT_HOST: mosquitto
+      MQTT_PORT: "1883"
+      MQTT_USER: observer
+      MQTT_PASS: ${MQTT_OBSERVER_PASSWORD:?set MQTT_OBSERVER_PASSWORD in docker/.env}
+      DATABASE_URL: postgresql+psycopg://solaris:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in docker/.env}@postgres:5432/solaris
+      # Throwaway database for the repository contract tests (quickstart B12). Never the real one.
+      TEST_DATABASE_URL: postgresql+psycopg://solaris:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in docker/.env}@postgres:5432/solaris_test
+      LOG_LEVEL: ${INGESTOR_LOG_LEVEL:-INFO}
+    networks: [solaris-net]
+    depends_on:
+      mosquitto:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      # The processing thread touches the file while MQTT is connected and storage answers.
+      test: ["CMD-SHELL", "test $$(( $$(date +%s) - $$(stat -c %Y /tmp/ingestor-alive) )) -lt 30"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 30s
+
+volumes:
+  solaris-pgdata:
+    name: solaris-pgdata
 
 networks:
   solaris-net:
