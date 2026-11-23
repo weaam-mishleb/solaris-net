@@ -49,7 +49,7 @@ drift.
 - Each team member MUST work only inside the folders owned by their layer. Changes outside
   those folders go through the owning layer's member as a reviewed pull request.
 - Folder ownership:
-  - Data & Home Assistant (Ron): `ha/`, `simulator/`, `docker/`, `docs/`.
+  - Data & Home Assistant (Ron): `ha/`, `ingestor/`, `simulator/`, `docker/`, `docs/`.
   - Edge Node (Oshri), Mesh (Weaam Mishleb), Gateway & Security (Yair): TODO(LAYER_FOLDERS).
 - Shared contract files are owned jointly by their reviewers (Principle I).
 
@@ -176,4 +176,4 @@ These constraints come from the SRS and bind every layer's design.
 - Compliance is checked in every plan (Constitution Check) and at each phase milestone.
   Justified deviations MUST be recorded in the plan's Complexity Tracking table.
 
-**Version**: 2.0.1 | **Ratified**: 2026-11-21 | **Last Amended**: 2026-11-21
+**Version**: 2.0.2 | **Ratified**: 2026-11-21 | **Last Amended**: 2026-11-23
