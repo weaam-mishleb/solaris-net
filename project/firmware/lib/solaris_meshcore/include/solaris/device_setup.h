@@ -15,6 +15,11 @@ bool parseHexKey(const char* hex, uint8_t out[16]);
 // device_id from the node's Ed25519 key once Device ID (T026) exists.
 uint32_t deriveDeviceId();
 
+// data-model.md Node.device_id (T026): the first 4 bytes of SHA-256 of the
+// node's Ed25519 public key, read little-endian like every header field. 0 is
+// not used. The Edge uses it; the other roles can move to it from deriveDeviceId().
+uint32_t deviceIdFromPublicKey(const uint8_t pub_key[PUB_KEY_SIZE]);
+
 // Boot counter in NVS (research R3: epoch). Minimal version; the Edge sequence
 // manager (T028) replaces it. `prefs` must already be open.
 uint16_t nextBootEpoch(Preferences& prefs);

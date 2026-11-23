@@ -10,7 +10,7 @@ the Edge folders are still `TODO(LAYER_FOLDERS)`:
 |---|---|
 | `edge/` | Layer documents and PC tools (this folder) |
 | `firmware/src/edge/` | Edge firmware (PlatformIO env `edge`): board power, BME280 driver, wake-up cycle |
-| `firmware/lib/solaris_edge/` | Edge logic without Arduino: node config, Sensor Manager, power policy |
+| `firmware/lib/solaris_edge/` | Edge logic without Arduino: node config, Sensor Manager, power policy, duty cycle |
 | `firmware/test/native/test_edge/` | Edge unit tests on the PC |
 
 The edge firmware talks to the radio **only** through the Mesh Comm API
@@ -19,8 +19,8 @@ The edge firmware talks to the radio **only** through the Mesh Comm API
 
 ## Status
 
-Phase A design proposals are below. Phase B firmware: wakes up, reads the battery and the BME280,
-and deep sleeps; the radio comes with the duty cycle. How to flash and test it: `../firmware/README.md`.
+Phase A design proposals are below. Phase B firmware: the full duty cycle (battery, BME280,
+thresholds, send through the mesh, RX window, deep sleep). How to flash and test it: `../firmware/README.md`.
 
 | Path | What |
 |---|---|

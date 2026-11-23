@@ -29,6 +29,13 @@ uint32_t deriveDeviceId() {
   return id == 0 ? 1 : id;
 }
 
+uint32_t deviceIdFromPublicKey(const uint8_t pub_key[PUB_KEY_SIZE]) {
+  uint8_t h[4];
+  mesh::Utils::sha256(h, sizeof(h), pub_key, PUB_KEY_SIZE);
+  uint32_t id = (uint32_t)h[0] | ((uint32_t)h[1] << 8) | ((uint32_t)h[2] << 16) | ((uint32_t)h[3] << 24);
+  return id == 0 ? 1 : id;
+}
+
 uint16_t nextBootEpoch(Preferences& prefs) {
   uint16_t epoch = (uint16_t)(prefs.getUShort("epoch", 0) + 1);
   prefs.putUShort("epoch", epoch);
