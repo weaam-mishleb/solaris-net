@@ -11,8 +11,8 @@ here.
 | `lib/solaris_meshcore/` | `MeshCoreComm` (the API over the radio, relay forwarding), start-up helpers (device ID, boot counter, saved identity), `solaris_config.h` settings. Every T-Beam firmware uses it. | Weaam |
 | `src/mesh_test/` | Two-board test firmware: node and sink roles | Weaam |
 | `src/relay/` | Relay firmware (T043, T061) | Weaam |
-| `lib/solaris_edge/` | Edge logic without Arduino: node configuration (defaults and ranges from data-model.md), Sensor Manager (Acquisition → Processing → Validation), power policy (low battery, sleep time) | Oshri |
-| `src/edge/` | Edge Node firmware, env `edge`: one wake-up per interval (battery, BME280, deep sleep); no radio yet | Oshri |
+| `lib/solaris_edge/` | Edge logic without Arduino: node configuration (defaults and ranges from data-model.md), Sensor Manager (Acquisition → Processing → Validation), power policy (low battery, sleep time), CONFIG_UPDATE apply | Oshri |
+| `src/edge/` | Edge Node firmware, env `edge`: one wake-up per interval (battery, BME280, deep sleep), config in NVS; no radio yet | Oshri |
 | `test/native/` | Unity tests, run on the PC | per library |
 | `test/vectors/frames.json` | Golden frames shared with `tools/solaris_proto` | contract reviewers |
 | `boards/` | T-Beam Supreme board file, copied from MeshCore | Weaam |
@@ -28,7 +28,7 @@ brew install platformio
 cd project/firmware && pio test -e native
 ```
 
-Expect `66 test cases: 66 succeeded`.
+Expect `76 test cases: 76 succeeded`.
 
 On Windows, the `native` tests need a host `gcc`/`g++`, and long include paths can break the board
 builds (`CreateProcess: No such file or directory`). Running the same commands in WSL (Ubuntu 24.04,
@@ -49,7 +49,7 @@ print the SENSOR_DATA frame the node would send, switch the rails off and deep s
 interval (15 min by default, ×4 on low battery). GPS, magnetometer, SD card and header rails are off
 the whole time. The radio rail (ALDO3) stays off until the duty cycle uses the mesh.
 
-Expect a `boot` line with `"role":"edge"`, `"config_error":"none"` and `"pmu":true`, then one `reading`
+Expect a `boot` line with `"role":"edge"`, `"device_id"`, `"epoch"` and `"pmu":true`, a `config` line, then one `reading`
 line per wake-up with `"sensors_found":1`, the battery (`mv`, `percent`, `low`) and the frame.
 
 **Bench mode.** While USB is plugged in (`"usb":true`) the node does **not** deep sleep, because USB
@@ -57,6 +57,22 @@ serial would disconnect and flashing would need the BOOT button. It prints `"eve
 the next wake-up after 30 s. On battery only, it prints `"event":"sleep"` and really sleeps. To test
 deep sleep while watching serial, build with `-D EDGE_SLEEP_ON_USB=1` (in `platformio.local.ini`);
 to flash again after that, hold BOOT while pressing RESET.
+
+**Configuration.** The node keeps its configuration in NVS (it survives a power cut) and its epoch
+and sequence number in RTC memory (they survive deep sleep). A cold boot starts a new epoch. Until
+the radio is in, a CONFIG_UPDATE can be applied from the serial monitor in bench mode: `cfg` prints
+the configuration, `cfg reset` goes back to the defaults, and `cfg <hex>` applies a CONFIG_UPDATE
+body, `config_version` (u16, little-endian) followed by TLV items (binary-protocol.md):
+
+```
+cfg 020001042c010000
+cfg 03001009010cfeffffac0d0000
+```
+
+The first sets `report_interval_s` to 300 (version 2). The second adds a threshold for sensor 1
+(temperature) of −5.00 … 35.00 °C (version 3). Each prints `"result":"applied"` and `"saved":true`;
+press RESET and the `config` line shows `"source":"nvs"` with the new values. A repeated version
+gives `"unchanged"`, and a value out of range gives `"invalid"` with the field name.
 
 **Measuring sleep current** (Phase B acceptance: ≤ 150 µA, `../edge/docs/energy-budget.md`): put
 a meter between the 18650 and the board, unplug USB, and read the current between wake-ups.

@@ -14,6 +14,16 @@
 namespace solaris {
 namespace edge {
 
+// Alert bounds for one sensor, in the protocol's scaled units (e.g. 10^-2 degC).
+// A reading outside [low, high] is a threshold crossing (FR-003).
+struct Threshold {
+  uint8_t sensor_id;
+  int32_t low;
+  int32_t high;
+};
+
+const uint8_t kMaxThresholds = 4;
+
 struct NodeConfig {
   uint16_t config_version;
   uint32_t report_interval_s;
@@ -24,6 +34,8 @@ struct NodeConfig {
   uint8_t retry_limit;
   uint8_t ttl_hops;
   uint16_t ack_policy;  // bit n = ACK msg_type n by default
+  uint8_t threshold_count;
+  Threshold thresholds[kMaxThresholds];  // none by default (data-model.md)
 };
 
 // Allowed range of one field, inclusive on both ends.
@@ -54,6 +66,8 @@ enum ConfigField {
   FIELD_RX_WINDOW_MS,
   FIELD_RETRY_LIMIT,
   FIELD_TTL_HOPS,
+  FIELD_THRESHOLD,  // low >= high, or more than kMaxThresholds
+  FIELD_FORMAT,     // CONFIG_UPDATE item with the wrong length, or cut short
 };
 
 // FIELD_NONE if every field is inside its range, otherwise the first field that
@@ -62,6 +76,9 @@ enum ConfigField {
 ConfigField validate(const NodeConfig& cfg);
 
 const char* configFieldName(ConfigField field);
+
+// The threshold for this sensor, or nullptr if it has none.
+const Threshold* findThreshold(const NodeConfig& cfg, uint8_t sensor_id);
 
 // Seconds until the next wake-up: report_interval_s, multiplied by
 // low_batt_interval_mult while the battery is low (FR-004).

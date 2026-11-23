@@ -1,5 +1,7 @@
 #include "solaris/edge/node_config.h"
 
+#include <string.h>
+
 #include "solaris/frame.h"
 
 namespace solaris {
@@ -7,6 +9,7 @@ namespace edge {
 
 NodeConfig defaultNodeConfig() {
   NodeConfig c;
+  memset(&c, 0, sizeof(c));  // no thresholds; also zeroes padding, so a saved blob is stable
   c.config_version = 1;
   c.report_interval_s = 900;
   c.heartbeat_every_n = 4;
@@ -27,7 +30,18 @@ ConfigField validate(const NodeConfig& cfg) {
   if (!kRxWindowMs.contains(cfg.rx_window_ms)) return FIELD_RX_WINDOW_MS;
   if (!kRetryLimit.contains(cfg.retry_limit)) return FIELD_RETRY_LIMIT;
   if (!kTtlHops.contains(cfg.ttl_hops)) return FIELD_TTL_HOPS;
+  if (cfg.threshold_count > kMaxThresholds) return FIELD_THRESHOLD;
+  for (uint8_t i = 0; i < cfg.threshold_count; i++) {
+    if (cfg.thresholds[i].low >= cfg.thresholds[i].high) return FIELD_THRESHOLD;
+  }
   return FIELD_NONE;
+}
+
+const Threshold* findThreshold(const NodeConfig& cfg, uint8_t sensor_id) {
+  for (uint8_t i = 0; i < cfg.threshold_count && i < kMaxThresholds; i++) {
+    if (cfg.thresholds[i].sensor_id == sensor_id) return &cfg.thresholds[i];
+  }
+  return 0;
 }
 
 const char* configFieldName(ConfigField field) {
@@ -40,6 +54,8 @@ const char* configFieldName(ConfigField field) {
     case FIELD_RX_WINDOW_MS: return "rx_window_ms";
     case FIELD_RETRY_LIMIT: return "retry_limit";
     case FIELD_TTL_HOPS: return "ttl_hops";
+    case FIELD_THRESHOLD: return "threshold";
+    case FIELD_FORMAT: return "format";
   }
   return "unknown";
 }
