@@ -6,10 +6,12 @@ void tearDown() {}
 
 void run_node_config_tests();
 void run_sensor_manager_tests();
+void run_power_policy_tests();
 
 int main(int, char**) {
   UNITY_BEGIN();
   run_node_config_tests();
   run_sensor_manager_tests();
+  run_power_policy_tests();
   return UNITY_END();
 }

@@ -9,9 +9,9 @@ the Edge folders are still `TODO(LAYER_FOLDERS)`:
 | Folder | What |
 |---|---|
 | `edge/` | Layer documents and PC tools (this folder) |
-| `firmware/src/edge/` | Edge firmware `main` (PlatformIO env `edge`, coming) |
-| `firmware/lib/solaris_edge/` | Edge libraries: sensors, power, duty cycle (coming) |
-| `firmware/test/native/test_edge/` | Edge unit tests on the PC (coming) |
+| `firmware/src/edge/` | Edge firmware (PlatformIO env `edge`): board power, BME280 driver, wake-up cycle |
+| `firmware/lib/solaris_edge/` | Edge logic without Arduino: node config, Sensor Manager, power policy |
+| `firmware/test/native/test_edge/` | Edge unit tests on the PC |
 
 The edge firmware talks to the radio **only** through the Mesh Comm API
 (`../specs/001-sensor-mesh-network/contracts/mesh-comm-api.md`), and its tests use
@@ -19,7 +19,8 @@ The edge firmware talks to the radio **only** through the Mesh Comm API
 
 ## Status
 
-Phase A: design proposals, no firmware yet.
+Phase A design proposals are below. Phase B firmware: wakes up, reads the battery and the BME280,
+and deep sleeps; the radio comes with the duty cycle. How to flash and test it: `../firmware/README.md`.
 
 | Path | What |
 |---|---|
@@ -40,4 +41,4 @@ of the script (for example with measured currents), rerun it, and paste the outp
 
 ## Test
 
-Nothing to test yet. The firmware tests will run with `pio test -e native` from `firmware/`.
+Firmware unit tests: `pio test -e native` from `firmware/` (see `../firmware/README.md`).

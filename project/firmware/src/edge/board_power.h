@@ -1,14 +1,37 @@
-// T-Beam Supreme power rails the Edge firmware needs, through the AXP2101 PMU.
+// Power Manager, hardware half: the T-Beam Supreme's AXP2101 PMU and the
+// ESP32-S3 deep sleep. The decisions (low battery, sleep time) are in
+// lib/solaris_edge power_policy.h, so they are tested on the PC.
 //
-// First piece of the Power Manager: only what the sensor needs today. Battery
-// voltage, switching rails off and deep sleep come in the Power Manager PR.
+// AXP2101 rails on the T-Beam Supreme (MeshCore TBeamBoard::power_init()):
+//   ALDO1 BME280 + OLED   ALDO2 magnetometer   ALDO3 LoRa radio   ALDO4 GPS
+//   BLDO1 SD card         BLDO2, DCDC4, DCDC5 header pins
+//   DCDC1 ESP32-S3, DCDC3 M.2: never switched here.
 #pragma once
+
+#include <stdint.h>
+
+#include "solaris/edge/power_policy.h"
 
 namespace edge_board {
 
-// Starts the PMU on its own I2C bus (Wire1, GPIO 42/41) and turns on ALDO1 at
-// 3.3 V, which powers the BME280 (and the OLED). Same rail and voltage as
-// MeshCore's TBeamBoard::power_init(). false = PMU not found.
-bool enableSensorRail();
+// Starts the PMU on its own I2C bus (Wire1, GPIO 42/41) and its battery
+// measurements, and turns off every rail an Edge node does not use (GPS,
+// magnetometer, SD card, header pins). false = PMU not found.
+bool beginPower();
+
+// ALDO1, 3.3 V: the BME280 (and the OLED, which the Edge firmware leaves off).
+void setSensorRail(bool on);
+
+// ALDO3, 3.3 V: the SX1262. Off until the duty cycle sends through the mesh.
+void setRadioRail(bool on);
+
+solaris::edge::BatteryReading readBattery();
+
+// USB is plugged in (VBUS present).
+bool usbPowered();
+
+// Sensor and radio rails off, then deep sleep with a timer wake-up. Never
+// returns: the next wake-up starts again at setup().
+void deepSleep(uint64_t sleep_us);
 
 }  // namespace edge_board
