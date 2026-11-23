@@ -12,10 +12,13 @@ the gateway folders are still `TODO(LAYER_FOLDERS)`.
 |---|---|
 | `translate.py` | The core of the bridge: one radio frame in, the MQTT messages to publish out. |
 | `tests/test_translate.py` | Runs every golden frame through the translator and checks each result against the MQTT contract. |
+| `publish.py` | The publishing loop: frames in (one hex line each, from a file, stdin or the golden vectors), translated, published to the broker as the `publisher` user. Bad frames are counted and skipped; the loop never stops on one. |
+| `tests/test_publish.py` | The loop against a fake broker: radio fields, skipped types, bad lines, every golden frame. |
 | `tools/watch.py` | Prints every message on the broker as it arrives, marked `[RETAINED]` or `[LIVE]`, with the local receive time. Useful to every layer. |
 
-Not written yet: the radio side (receiving frames from MeshCore), the publisher, the outage
-buffer, the command queue and authentication.
+Not written yet: the radio side (receiving frames from MeshCore), the outage buffer, the
+command queue and authentication. `publish.py` reads text lines until the radio side exists;
+only its input changes when it does.
 
 ## How the translator works
 
@@ -55,6 +58,18 @@ Translate one frame by hand (hex, as it came off the radio):
 python gateway/translate.py 13044433221102010100020000f15365100410000100
 ```
 
+Publish frames. Try it without a broker first (`--dry-run` prints instead of publishing):
+
+```bash
+python gateway/publish.py --vectors --dry-run     # every golden frame, valid and invalid
+python gateway/publish.py --vectors               # the same, to the broker
+python gateway/publish.py frames.txt              # one frame per line: <hex> [rssi] [snr]
+```
+
+Against the team Docker stack, set `SOLARIS_MQTT_USER` / `SOLARIS_MQTT_PASSWORD` to the
+`publisher` user first (same variables as `simulator/publish_fixture.py`). At the end it prints
+how many frames were published, skipped (no v0.1 topic) or dropped (bad frame), and why.
+
 Watch the broker, against a local Mosquitto that allows anonymous access:
 
 ```bash
@@ -82,7 +97,12 @@ Translator, standard library plus `jsonschema` (pytest optional):
 
 ```bash
 python gateway/tests/test_translate.py
+python gateway/tests/test_publish.py
 ```
+
+Publisher end to end, against any running broker: start `gateway/tools/watch.py` in one
+terminal, run `python gateway/publish.py --vectors` in another. The watcher shows the
+heartbeat and battery messages as `[LIVE]`; the publisher's summary counts the rest.
 
 Watch tool, manual, against any running broker:
 

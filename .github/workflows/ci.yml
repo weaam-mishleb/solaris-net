@@ -96,3 +96,6 @@ jobs:
       # against the contract schema.
       - name: Gateway translator, golden frames to MQTT v0.1
         run: python gateway/tests/test_translate.py
+
+      - name: Gateway publishing loop, against a fake broker
+        run: python gateway/tests/test_publish.py
