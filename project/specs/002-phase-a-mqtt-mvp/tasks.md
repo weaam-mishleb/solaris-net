@@ -453,7 +453,7 @@ value changes, and `publisher` cannot write to reserved topics.
 - [X] T044 Run the full quickstart Q1–Q11 from a fresh clone, timing setup for SC-001. Finalize
   `docs/validation/2026-11-21-phase-a-mvp.md` with every result, the timings and a device-page
   screenshot (constitution VIII).
-- [ ] T045 Constitution follow-up. Once all reviewers have signed §8 of
+- [X] T045 Constitution follow-up. Once all reviewers have signed §8 of
   `contracts/mqtt-v0.1.md`, propose `/speckit-constitution` to update the "MQTT topics &
   payload" row of the contract table in `.specify/memory/constitution.md` to point at
   `contracts/mqtt-v0.1.md` (TODO(CONTRACT_FILES)). Do not edit the constitution in this
