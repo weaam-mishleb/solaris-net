@@ -85,6 +85,7 @@ services:
     build:
       context: ..
       dockerfile: ingestor/Dockerfile
+      secrets: [extra_ca]
     image: solaris-data-ingestor:local
     container_name: solaris-data-ingestor
     restart: unless-stopped
@@ -111,6 +112,12 @@ services:
       timeout: 3s
       retries: 3
       start_period: 30s
+
+secrets:
+  # Build-time only: extra root certificate for HTTPS-scanning antivirus/proxies (docker/README.md).
+  # Default is an empty file, which changes nothing.
+  extra_ca:
+    file: ${EXTRA_CA_CERT:-./certs/none.pem}
 
 volumes:
   solaris-pgdata:

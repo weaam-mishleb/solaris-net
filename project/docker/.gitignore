@@ -6,3 +6,7 @@ homeassistant/config/*
 !homeassistant/config/configuration.yaml
 .mqtt-credentials
 .ha-token
+
+# Extra root certificates for builds behind HTTPS-scanning antivirus/proxies (local only)
+certs/*
+!certs/none.pem
