@@ -40,16 +40,25 @@ class FakeNode:
     device_id: str            # 8 hex digits, like the real Device ID
     clock_synced: bool = True
     battery_mv: int = 4100
-    epoch: int = 1            # a real node bumps this on every reboot
-    seq: int = 0              # +1 for every frame the node sends
+    epoch: int = 1            # a real node bumps this on every reboot, and when seq wraps
+    seq: int = 0              # the next seq to send; +1 for every frame the node sends
     msg_id: int = 0
 
-    def _header(self, kind: str, now: int) -> dict:
+    def _take_seq(self) -> tuple[int, int]:
+        """Same rule as the firmware (MeshCommBase::takeSeq): after seq 0xFFFF the epoch
+        goes up and seq starts again at 0, so epoch*65536+seq never goes backwards."""
+        epoch, seq = self.epoch, self.seq
         self.seq = (self.seq + 1) & 0xFFFF
+        if self.seq == 0:
+            self.epoch += 1
+        return epoch, seq
+
+    def _header(self, kind: str, now: int) -> dict:
+        epoch, seq = self._take_seq()
         self.msg_id = (self.msg_id + 1) & 0xFFFF
         return {
             "type": kind, "device_id": self.device_id, "msg_id": self.msg_id,
-            "epoch": self.epoch, "seq": self.seq,
+            "epoch": epoch, "seq": seq,
             "timestamp": now if self.clock_synced else 0,
             "status": 0 if self.clock_synced else STATUS_CLOCK_UNSYNCED,
             "battery_mv": self.battery_mv, "fw_ver": FW_VER, "ack_req": False, "auth": False,

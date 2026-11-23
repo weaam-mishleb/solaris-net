@@ -39,7 +39,16 @@ def test_seq_grows_by_one_per_node():
         frame = decode(parse_line(line)[0])
         seqs.setdefault(frame["device_id"], []).append(frame["seq"])
     for device, got in seqs.items():
-        assert got == list(range(1, len(got) + 1)), (device, got)
+        assert got == list(range(len(got))), (device, got)
+
+
+def test_seq_wrap_starts_a_new_epoch_like_the_firmware():
+    from fake_nodes import FakeNode
+    node = FakeNode("f0000009", epoch=5, seq=0xFFFF)
+    a, b = node.heartbeat(NOW), node.heartbeat(NOW)
+    assert (a["epoch"], a["seq"]) == (5, 0xFFFF) and (b["epoch"], b["seq"]) == (6, 0)
+    # the proposed seq_num = epoch*65536 + seq stays contiguous across the wrap
+    assert b["epoch"] * 65536 + b["seq"] == a["epoch"] * 65536 + a["seq"] + 1
 
 
 def test_last_node_has_no_synced_clock():
