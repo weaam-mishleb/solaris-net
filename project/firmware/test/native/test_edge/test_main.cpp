@@ -8,6 +8,7 @@ void run_node_config_tests();
 void run_sensor_manager_tests();
 void run_power_policy_tests();
 void run_config_update_tests();
+void run_duty_cycle_tests();
 
 int main(int, char**) {
   UNITY_BEGIN();
@@ -15,5 +16,6 @@ int main(int, char**) {
   run_sensor_manager_tests();
   run_power_policy_tests();
   run_config_update_tests();
+  run_duty_cycle_tests();
   return UNITY_END();
 }

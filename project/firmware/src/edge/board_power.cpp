@@ -50,6 +50,7 @@ void setRadioRail(bool on) {
   if (on) {
     pmu.setALDO3Voltage(kRailMv);
     pmu.enableALDO3();
+    delay(10);  // let the SX1262 power up before radio_init() talks to it
   } else {
     pmu.disableALDO3();
   }
