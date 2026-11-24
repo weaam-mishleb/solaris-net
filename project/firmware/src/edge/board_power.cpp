@@ -72,7 +72,13 @@ bool usbPowered() {
   return pmu_ok && pmu.isVbusIn();
 }
 
+void setIdentifyLed(bool on) {
+  if (!pmu_ok) return;
+  pmu.setChargingLedMode(on ? XPOWERS_CHG_LED_BLINK_4HZ : XPOWERS_CHG_LED_CTRL_CHG);
+}
+
 void deepSleep(uint64_t sleep_us) {
+  setIdentifyLed(false);  // the PMU stays powered in deep sleep, so would its LED
   setSensorRail(false);
   setRadioRail(false);
   Serial.flush();

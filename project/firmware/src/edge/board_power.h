@@ -30,8 +30,12 @@ solaris::edge::BatteryReading readBattery();
 // USB is plugged in (VBUS present).
 bool usbPowered();
 
-// Sensor and radio rails off, then deep sleep with a timer wake-up. Never
-// returns: the next wake-up starts again at setup().
+// IDENTIFY: the PMU's charge LED (the board's only LED) blinks at 4 Hz. Off
+// gives the LED back to the charger.
+void setIdentifyLed(bool on);
+
+// Sensor and radio rails and the identify LED off, then deep sleep with a timer
+// wake-up. Never returns: the next wake-up starts again at setup().
 void deepSleep(uint64_t sleep_us);
 
 }  // namespace edge_board
