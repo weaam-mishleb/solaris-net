@@ -98,7 +98,7 @@ retain = true. §3.4 applies: a message that breaks a rule below is ignored.
 |---|---|---|---|
 | `tag_id` | string | ✔ | exactly 8 lowercase hex digits (`0000a1b2`), the beacon's fixed 32-bit id. **Must equal the `<tag_id>` in the topic** |
 | `type` | string | ✔ | `location`. **Must equal the last topic level** |
-| `timestamp` | string | ✔ | when the node **heard** the tag: the node's time minus the record's `age_s`. Format as §2 |
+| `timestamp` | string | ✔ | when the node **heard** the tag: the node's time minus the record's `age_s` (or the Gateway's receive time minus `age_s`, see `timestamp_source`). Format as §2 |
 | `lat`, `lon` | number | ✔ | the hearing node's position, WGS-84, −90 – 90 / −180 – 180 |
 | `accuracy_m` | number | ✔ | metres, ≥ 0: how far the tag may be from `lat`/`lon` (BLE range estimate from `rssi`) |
 | `heard_by` | string | ✔ | `device_id` of the node that heard the tag (§2 pattern) |
@@ -107,6 +107,7 @@ retain = true. §3.4 applies: a message that breaks a rule below is ignored.
 | `seq_num` | integer | ✔ | 0 – 2³²−1: the `seq_num` (§5.5) of the TAG_REPORT frame. Every tag of one frame has the same value; consumers count the frame once for `heard_by` |
 | `hops` | integer | – | ≥ 0, mesh hops the frame took |
 | `gw_received_at` | string | – | as §5.5, including its clock rule: only when the receiving device's clock is synced |
+| `timestamp_source` | string | – | `"node"` or `"gateway"`: which clock set `timestamp`, as §5.5. `"node"` = the node's time − `age_s`; `"gateway"` = the Gateway's receive time − `age_s`, sent when the node's time is unknown (0) or its `clock_unsynced` status bit is set. Absent means `"node"` |
 
 ```json
 {"tag_id": "0000a1b2", "type": "location", "timestamp": "2026-11-27T10:15:03Z",
