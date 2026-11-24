@@ -17,6 +17,8 @@ check they fail before implementing.
 **Organization**: Tasks are grouped by user story so each story can be built and tested on its
 own.
 
+**Status 2026-11-24**: the feature work up to here was merged into `main` as **PR #20**; the contract wording (T085) is **PR #21**, open for review.
+
 **Revision 2026-11-23** (spec decisions D1–D3, Yair's review): finished tasks keep their IDs and
 `[X]`. The former v0.2 tasks T035–T038, T057 and T067 are rewritten in place for D1. The new work
 for D2/D3 and Yair's answers A1–A4 is Phase 11 (T070–T086; T085 runs first). Superseded behaviour inside finished tasks (the old `seq_num`
@@ -148,14 +150,14 @@ No gate (D1). The tests T032–T033 exist as strict `xfail`; remove the markers 
 
 ### Implementation for User Story 3
 
-- [ ] T035 [US3] Contract change FR-031 (reviewers): add `validate_common_fields(topic, payload)` to `contracts/validate_examples.py` (topic shape, the 3 common fields, `device_id`/type match; no per-type rules) for sub-topic types it does not know (contract §5.1), with a unit check in its `main()` run; `python contracts/validate_examples.py` exits 0. Open it as a change for the reviewers in the contract header (research R3)
+- [ ] T035 [US3] Contract change FR-031 (reviewers): add `validate_common_fields(topic, payload)` to `contracts/validate_examples.py` (topic shape, the 3 common fields, `device_id`/type match; no per-type rules) for sub-topic types it does not know (contract §5.1), with a unit check in its `main()` run; `python contracts/validate_examples.py` exits 0. Open it as a change for the reviewers in the contract header (research R3) — **Status 2026-11-24**: not started; PR #21 covers T085 only, so T035 needs its own contracts change
 - [ ] T036 [P] [US3] Contract change (reviewers; Yair reviews the contracts PR): add only the example still missing, `contracts/examples/v0.1/valid/location__fix_age.json` (a `location` with `gw_received_at` 40 s after `timestamp`, `timestamp_source` `node`). `battery__gateway_fields`, `heartbeat__clock_unsynced` and the invalid `battery__timestamp_source_unknown_value`, `heartbeat__gw_received_at_epoch` are already on `main` (PR #6, answer A2); `validate_examples.py` passes
 
 > T037 and T038 (the §5.5 wording of `gw_received_at` and `seq_num`) are retired: merged
 > into T085 (Phase 11), which runs before T072.
 
 - [X] T039 [US3] Add the `latency_sec` and `location_age_sec` `computed_field`s to `ingestor/models/telemetry.py` exactly per DM §1 "Computed fields" (no `gw_received_at` → `None`, A3) and store them in DM §3 `telemetry_records.latency_sec` / `.location_age_sec` from `handle_message`. Remove the strict `xfail` markers (`V02_PENDING`) in `ingestor/tests/test_models.py`; done when T032 and T086 pass
-- [ ] T040 [US3] (needs T035 merged) Use `validate_common_fields` for unknown `type` values in `handle_message` in `ingestor/worker.py`, so future sub-topics are stored with `TelemetryBase` instead of rejected; add a worker test with a `sensor_data` message
+- [ ] T040 [US3] (needs T035 merged) Use `validate_common_fields` for unknown `type` values in `handle_message` in `ingestor/worker.py`, so future sub-topics are stored with `TelemetryBase` instead of rejected; add a worker test with a `sensor_data` message — **Status 2026-11-24**: still waiting for T035 (not part of PR #21)
 - [X] T041 [US3] Add the clock-source tracking to `handle_message` in `ingestor/worker.py` (absent = `node`; audit only on change; first `gateway` message audited) with `clock_unsynchronized` / `clock_resynchronized` details per DM §4 and DM §6 `node_state.last_time_source`. Remove the `xfail` marker in `ingestor/tests/test_worker.py`; done when T033 passes
 - [X] T042 [US3] Rebuild the image and run quickstart B5 and B6 (`latency_values` already exists in both repositories, T034); check `report latency`
 
@@ -270,7 +272,7 @@ no duplicates or offline alerts from forwarded batches.
 
 ### Contract record first (constitution I) ⚠️
 
-- [ ] T085 [US2] Contract change for the reviewers in the contract header (jointly owned `contracts/`; Yair reviews), **opened before T072**: in `contracts/mqtt-v0.1.md` §7 add answered entries (owner, date 2026-11-23): Q2 `seq_num` = epoch × 65 536 + seq with the wrap rule (D3, A4; Gateway G2), Q3 `gw_received_at` = first device that received the frame from the mesh, not arrival at HQ (D2), Q4 receiving-device clock: GPS (T-Beam L76K) + NTP over cellular, an unsynced Advanced Node sends no time to nodes and fills no `gw_received_at` (A3), Q5 command execution has no report: HA states queued → delivered (ACK) → failed (ERROR), never "executed" (A1); in §5.5 reword `gw_received_at` (D2), add the AN sync rule (A3), and redefine `seq_num` (D3, A4) replacing "+1 per message" and "planned to become required in v0.2"; update the matching descriptions in `contracts/schemas/mqtt-v0.1.schema.json`. `python contracts/validate_examples.py` exits 0 — **Status 2026-11-23**: done as branch `contract/mqtt-v0.1-seq-and-an-clock`, commit `f278b15` (validator OK), pushed; PR to `main`: <https://github.com/weaam-mishleb/solaris-net/compare/main...contract/mqtt-v0.1-seq-and-an-clock> (replace with the PR number once opened). Mark [X] when the PR is opened; merge waits for Yair, Weaam, Oshri
+- [X] T085 [US2] Contract change for the reviewers in the contract header (jointly owned `contracts/`; Yair reviews), **opened before T072**: in `contracts/mqtt-v0.1.md` §7 add answered entries (owner, date 2026-11-23): Q2 `seq_num` = epoch × 65 536 + seq with the wrap rule (D3, A4; Gateway G2), Q3 `gw_received_at` = first device that received the frame from the mesh, not arrival at HQ (D2), Q4 receiving-device clock: GPS (T-Beam L76K) + NTP over cellular, an unsynced Advanced Node sends no time to nodes and fills no `gw_received_at` (A3), Q5 command execution has no report: HA states queued → delivered (ACK) → failed (ERROR), never "executed" (A1); in §5.5 reword `gw_received_at` (D2), add the AN sync rule (A3), and redefine `seq_num` (D3, A4) replacing "+1 per message" and "planned to become required in v0.2"; update the matching descriptions in `contracts/schemas/mqtt-v0.1.schema.json`. `python contracts/validate_examples.py` exits 0 — **Status 2026-11-24**: opened as **PR #21** (branch `contract/mqtt-v0.1-seq-and-an-clock`, commit `f278b15`, validator OK), open for review by Yair, Weaam and Oshri; the contract text is final only when #21 is merged
 
 ### Tests for the revision ⚠️
 
