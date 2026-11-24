@@ -111,6 +111,7 @@ static void test_failed_read_is_int32_min_and_a_fault() {
   TEST_ASSERT_EQUAL_INT32(5000, r.data.records[1].value);  // the other reading still goes out
   TEST_ASSERT_EQUAL_UINT8(proto::kStatusSensorFault, r.status);
   TEST_ASSERT_EQUAL_UINT8(1, r.failed);
+  TEST_ASSERT_EQUAL_HEX8(0x01, r.fault_mask);  // only the failed record
 }
 
 static void test_nan_or_unknown_type_counts_as_failed() {
@@ -138,6 +139,7 @@ static void test_out_of_range_keeps_value_and_flags_fault() {
   TEST_ASSERT_EQUAL_UINT8(proto::kStatusSensorFault, r.status);
   TEST_ASSERT_EQUAL_UINT8(1, r.out_of_range);
   TEST_ASSERT_EQUAL_UINT8(0, r.failed);
+  TEST_ASSERT_EQUAL_HEX8(0x01, r.fault_mask);
 }
 
 static void test_drivers_are_read_in_order_and_begin_counts_found() {

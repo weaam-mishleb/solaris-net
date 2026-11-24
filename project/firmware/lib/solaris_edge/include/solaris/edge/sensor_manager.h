@@ -48,6 +48,7 @@ struct SensorReport {
   uint8_t failed;        // reads that failed, or could not be processed
   uint8_t out_of_range;  // valid reads outside the type's range
   uint8_t dropped;       // measurements that did not fit in one frame
+  uint8_t fault_mask;    // bit i: data.records[i] failed or is out of range (first 8 records)
 };
 
 // Processing: physical value -> scaled integer for its type, rounded to the
