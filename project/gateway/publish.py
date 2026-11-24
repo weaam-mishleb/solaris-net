@@ -31,13 +31,20 @@ import json
 import os
 import sys
 import threading
+from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Iterable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from translate import PROJECT, ContractViolation, MqttMessage, ProtocolError, translate  # noqa: E402
+from clock import SystemClock  # noqa: E402
+from translate import (  # noqa: E402
+    PROJECT, ContractViolation, MqttMessage, ProtocolError, decode, translate,
+)
+
+# Frames kept while the clock is not synced. A board can hold far fewer; this is the PC.
+HOLD_CAPACITY = 10_000
 
 VECTORS_FILE = PROJECT / "firmware" / "test" / "vectors" / "frames.json"
 
@@ -50,6 +57,10 @@ class Stats:
     skipped: int = 0         # valid frames with no v0.1 topic (e.g. SENSOR_DATA)
     bad_frame: int = 0       # not hex, or the decoder rejected it
     contract: int = 0        # translation broke the MQTT contract (a bug: should be 0)
+    held: int = 0            # frames that had to wait for the clock to sync
+    dropped_full: int = 0    # held frames dropped because the hold buffer was full
+    held_at_exit: int = 0    # frames still waiting when the loop stopped (lost)
+    waiting_since: float | None = None   # monotonic time holding started, None = not holding
     reasons: dict = field(default_factory=dict)
 
     def count(self, reason: str) -> None:
@@ -58,6 +69,9 @@ class Stats:
     def summary(self) -> str:
         line = (f"frames={self.frames} published={self.published} skipped={self.skipped} "
                 f"bad_frame={self.bad_frame} contract={self.contract}")
+        if self.held or self.held_at_exit:
+            line += (f"\n  held for clock sync={self.held} dropped_full={self.dropped_full} "
+                     f"still_held={self.held_at_exit}")
         if self.reasons:
             line += "\n  " + "\n  ".join(f"{n} x {r}" for r, n in sorted(self.reasons.items()))
         return line
@@ -78,46 +92,98 @@ def parse_line(line: str) -> tuple[bytes, float | None, float | None] | None:
     return frame, rssi, snr
 
 
+@dataclass
+class Held:
+    """A frame waiting for the clock: checked, stamped with its monotonic receive time."""
+    number: int
+    frame: bytes
+    rssi: float | None
+    snr: float | None
+    rx_mono: float
+
+
 def run(lines: Iterable[str], send: Callable[[MqttMessage], None],
-        clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
-        log: Callable[[str], None] = print, stats: Stats | None = None) -> Stats:
-    """The loop. `send` publishes one message; `clock` gives the receive time.
-    Pass your own `stats` to keep the counts if the loop is interrupted (Ctrl+C)."""
+        clock=None, log: Callable[[str], None] = print, stats: Stats | None = None,
+        capacity: int = HOLD_CAPACITY) -> Stats:
+    """The loop. `send` publishes one message; `clock` is the receiving device's clock
+    (gateway/clock.py, default: this PC's clock, always synced).
+    Pass your own `stats` to keep the counts if the loop is interrupted (Ctrl+C).
+
+    Every frame is stamped with the monotonic time as soon as it arrives. While the clock
+    is not synced, frames wait in order (at most `capacity`; when full the oldest is
+    dropped and counted). Once synced, they are published in arrival order with their
+    real receive time (contract v0.1 §5.5 clock rule)."""
+    clock = clock if clock is not None else SystemClock()
     stats = stats if stats is not None else Stats()
-    for number, line in enumerate(lines, 1):
-        try:
-            parsed = parse_line(line)
-        except ValueError as exc:
-            stats.bad_frame += 1
-            stats.count("not a frame line")
-            log(f"line {number}: not a frame line ({exc})")
-            continue
-        if parsed is None:
-            continue
-        frame, rssi, snr = parsed
-        stats.frames += 1
-        received_at = clock()          # as early as possible: this is gw_received_at
-        try:
-            result = translate(frame, received_at, rssi=rssi, snr=snr)
-        except ProtocolError as exc:
-            stats.bad_frame += 1
-            stats.count(f"decoder: {exc}")
-            log(f"line {number}: dropped, decoder said: {exc}")
-            continue
-        except ContractViolation as exc:
-            stats.contract += 1
-            stats.count("contract violation")
-            log(f"line {number}: NOT published, contract violation (gateway bug): {exc}")
-            continue
-        if not result.messages:
-            stats.skipped += 1
-            stats.count(f"skipped: {result.skipped}")
-            continue
-        for message in result.messages:
-            send(message)
-            stats.published += 1
-            log(f"line {number}: {message.topic}")
+    held: deque[Held] = deque()
+
+    def flush() -> None:
+        if held and clock.synced() and stats.waiting_since is not None:
+            log(f"clock synced: publishing {len(held)} held frame(s)")
+            stats.waiting_since = None
+        while held and clock.synced():
+            publish_one(held.popleft(), clock, send, stats, log)
+
+    try:
+        for number, line in enumerate(lines, 1):
+            try:
+                parsed = parse_line(line)
+            except ValueError as exc:
+                stats.bad_frame += 1
+                stats.count("not a frame line")
+                log(f"line {number}: not a frame line ({exc})")
+                continue
+            if parsed is None:
+                continue
+            frame, rssi, snr = parsed
+            rx_mono = clock.monotonic()       # as early as possible: this becomes gw_received_at
+            stats.frames += 1
+            try:
+                decode(frame)                 # reject a bad frame now, never hold one
+            except ProtocolError as exc:
+                stats.bad_frame += 1
+                stats.count(f"decoder: {exc}")
+                log(f"line {number}: dropped, decoder said: {exc}")
+                continue
+            if not clock.synced():
+                if stats.waiting_since is None:
+                    stats.waiting_since = rx_mono
+                    log("clock not synced: holding frames until it is")
+                stats.held += 1
+                if len(held) >= capacity:
+                    lost = held.popleft()
+                    stats.dropped_full += 1
+                    stats.count("hold buffer full, oldest dropped")
+                    log(f"line {lost.number}: dropped, hold buffer full ({capacity})")
+            held.append(Held(number, frame, rssi, snr, rx_mono))
+            flush()
+        flush()
+    finally:
+        if held:
+            stats.held_at_exit += len(held)
+            stats.count("still held when stopped (clock never synced)")
     return stats
+
+
+def publish_one(item: Held, clock, send: Callable[[MqttMessage], None], stats: Stats,
+                log: Callable[[str], None]) -> None:
+    """Translate one held frame with its real receive time, and send the result."""
+    received_at = clock.wall_at(item.rx_mono)
+    try:
+        result = translate(item.frame, received_at, rssi=item.rssi, snr=item.snr)
+    except ContractViolation as exc:
+        stats.contract += 1
+        stats.count("contract violation")
+        log(f"line {item.number}: NOT published, contract violation (gateway bug): {exc}")
+        return
+    if not result.messages:
+        stats.skipped += 1
+        stats.count(f"skipped: {result.skipped}")
+        return
+    for message in result.messages:
+        send(message)
+        stats.published += 1
+        log(f"line {item.number}: {message.topic}")
 
 
 def vector_lines() -> list[str]:

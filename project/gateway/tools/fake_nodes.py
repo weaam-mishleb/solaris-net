@@ -10,6 +10,8 @@ Usage (from project/):
     python gateway/tools/fake_nodes.py --publish            # straight into the Gateway -> broker
     python gateway/tools/fake_nodes.py --publish --dry-run  # same, but print instead of publish
     python gateway/tools/fake_nodes.py --count 2            # just print the frame lines
+    python gateway/tools/fake_nodes.py --publish --gateway-sync-after 12
+                                     # Gateway clock unsynced for 12 s: frames wait, then go out
 
 Without --publish it prints one line per frame, `<hex> <rssi> <snr>`, the input format of
 gateway/publish.py. Ctrl+C stops it.
@@ -29,6 +31,7 @@ from typing import Callable, Iterator
 GATEWAY = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(GATEWAY))
 import publish  # noqa: E402  (also puts tools/ on the path)
+from clock import SyncAfterClock, SystemClock  # noqa: E402
 from solaris_proto import encode  # noqa: E402
 
 STATUS_CLOCK_UNSYNCED = 0x10
@@ -121,6 +124,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--publish", action="store_true",
                     help="feed the frames into the Gateway (publish.py) instead of printing")
     ap.add_argument("--dry-run", action="store_true", help="with --publish: print, don't connect")
+    ap.add_argument("--gateway-sync-after", type=float, default=0, metavar="S",
+                    help="with --publish: the Gateway's clock is unsynced for the first S "
+                         "seconds (like an Advanced Node waiting for its first GPS fix)")
     ap.add_argument("--host", default=os.getenv("SOLARIS_MQTT_HOST", "localhost"))
     ap.add_argument("--port", type=int, default=int(os.getenv("SOLARIS_MQTT_PORT", "1883")))
     ap.add_argument("--user", default=os.getenv("SOLARIS_MQTT_USER"))
@@ -145,7 +151,9 @@ def main(argv: list[str] | None = None) -> int:
     print(f"{args.nodes} fake nodes, a round every {args.interval:g} s. Ctrl+C to stop.")
     stats = publish.Stats()
     try:
-        publish.run(lines, send, stats=stats)
+        clock = (SyncAfterClock(args.gateway_sync_after) if args.gateway_sync_after
+                 else SystemClock())
+        publish.run(lines, send, clock=clock, stats=stats)
     except KeyboardInterrupt:
         print("\nstopped")
     finally:

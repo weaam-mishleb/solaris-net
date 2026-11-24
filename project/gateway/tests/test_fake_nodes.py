@@ -13,6 +13,7 @@ sys.path.insert(0, str(GATEWAY))
 sys.path.insert(0, str(GATEWAY / "tools"))
 
 from fake_nodes import frame_lines, make_nodes  # noqa: E402
+from clock import ManualClock  # noqa: E402
 from publish import parse_line, run  # noqa: E402
 from solaris_proto import decode  # noqa: E402
 
@@ -26,7 +27,7 @@ def lines(rounds=3, loss=0.0, nodes=3, seed=7):
 
 def test_every_fake_frame_is_published_without_errors():
     sent = []
-    stats = run(lines(), sent.append, clock=lambda: datetime.now(timezone.utc),
+    stats = run(lines(), sent.append, clock=ManualClock(datetime.now(timezone.utc)),
                 log=lambda _m: None)
     # 3 nodes x 3 rounds of heartbeats, plus a battery from each node in round 0
     assert stats.frames == 12 and stats.published == 12
