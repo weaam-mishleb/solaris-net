@@ -73,6 +73,7 @@ int fixedBodySize(uint8_t t) {
     case MSG_HEARTBEAT: return 0;
     case MSG_ERROR: return 6;
     case MSG_NETWORK_STATUS: return 8;
+    case MSG_LOCATION: return 13;
     default: return -1;
   }
 }
@@ -85,6 +86,22 @@ const SensorTypeInfo kSensorTypes[] = {
     {SENSOR_SOIL_MOISTURE, "soil_moisture", "%", -1, 0.0, 100.0},
     {SENSOR_VOLTAGE, "voltage", "V", -3, 0.0, 30.0},
 };
+
+bool validPosition(int32_t lat_e7, int32_t lon_e7) {
+  return lat_e7 >= -kMaxLatE7 && lat_e7 <= kMaxLatE7 && lon_e7 >= -kMaxLonE7 && lon_e7 <= kMaxLonE7;
+}
+
+// Field rules shared by encode() and decode(), so a node can never send what a
+// Gateway would reject.
+bool validLocation(const Location& b) { return b.satellites >= 1 && validPosition(b.lat_e7, b.lon_e7); }
+
+bool validTagReport(const TagReport& b) {
+  if (b.count > kMaxTagRecords || !validPosition(b.lat_e7, b.lon_e7)) return false;
+  for (uint8_t i = 0; i < b.count; i++) {
+    if (b.tags[i].rssi > 0 || b.tags[i].rssi < -127) return false;
+  }
+  return true;
+}
 
 bool tlvWellFormed(const uint8_t* tlv, size_t len) {
   size_t i = 0;
@@ -113,7 +130,8 @@ uint8_t defaultPriority(uint8_t t) {
     case MSG_COMMAND:
     case MSG_ACK: return 1;
     case MSG_HEARTBEAT:
-    case MSG_NETWORK_STATUS: return 3;
+    case MSG_NETWORK_STATUS:
+    case MSG_LOCATION: return 3;
     default: return 2;
   }
 }
@@ -132,7 +150,7 @@ uint16_t defaultAckPolicy() {
 
 bool isUplinkType(uint8_t t) {
   return t == MSG_SENSOR_DATA || t == MSG_DEVICE_STATUS || t == MSG_BATTERY_STATUS || t == MSG_HEARTBEAT ||
-         t == MSG_NETWORK_STATUS;
+         t == MSG_NETWORK_STATUS || t == MSG_LOCATION || t == MSG_TAG_REPORT;
 }
 
 void initFrame(Frame& f, MsgType type) {
@@ -232,6 +250,30 @@ int encode(const Frame& f, uint8_t* out, size_t out_cap) {
       w.u8(b.neighbor_count);
       w.u16(b.tx_retries);
       w.u16(b.tx_drops);
+      break;
+    }
+    case MSG_LOCATION: {
+      const Location& b = f.body.location;
+      if (!validLocation(b)) return ERR_FIELD_RANGE;
+      w.u32((uint32_t)b.lat_e7);
+      w.u32((uint32_t)b.lon_e7);
+      w.u16((uint16_t)b.alt_m);
+      w.u8(b.satellites);
+      w.u16(b.fix_age_s);
+      break;
+    }
+    case MSG_TAG_REPORT: {
+      const TagReport& b = f.body.tags;
+      if (!validTagReport(b)) return ERR_FIELD_RANGE;
+      w.u32((uint32_t)b.lat_e7);
+      w.u32((uint32_t)b.lon_e7);
+      w.u16(b.fix_age_s);
+      w.u8(b.count);
+      for (uint8_t i = 0; i < b.count; i++) {
+        w.u32(b.tags[i].tag_id);
+        w.u8((uint8_t)b.tags[i].rssi);
+        w.u8(b.tags[i].age_s);
+      }
       break;
     }
   }
@@ -353,6 +395,33 @@ Result decode(const uint8_t* in, size_t len, Frame& f) {
       b.tx_drops = r.u16();
       break;
     }
+    case MSG_LOCATION: {
+      Location& b = f.body.location;
+      b.lat_e7 = (int32_t)r.u32();
+      b.lon_e7 = (int32_t)r.u32();
+      b.alt_m = (int16_t)r.u16();
+      b.satellites = r.u8();
+      b.fix_age_s = r.u16();
+      if (!validLocation(b)) return ERR_FIELD_RANGE;
+      break;
+    }
+    case MSG_TAG_REPORT: {
+      TagReport& b = f.body.tags;
+      if (body_len < kTagReportFixedSize) return ERR_BAD_LENGTH;
+      b.lat_e7 = (int32_t)r.u32();
+      b.lon_e7 = (int32_t)r.u32();
+      b.fix_age_s = r.u16();
+      b.count = r.u8();
+      if (b.count > kMaxTagRecords) return ERR_FIELD_RANGE;
+      if (body_len != kTagReportFixedSize + 6u * b.count) return ERR_BAD_LENGTH;
+      for (uint8_t i = 0; i < b.count; i++) {
+        b.tags[i].tag_id = r.u32();
+        b.tags[i].rssi = (int8_t)r.u8();
+        b.tags[i].age_s = r.u8();
+      }
+      if (!validTagReport(b)) return ERR_FIELD_RANGE;
+      break;
+    }
   }
   if (h.auth) r.bytes(f.auth_tag, kAuthTagSize);
   return OK;
@@ -388,6 +457,8 @@ const char* msgTypeName(uint8_t t) {
     case MSG_ACK: return "ACK";
     case MSG_ERROR: return "ERROR";
     case MSG_NETWORK_STATUS: return "NETWORK_STATUS";
+    case MSG_LOCATION: return "LOCATION";
+    case MSG_TAG_REPORT: return "TAG_REPORT";
     default: return "UNKNOWN";
   }
 }

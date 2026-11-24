@@ -38,6 +38,8 @@ expected ~184 B before padding) — encoders MUST reject frames that exceed it.
 | 0x07 | ACK | both | 1 | — | `acked_msg_id:u16, result:u8, gw_time:u32 (gw→node only)` + optional embedded CONFIG_UPDATE/COMMAND frame |
 | 0x08 | ERROR | both | 0 | yes | `ref_msg_id:u16, code:u16, detail:u16` |
 | 0x09 | NETWORK_STATUS | node→gw | 3 | no | `hops:u8, rssi:i8, snr_q4:i8, neighbor_count:u8, tx_retries:u16, tx_drops:u16` |
+| 0x0A | LOCATION | node→gw | 3 | no | `lat_e7:i32, lon_e7:i32, alt_m:i16, satellites:u8, fix_age_s:u16` (13 B, OQ-3) |
+| 0x0B | TAG_REPORT | node→gw | 2 | no | `lat_e7:i32, lon_e7:i32, fix_age_s:u16, count:u8` + `count × TagRecord` (OQ-12) |
 
 Unknown `msg_type` or `version` ≠ supported → Gateway counts `rx_rejected{malformed}` and
 drops; node replies `ERROR(E_UNSUPPORTED)` to Gateway frames.
@@ -49,6 +51,30 @@ drops; node replies `ERROR(E_UNSUPPORTED)` to Gateway frames.
 | 1 | `sensor_id` |
 | 1 | `sensor_type` (registry below) |
 | 4 | `value` int32, scaled by type's `scale`; `INT32_MIN` = read failure |
+
+### Position fields (LOCATION, TAG_REPORT)
+
+| Field | Meaning | Rule (codec rejects with `field_range`) |
+|---|---|---|
+| `lat_e7`, `lon_e7` | degrees × 10⁷ (WGS84) | −900 000 000 … 900 000 000 and −1 800 000 000 … 1 800 000 000 |
+| `alt_m` | metres above sea level (LOCATION only) | any i16 |
+| `satellites` | satellites in the fix (LOCATION only) | ≥ 1. 0 would mean "no fix": a node sends no LOCATION without a fix, and a frame with 0 is rejected |
+| `fix_age_s` | seconds from the GPS fix to the frame's `timestamp` | `65535` = that old or older (stale). In TAG_REPORT it also means "no usable position": the tags are not placed |
+
+The header `timestamp` stays the send time, as for every type (it is what latency is measured
+from). The fix time is `timestamp − fix_age_s`, or the receive time − `fix_age_s` when the
+node's clock is unknown.
+
+### TagRecord (6 bytes)
+
+| Size | Field |
+|---:|---|
+| 4 | `tag_id`: the BLE beacon's fixed 32-bit id (how it is derived from iBeacon/Eddystone: Edge layer, spec 004 Q2) |
+| 1 | `rssi`: i8 dBm, −127 … 0, the beacon's strongest signal at this node in the scan (else `field_range`) |
+| 1 | `age_s`: seconds from when the node last heard the tag to the frame's `timestamp`, 255 = that or more |
+
+A TAG_REPORT holds at most **22** records (11 + 6 × 22 = 143 B, the largest body). A node that
+heard more sends more TAG_REPORTs in the same cycle. `count` 0 is valid (nothing heard).
 
 ### Sensor type registry
 
@@ -117,7 +143,7 @@ contract above until each item is agreed by the reviewers (Oshri, Weaam, Yair).
 |---|---|---|---|
 | OQ-1 | Weaam · 2026-11-22 | **Max frame size, measured** against MeshCore source (commit `75b04ef`): a Solaris frame can be at most **165 B** inside a channel `GRP_DATA` packet (184 − 1 channel hash − 15 padding − 3 data-type/length) and **167 B** inside a peer datagram. "~184 B" above is too high. | Set max frame = 165 B. Then SENSOR_DATA holds at most 23 records, or 22 with an auth tag. Implemented as `kMaxFrameSize`. |
 | OQ-2 | Weaam · 2026-11-22 | **Cipher mode, for Yair.** MeshCore encrypts with AES-128 in **ECB** mode with zero padding (`Utils::encrypt`), not CBC as research R3 says. The MAC is HMAC-SHA256 truncated to 2 bytes, as R3 says. | Correct R3. Since ECB maps equal 16-byte blocks to equal ciphertext, the security design should not rely on MeshCore for confidentiality of repeated content. The 8-byte app auth tag decision stands. |
-| OQ-3 | Weaam · 2026-11-22 | **Location.** `contracts/mqtt-v0.1.md` has a `location` message (lat/lon), but no frame type carries a position. | Add `0x0A LOCATION`: `lat_e7:i32, lon_e7:i32, alt_m:i16, satellites:u8` (11 B), node→gw, priority 3, no ACK. Additive, so v1 stays. **Not implemented until agreed.** |
+| OQ-3 | Weaam · 2026-11-22 | **Location.** `contracts/mqtt-v0.1.md` has a `location` message (lat/lon), but no frame type carries a position. | Add `0x0A LOCATION`, node→gw, priority 3, no ACK. Additive, so v1 stays. **Revised 2026-11-24 from Yair's review:** `satellites = 0` means "no position" and is rejected by the codec, and a `fix_age_s:u16` field (13 B body) gives the fix time without changing the header `timestamp` (still the send time, which latency is measured from). Yair: approved (2026-11-24). Oshri: pending. Implemented (codec C++ and Python, golden vectors). |
 | OQ-4 | Weaam · 2026-11-22 | **Phase B transport.** "MeshCore encrypted datagram between a node and the Gateway" (peer datagrams, research R2/R4) needs per-node identities and onboarding, which are not built yet. | Phase B uses MeshCore `GRP_DATA` on one private channel (data-type `0xFF53`, MeshCore test range), flooded. Phase C moves to peer datagrams + direct routing. Only `MeshCoreComm` changes, see mesh-comm-api.md §8. |
 | OQ-5 | Weaam · 2026-11-22 | **ACK body length rules.** The body is "`acked_msg_id, result, gw_time (gw→node only)` + optional embedded frame", but the receiver cannot tell the cases apart without a rule. | Decide by length: exactly 3 B = node→gw; ≥ 7 B = gw→node with `gw_time`, and any bytes after it are one complete embedded frame (≥ 22 B). 4–6 B, or 1–21 trailing bytes = malformed. Implemented this way. |
 | OQ-6 | Weaam · 2026-11-22 | **Truncation of variable bodies.** CONFIG_UPDATE, COMMAND and ACK have no length field, so a frame cut short can still parse (rule 5 cannot catch it). | Accept: CONFIG_UPDATE and COMMAND always carry the auth tag, which fails on truncation, and an embedded frame carries its own tag. Telemetry types are fixed-size or counted and do catch it. |
@@ -125,3 +151,4 @@ contract above until each item is agreed by the reviewers (Oshri, Weaam, Yair).
 | OQ-8 | Weaam · 2026-11-22 | **Framework version (research R1 / T002).** R1 picks Arduino-ESP32 3.x, but MeshCore builds its ESP32-S3 boards (T-Beam Supreme included) on `platformio/espressif32 6.11.0`, which is Arduino-ESP32 2.0.x. Its only 3.x build (ESP32-C6) is marked experimental. | Use espressif32 6.11.0 (Arduino 2.0.x) to match MeshCore, and revisit when MeshCore moves. `firmware/platformio.ini` pins it. |
 | OQ-9 | Weaam · 2026-11-22 | **Radio (OD-1).** The team's boards are LilyGO T-Beam Supreme, **433 MHz** version. MeshCore has no 433 MHz preset. | Test radio settings: 433.875 MHz, BW 62.5 kHz, SF8, CR 4/5, 10 dBm, until the allowed power and duty cycle for 433.05–434.79 MHz in Israel are confirmed. |
 | OQ-10 | Weaam · 2026-11-22 | **NETWORK_STATUS fields** have names but no defined meaning, and relays send it too (T062). | `hops`, `rssi`, `snr_q4`: the link to the Gateway, from the last Gateway frame heard (rssi/snr are the last hop only). `neighbor_count`: devices heard directly (0 hops) within the last 600 s, the Gateway counted once. `tx_retries`: own retransmissions since boot. `tx_drops`: own sends that got no ACK after all retries, plus, on a relay, packets not forwarded because they reached `ttl_hops`. Counters stop at 65535. Implemented this way. |
+| OQ-12 | Weaam · 2026-11-24 | **Tags (spec 004 FR-004).** The field test reports which BLE tags each node heard, and every report must stand on its own. | Add `0x0B TAG_REPORT`, node→gw, priority 2, no ACK: the node's position (`lat_e7`, `lon_e7`, `fix_age_s` as LOCATION) and up to 22 TagRecords (`tag_id:u32`, `rssi:i8` −127…0, `age_s:u8`). Body 11 + 6 × count bytes. Additive, so v1 stays. Proposed by Yair in spec 004; reviewers Oshri, Weaam, Yair. Implemented (codec C++ and Python, golden vectors). The MQTT side is `solaris/tags/<tag_id>/location` (Ron, `contract/mqtt-v0.1-tags`). OQ-11 is taken by the direct-routing PR. |

@@ -17,6 +17,11 @@ AUTH_TAG_SIZE = 8
 MAX_FRAME_SIZE = 165  # measured MeshCore limit, see the contract's open questions
 MAX_BODY_SIZE = MAX_FRAME_SIZE - HEADER_SIZE
 MAX_SENSOR_RECORDS = (MAX_BODY_SIZE - 1) // 6  # 23
+TAG_REPORT_FIXED_SIZE = 11  # lat_e7, lon_e7, fix_age_s, count
+MAX_TAG_RECORDS = (MAX_BODY_SIZE - TAG_REPORT_FIXED_SIZE) // 6  # 22
+MAX_LAT_E7 = 900_000_000  # degrees x 10^7
+MAX_LON_E7 = 1_800_000_000
+FIX_AGE_STALE = 0xFFFF  # fix_age_s: this old or older
 MESHCORE_DATA_TYPE = 0xFF53
 
 FLAG_ACK_REQ = 0x08
@@ -33,10 +38,13 @@ MSG_TYPES = {
     0x07: "ACK",
     0x08: "ERROR",
     0x09: "NETWORK_STATUS",
+    0x0A: "LOCATION",
+    0x0B: "TAG_REPORT",
 }
 MSG_IDS = {name: code for code, name in MSG_TYPES.items()}
 AUTH_REQUIRED = {"CONFIG_UPDATE", "COMMAND"}
-DEFAULT_PRIORITY = {"ERROR": 0, "CONFIG_UPDATE": 1, "COMMAND": 1, "ACK": 1, "HEARTBEAT": 3, "NETWORK_STATUS": 3}
+DEFAULT_PRIORITY = {"ERROR": 0, "CONFIG_UPDATE": 1, "COMMAND": 1, "ACK": 1, "HEARTBEAT": 3, "NETWORK_STATUS": 3,
+                    "LOCATION": 3}
 DEFAULT_ACK = {"CONFIG_UPDATE", "COMMAND", "ERROR"}
 
 # code: (name, unit, scale exponent, valid min, valid max)
@@ -57,6 +65,7 @@ _FIXED = {
     "HEARTBEAT": ((), "<"),
     "ERROR": (("ref_msg_id", "code", "detail"), "<HHH"),
     "NETWORK_STATUS": (("hops", "rssi", "snr_q4", "neighbor_count", "tx_retries", "tx_drops"), "<BbbBHH"),
+    "LOCATION": (("lat_e7", "lon_e7", "alt_m", "satellites", "fix_age_s"), "<iihBH"),
 }
 
 
@@ -72,6 +81,23 @@ def _tlv_items(tlv: bytes) -> list[dict]:
         items.append({"tag": tlv[i], "value": tlv[i + 2:i + 2 + tlv[i + 1]].hex()})
         i += 2 + tlv[i + 1]
     return items
+
+
+def _valid_position(b: dict) -> bool:
+    return -MAX_LAT_E7 <= b["lat_e7"] <= MAX_LAT_E7 and -MAX_LON_E7 <= b["lon_e7"] <= MAX_LON_E7
+
+
+def _check_fields(name: str, b: dict) -> None:
+    """Field rules shared by decode() and encode(), as in the C++ codec."""
+    if name == "BATTERY_STATUS" and b["pct"] > 100:
+        raise ProtocolError("field_range")
+    if name == "LOCATION" and (b["satellites"] < 1 or not _valid_position(b)):
+        raise ProtocolError("field_range")  # satellites = 0 means "no fix": never sent
+    if name == "TAG_REPORT":
+        if len(b["tags"]) > MAX_TAG_RECORDS or not _valid_position(b):
+            raise ProtocolError("field_range")
+        if any(not -127 <= t["rssi"] <= 0 for t in b["tags"]):
+            raise ProtocolError("field_range")
 
 
 def _sensor_value(sensor_type: int, raw: int):
@@ -121,8 +147,21 @@ def decode(data: bytes) -> dict:
         if len(body) != struct.calcsize(fmt):
             raise ProtocolError("bad_length")
         b = dict(zip(fields, struct.unpack(fmt, body)))
-        if name == "BATTERY_STATUS" and b["pct"] > 100:
+        _check_fields(name, b)
+    elif name == "TAG_REPORT":
+        if len(body) < TAG_REPORT_FIXED_SIZE:
+            raise ProtocolError("bad_length")
+        lat_e7, lon_e7, fix_age_s, count = struct.unpack_from("<iiHB", body)
+        if count > MAX_TAG_RECORDS:
             raise ProtocolError("field_range")
+        if len(body) != TAG_REPORT_FIXED_SIZE + 6 * count:
+            raise ProtocolError("bad_length")
+        tags = []
+        for i in range(count):
+            tag_id, rssi, age_s = struct.unpack_from("<IbB", body, TAG_REPORT_FIXED_SIZE + 6 * i)
+            tags.append({"tag_id": f"{tag_id:08x}", "rssi": rssi, "age_s": age_s})
+        b = {"lat_e7": lat_e7, "lon_e7": lon_e7, "fix_age_s": fix_age_s, "tags": tags}
+        _check_fields(name, b)
     elif name == "SENSOR_DATA":
         if len(body) < 1:
             raise ProtocolError("bad_length")
@@ -182,7 +221,13 @@ def encode(frame: dict) -> bytes:
     b = frame.get("body", {})
     if name in _FIXED:
         fields, fmt = _FIXED[name]
+        _check_fields(name, b)
         out += struct.pack(fmt, *(b[f] for f in fields))
+    elif name == "TAG_REPORT":
+        _check_fields(name, b)
+        out += struct.pack("<iiHB", b["lat_e7"], b["lon_e7"], b["fix_age_s"], len(b["tags"]))
+        for t in b["tags"]:
+            out += struct.pack("<IbB", int(t["tag_id"], 16), t["rssi"], t["age_s"])
     elif name == "SENSOR_DATA":
         records = b["records"]
         if len(records) > MAX_SENSOR_RECORDS:
