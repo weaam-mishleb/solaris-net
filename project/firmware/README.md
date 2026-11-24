@@ -11,8 +11,8 @@ here.
 | `lib/solaris_meshcore/` | `MeshCoreComm` (the API over the radio, relay forwarding), start-up helpers (device ID, boot counter, saved identity), `solaris_config.h` settings. Every T-Beam firmware uses it. | Weaam |
 | `src/mesh_test/` | Two-board test firmware: node and sink roles | Weaam |
 | `src/relay/` | Relay firmware (T043, T061) | Weaam |
-| `lib/solaris_edge/` | Edge logic without Arduino: node configuration (defaults and ranges from data-model.md), Sensor Manager (Acquisition → Processing → Validation), power policy (low battery, sleep time), CONFIG_UPDATE apply, duty cycle (what to send, sending through the Mesh Comm API) | Oshri |
-| `src/edge/` | Edge Node firmware, env `edge`: the duty cycle: battery, BME280, thresholds, send through `MeshCoreComm`, RX window, deep sleep | Oshri |
+| `lib/solaris_edge/` | Edge logic without Arduino: node configuration (defaults and ranges from data-model.md), Sensor Manager (Acquisition → Processing → Validation), power policy (low battery, sleep time), CONFIG_UPDATE apply, duty cycle (what to send, sending through the Mesh Comm API), CONFIG_UPDATE/COMMAND handling (`downlink.h`) | Oshri |
+| `src/edge/` | Edge Node firmware, env `edge`: the duty cycle: battery, BME280, thresholds, send through `MeshCoreComm`, RX window with CONFIG_UPDATE/COMMAND, deep sleep | Oshri |
 | `test/native/` | Unity tests, run on the PC | per library |
 | `test/vectors/frames.json` | Golden frames shared with `tools/solaris_proto` | contract reviewers |
 | `boards/` | T-Beam Supreme board file, copied from MeshCore | Weaam |
@@ -28,7 +28,7 @@ brew install platformio
 cd project/firmware && pio test -e native
 ```
 
-Expect `87 test cases: 87 succeeded`.
+Expect `101 test cases: 101 succeeded`.
 
 On Windows, the `native` tests need a host `gcc`/`g++`, and long include paths can break the board
 builds (`CreateProcess: No such file or directory`). Running the same commands in WSL (Ubuntu 24.04,
@@ -90,6 +90,27 @@ The first sets `report_interval_s` to 300 (version 2). The second adds a thresho
 press RESET and the `config` line shows `"source":"nvs"` with the new values. A repeated version
 gives `"unchanged"`, and a value out of range gives `"invalid"` with the field name. `status` prints
 the Mesh Comm API counters.
+
+**Commands** (`lib/solaris_edge/.../downlink.h`). A CONFIG_UPDATE or COMMAND that arrives in the RX
+window is handled there, and the node prints a `downlink` line. The Mesh Comm API ACKs it on arrival;
+a rejected one also gets an ERROR back: `E_CFG_INVALID` (detail = TLV tag), `E_REPLAY` (a command
+`gw_seq` older than the last one), `E_CMD_UNKNOWN`, or `E_UNSUPPORTED` for OTA_BEGIN. The last
+`gw_seq` is kept in RTC memory and NVS; the same `gw_seq` again (a retry) is not run twice.
+
+| COMMAND | What the node does |
+|---|---|
+| REPORT_NOW | reads again and sends SENSOR_DATA, BATTERY_STATUS and DEVICE_STATUS |
+| IDENTIFY | blinks the charge LED at 4 Hz for 10 s, awake |
+| REBOOT | restarts after the RX window (a cold boot: new epoch, DEVICE_STATUS) |
+| FACTORY_RESET | erases the configuration, then restarts. The identity and `gw_seq` stay |
+
+Over the air this needs the auth tag, so until the security layer exists use the serial stand-in:
+`cmd identify`, `cmd report_now`, `cmd reboot`, `cmd factory_reset` or `cmd <hex code>`, with an
+optional `gw_seq` (default: last + 1). For example, on a new node `cmd identify` blinks the LED
+with `gw_seq` 1; `cmd identify 1` again prints `"result":"duplicate"`, and after `cmd report_now`
+(`gw_seq` 2), `cmd reboot 1` prints `"result":"replay"`. A serial command never sends an ERROR.
+The Gateway puts a queued command in its ACK, so a node only gets one on a wake-up that asks for an
+ACK: by default every `heartbeat_every_n` wake-ups (1 hour), or after an alert.
 
 **Measuring sleep current** (Phase B acceptance: ≤ 150 µA, `../edge/docs/energy-budget.md`): put
 a meter between the 18650 and the board, unplug USB, and read the current between wake-ups.

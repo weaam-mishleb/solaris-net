@@ -39,4 +39,10 @@ bool saveConfig(Preferences& prefs, const NodeConfig& cfg) {
 
 void eraseConfig(Preferences& prefs) { prefs.remove(kKey); }
 
+static const char* kGwSeqKey = "edge_gwseq";
+
+uint32_t loadGwSeq(Preferences& prefs) { return prefs.getUInt(kGwSeqKey, 0); }
+
+bool saveGwSeq(Preferences& prefs, uint32_t gw_seq) { return prefs.putUInt(kGwSeqKey, gw_seq) == sizeof(uint32_t); }
+
 }  // namespace edge_store

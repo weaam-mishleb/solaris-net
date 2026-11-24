@@ -91,3 +91,8 @@ jobs:
 
       - name: MQTT v0.1 contract examples
         run: python contracts/validate_examples.py
+
+      # Gateway translator: every golden frame -> MQTT v0.1 message, validated
+      # against the contract schema.
+      - name: Gateway translator, golden frames to MQTT v0.1
+        run: python gateway/tests/test_translate.py

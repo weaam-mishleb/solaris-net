@@ -7,7 +7,7 @@ namespace solaris {
 namespace edge {
 
 const uint8_t kFwMajor = 0;
-const uint8_t kFwMinor = 3;
+const uint8_t kFwMinor = 4;
 const uint8_t kFwPatch = 0;
 
 }  // namespace edge
