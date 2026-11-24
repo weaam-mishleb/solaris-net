@@ -112,3 +112,6 @@ jobs:
 
       - name: Gateway fake nodes, every frame passes the Gateway
         run: python gateway/tests/test_fake_nodes.py
+
+      - name: Gateway USB reader, the board's lines to MQTT messages
+        run: python gateway/tests/test_serial_source.py

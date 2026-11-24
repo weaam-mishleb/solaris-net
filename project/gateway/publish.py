@@ -42,6 +42,7 @@ from clock import SystemClock  # noqa: E402
 from translate import (  # noqa: E402
     PROJECT, ContractViolation, MqttMessage, ProtocolError, decode, translate,
 )
+from serial_source import serial_lines, sink_to_frame_lines  # noqa: E402  (after translate: path)
 
 class SendFailed(Exception):
     """The broker did not take the message (connection down). It is kept and sent later."""
@@ -316,6 +317,12 @@ def main(argv: list[str] | None = None) -> int:
     src = ap.add_mutually_exclusive_group(required=True)
     src.add_argument("file", nargs="?", help="file with one frame per line, or - for stdin")
     src.add_argument("--vectors", action="store_true", help="replay the golden frames")
+    src.add_argument("--serial", metavar="PORT",
+                     help="read the Gateway board over USB, e.g. COM5 (Windows) or /dev/ttyACM0")
+    src.add_argument("--sink-log", metavar="FILE",
+                     help="replay the board's JSON lines recorded with --log")
+    ap.add_argument("--log", metavar="FILE",
+                    help="with --serial: also append every raw line from the board to FILE")
     ap.add_argument("--dry-run", action="store_true", help="print messages, do not connect")
     ap.add_argument("--host", default=os.getenv("SOLARIS_MQTT_HOST", "localhost"))
     ap.add_argument("--port", type=int, default=int(os.getenv("SOLARIS_MQTT_PORT", "1883")))
@@ -325,6 +332,12 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.vectors:
         lines = vector_lines()
+    elif args.serial:
+        keep = open(args.log, "a", encoding="utf-8") if args.log else None
+        lines = sink_to_frame_lines(serial_lines(args.serial), keep=keep)
+        print(f"reading the Gateway board on {args.serial}. Ctrl+C to stop.")
+    elif args.sink_log:
+        lines = sink_to_frame_lines(Path(args.sink_log).read_text(encoding="utf-8").splitlines())
     elif args.file == "-":
         lines = sys.stdin
     else:
@@ -334,8 +347,11 @@ def main(argv: list[str] | None = None) -> int:
         send, close = print_sender, (lambda: None)
     else:
         send, close = mqtt_sender(args)
+    stats = Stats()
     try:
-        stats = run(lines, send)
+        run(lines, send, stats=stats)
+    except KeyboardInterrupt:
+        print("\nstopped")
     finally:
         close()
     print(stats.summary())
