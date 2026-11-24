@@ -14,7 +14,7 @@ GATEWAY = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(GATEWAY))
 
 from clock import ManualClock  # noqa: E402
-from publish import parse_line, run, vector_lines  # noqa: E402
+from publish import SendFailed, parse_line, run, vector_lines  # noqa: E402
 
 VECTORS = json.loads((GATEWAY.parent / "firmware" / "test" / "vectors" / "frames.json")
                      .read_text())["vectors"]
@@ -122,6 +122,54 @@ def test_bad_frame_is_dropped_at_once_even_while_unsynced():
     clock = ManualClock()
     stats = run([TRUNCATED], [].append, clock=clock, log=lambda _m: None)
     assert stats.bad_frame == 1 and stats.held == 0 and stats.held_at_exit == 0
+
+
+# --- outage buffer: the broker goes away and comes back ---------------------------------------
+
+class Broker:
+    """A fake broker that can be switched off. Records what it accepted."""
+
+    def __init__(self):
+        self.up = True
+        self.got = []
+
+    def send(self, message):
+        if not self.up:
+            raise SendFailed("broker down")
+        self.got.append(json.loads(message.payload_bytes())["gw_received_at"])
+
+
+def switch(broker, up):
+    def flip():
+        broker.up = up
+    return flip
+
+
+def test_messages_wait_during_an_outage_and_go_out_in_order():
+    clock, broker = ManualClock(RX), Broker()
+    steps = [(0, HEARTBEAT), (1, switch(broker, False)), (1, BATTERY), (1, HEARTBEAT),
+             (1, switch(broker, True)), (1, HEARTBEAT)]
+    stats = run(timed(clock, steps), broker.send, clock=clock, log=lambda _m: None)
+    assert broker.got == ["2026-11-23T21:00:00.000Z", "2026-11-23T21:00:02.000Z",
+                          "2026-11-23T21:00:03.000Z", "2026-11-23T21:00:05.000Z"]   # all, in order
+    assert stats.published == 4 and stats.queued == 2 and stats.unsent_at_exit == 0
+
+
+def test_messages_still_waiting_when_stopped_are_counted():
+    clock, broker = ManualClock(RX), Broker()
+    broker.up = False
+    stats = run([HEARTBEAT, BATTERY], broker.send, clock=clock, log=lambda _m: None)
+    assert broker.got == [] and stats.unsent_at_exit == 2 and stats.published == 0
+
+
+def test_full_outage_buffer_drops_the_oldest_and_counts_it():
+    clock, broker = ManualClock(RX), Broker()
+    steps = [(0, switch(broker, False)), (1, HEARTBEAT), (1, BATTERY), (1, HEARTBEAT),
+             (1, switch(broker, True)), (1, SENSOR)]          # SENSOR: no message, just a flush
+    stats = run(timed(clock, steps), broker.send, clock=clock, log=lambda _m: None,
+                outbox_capacity=2)
+    assert stats.dropped_outbox == 1
+    assert broker.got == ["2026-11-23T21:00:02.000Z", "2026-11-23T21:00:03.000Z"]  # oldest gone
 
 if __name__ == "__main__":
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_")]

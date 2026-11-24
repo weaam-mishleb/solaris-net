@@ -12,15 +12,16 @@ the gateway folders are still `TODO(LAYER_FOLDERS)`.
 |---|---|
 | `translate.py` | The core of the bridge: one radio frame in, the MQTT messages to publish out. |
 | `tests/test_translate.py` | Runs every golden frame through the translator and checks each result against the MQTT contract. |
-| `publish.py` | The publishing loop: frames in (one hex line each, from a file, stdin or the golden vectors), translated, published to the broker as the `publisher` user. Bad frames are counted and skipped; the loop never stops on one. While the clock is not synced, frames wait in arrival order and go out once it is, with their real receive time. |
+| `publish.py` | The publishing loop: frames in (one hex line each, from a file, stdin or the golden vectors), translated, published to the broker as the `publisher` user. Bad frames are counted and skipped; the loop never stops on one. While the clock is not synced, frames wait in arrival order and go out once it is, with their real receive time. While the broker is unreachable, messages wait in an outage buffer and go out in order when it is back (never out of order, so the retained value is always the newest). |
 | `clock.py` | The receiving device's clock (contract §5.5 clock rule): every frame is stamped with a monotonic time on arrival; the real receive time is worked out once the wall clock is synced. `SystemClock` (a PC, always synced), `SyncAfterClock` (demo), `ManualClock` (tests). |
 | `tests/test_publish.py` | The loop against a fake broker: radio fields, skipped types, bad lines, every golden frame. |
 | `tools/fake_nodes.py` | Stand-in for the radio: a few fake nodes send real binary HEARTBEAT and BATTERY_STATUS frames every few seconds (batteries drain; the last node has no synced clock; `--loss` drops frames on the air). `--publish` feeds them straight into `publish.py`. |
 | `tests/test_fake_nodes.py` | Every fake frame passes the Gateway; seq grows per node; lost frames leave seq gaps. |
 | `tools/watch.py` | Prints every message on the broker as it arrives, marked `[RETAINED]` or `[LIVE]`, with the local receive time. Useful to every layer. |
 
-Not written yet: the radio side (receiving frames from MeshCore), the outage buffer, the
-command queue and authentication. `publish.py` reads text lines until the radio side exists;
+Not written yet: the radio side (receiving frames from MeshCore), the command queue and
+authentication. The hold and outage buffers are in memory: a restart loses what they hold
+(counted in the summary); a board will need flash storage for them. `publish.py` reads text lines until the radio side exists;
 only its input changes when it does.
 
 ## How the translator works

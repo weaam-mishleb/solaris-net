@@ -43,6 +43,13 @@ from translate import (  # noqa: E402
     PROJECT, ContractViolation, MqttMessage, ProtocolError, decode, translate,
 )
 
+class SendFailed(Exception):
+    """The broker did not take the message (connection down). It is kept and sent later."""
+
+
+# Messages kept while the broker is unreachable (outage buffer), in publish order.
+OUTBOX_CAPACITY = 10_000
+
 # Frames kept while the clock is not synced. A board can hold far fewer; this is the PC.
 HOLD_CAPACITY = 10_000
 
@@ -61,6 +68,10 @@ class Stats:
     dropped_full: int = 0    # held frames dropped because the hold buffer was full
     held_at_exit: int = 0    # frames still waiting when the loop stopped (lost)
     waiting_since: float | None = None   # monotonic time holding started, None = not holding
+    queued: int = 0          # messages that had to wait for the broker (outage)
+    dropped_outbox: int = 0  # queued messages dropped because the outage buffer was full
+    unsent_at_exit: int = 0  # messages still waiting for the broker when the loop stopped
+    offline: bool = False    # the broker is unreachable right now
     reasons: dict = field(default_factory=dict)
 
     def count(self, reason: str) -> None:
@@ -72,6 +83,9 @@ class Stats:
         if self.held or self.held_at_exit:
             line += (f"\n  held for clock sync={self.held} dropped_full={self.dropped_full} "
                      f"still_held={self.held_at_exit}")
+        if self.queued or self.unsent_at_exit:
+            line += (f"\n  waited for broker={self.queued} dropped_outbox={self.dropped_outbox} "
+                     f"unsent={self.unsent_at_exit}")
         if self.reasons:
             line += "\n  " + "\n  ".join(f"{n} x {r}" for r, n in sorted(self.reasons.items()))
         return line
@@ -104,7 +118,7 @@ class Held:
 
 def run(lines: Iterable[str], send: Callable[[MqttMessage], None],
         clock=None, log: Callable[[str], None] = print, stats: Stats | None = None,
-        capacity: int = HOLD_CAPACITY) -> Stats:
+        capacity: int = HOLD_CAPACITY, outbox_capacity: int = OUTBOX_CAPACITY) -> Stats:
     """The loop. `send` publishes one message; `clock` is the receiving device's clock
     (gateway/clock.py, default: this PC's clock, always synced).
     Pass your own `stats` to keep the counts if the loop is interrupted (Ctrl+C).
@@ -112,17 +126,52 @@ def run(lines: Iterable[str], send: Callable[[MqttMessage], None],
     Every frame is stamped with the monotonic time as soon as it arrives. While the clock
     is not synced, frames wait in order (at most `capacity`; when full the oldest is
     dropped and counted). Once synced, they are published in arrival order with their
-    real receive time (contract v0.1 §5.5 clock rule)."""
+    real receive time (contract v0.1 §5.5 clock rule).
+
+    If `send` raises SendFailed (broker unreachable), that message and every later one wait
+    in an outbox, in order, and are retried each time a frame arrives. Nothing is published
+    out of order, so the broker's retained value is always the newest one."""
     clock = clock if clock is not None else SystemClock()
     stats = stats if stats is not None else Stats()
     held: deque[Held] = deque()
+    outbox: deque[tuple[int, MqttMessage]] = deque()
+
+    def queue(number: int, message: MqttMessage) -> None:
+        if len(outbox) >= outbox_capacity:
+            lost_number, lost = outbox.popleft()
+            stats.dropped_outbox += 1
+            stats.count("outage buffer full, oldest dropped")
+            log(f"line {lost_number}: dropped, outage buffer full ({outbox_capacity})")
+        outbox.append((number, message))
+
+    def drain() -> None:
+        """Send waiting messages in order; stop at the first failure."""
+        while outbox:
+            number, message = outbox[0]
+            try:
+                send(message)
+            except SendFailed as exc:
+                if not stats.offline:
+                    stats.offline = True
+                    log(f"broker unreachable ({exc}): keeping messages until it is back")
+                return
+            outbox.popleft()
+            if stats.offline:
+                stats.offline = False
+                log(f"broker back: sending {len(outbox) + 1} waiting message(s) in order")
+            stats.published += 1
+            log(f"line {number}: {message.topic}")
 
     def flush() -> None:
         if held and clock.synced() and stats.waiting_since is not None:
             log(f"clock synced: publishing {len(held)} held frame(s)")
             stats.waiting_since = None
         while held and clock.synced():
-            publish_one(held.popleft(), clock, send, stats, log)
+            for number, message in translate_held(held.popleft(), clock, stats, log):
+                if outbox or stats.offline:
+                    stats.queued += 1
+                queue(number, message)
+        drain()
 
     try:
         for number, line in enumerate(lines, 1):
@@ -162,12 +211,15 @@ def run(lines: Iterable[str], send: Callable[[MqttMessage], None],
         if held:
             stats.held_at_exit += len(held)
             stats.count("still held when stopped (clock never synced)")
+        if outbox:
+            stats.unsent_at_exit += len(outbox)
+            stats.count("unsent when stopped (broker unreachable)")
     return stats
 
 
-def publish_one(item: Held, clock, send: Callable[[MqttMessage], None], stats: Stats,
-                log: Callable[[str], None]) -> None:
-    """Translate one held frame with its real receive time, and send the result."""
+def translate_held(item: Held, clock, stats: Stats,
+                   log: Callable[[str], None]) -> list[tuple[int, MqttMessage]]:
+    """Translate one held frame with its real receive time."""
     received_at = clock.wall_at(item.rx_mono)
     try:
         result = translate(item.frame, received_at, rssi=item.rssi, snr=item.snr)
@@ -175,15 +227,11 @@ def publish_one(item: Held, clock, send: Callable[[MqttMessage], None], stats: S
         stats.contract += 1
         stats.count("contract violation")
         log(f"line {item.number}: NOT published, contract violation (gateway bug): {exc}")
-        return
+        return []
     if not result.messages:
         stats.skipped += 1
         stats.count(f"skipped: {result.skipped}")
-        return
-    for message in result.messages:
-        send(message)
-        stats.published += 1
-        log(f"line {item.number}: {message.topic}")
+    return [(item.number, message) for message in result.messages]
 
 
 def vector_lines() -> list[str]:
@@ -199,7 +247,8 @@ def print_sender(message: MqttMessage) -> None:
 
 
 def mqtt_sender(args) -> tuple[Callable[[MqttMessage], None], Callable[[], None]]:
-    """Connect to the broker; return (send, close). Exits with a clear message on failure."""
+    """Connect to the broker; return (send, close). Exits if the broker refuses the login;
+    if it is unreachable, starts offline and keeps retrying (send raises SendFailed)."""
     import paho.mqtt.client as mqtt
 
     client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="solaris-gateway")
@@ -209,24 +258,49 @@ def mqtt_sender(args) -> tuple[Callable[[MqttMessage], None], Callable[[], None]
     result = {}
 
     def on_connect(_client, _userdata, _flags, reason_code, _props):
+        if result.get("lost") and not reason_code.is_failure:
+            print("reconnected to the broker")
+            result["lost"] = False
         result["rc"] = reason_code
         connected.set()
 
+    def on_disconnect(_client, _userdata, _flags, reason_code, _props):
+        # Print once per outage, not once per failed retry; stay quiet on our own disconnect().
+        if reason_code.is_failure and not result.get("lost"):
+            result["lost"] = True
+            print(f"connection to broker lost ({reason_code}), reconnecting in the background")
+
     client.on_connect = on_connect
+    client.on_disconnect = on_disconnect
+    client.reconnect_delay_set(min_delay=1, max_delay=10)
     try:
         client.connect(args.host, args.port, keepalive=30)
     except OSError as exc:
-        raise SystemExit(f"cannot connect to {args.host}:{args.port}: {exc}")
+        # Broker not there yet (e.g. the uplink is down when the device starts): start
+        # offline; paho keeps retrying, and frames wait in the outage buffer meanwhile.
+        print(f"broker {args.host}:{args.port} unreachable ({exc}): starting offline, "
+              "retrying in the background")
+        client.connect_async(args.host, args.port, keepalive=30)
     client.loop_start()
-    if not connected.wait(10) or result["rc"].is_failure:
+    if connected.wait(10) and result["rc"].is_failure:
         client.loop_stop()
-        raise SystemExit(f"broker refused connection: {result.get('rc', 'timeout')} "
+        raise SystemExit(f"broker refused connection: {result['rc']} "
                          "(check SOLARIS_MQTT_USER / SOLARIS_MQTT_PASSWORD)")
 
     def send(message: MqttMessage) -> None:
+        # Not connected: don't hand it to paho (it would queue it too, and send it twice).
+        if not client.is_connected():
+            raise SendFailed("not connected")
         info = client.publish(message.topic, message.payload_bytes(), qos=message.qos,
                               retain=message.retain)
-        info.wait_for_publish(10)      # QoS 1: wait for the broker's PUBACK
+        try:
+            info.wait_for_publish(5)   # QoS 1: wait for the broker's PUBACK
+        except (RuntimeError, ValueError) as exc:
+            raise SendFailed(str(exc)) from exc
+        if not info.is_published():
+            # Lost while waiting. paho may still deliver it after reconnecting, so the
+            # broker can get it twice: fine for QoS 1 (at least once) with the same payload.
+            raise SendFailed("no PUBACK within 5 s")
 
     def close() -> None:
         client.disconnect()
