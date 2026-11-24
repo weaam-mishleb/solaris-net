@@ -32,6 +32,10 @@ sys.path.insert(0, str(PROJECT / "contracts"))
 from solaris_proto import ProtocolError, decode  # noqa: E402
 from validate_examples import TOPIC_TEMPLATE, load_schema, validate_message  # noqa: E402
 
+# seq_num = epoch * SEQ_PER_EPOCH + seq (contract v0.1 §5.5, Q2). The firmware moves to
+# epoch + 1 when seq passes 0xFFFF, so the value rises by 1 per message, also across a wrap.
+SEQ_PER_EPOCH = 65536
+
 # Binary protocol status bit 4 (specs/001-sensor-mesh-network/contracts/binary-protocol.md).
 STATUS_CLOCK_UNSYNCED = 0x10
 
@@ -81,6 +85,11 @@ def node_clock_known(frame: dict) -> bool:
     return frame["timestamp"] != 0 and not frame["status"] & STATUS_CLOCK_UNSYNCED
 
 
+def seq_num(frame: dict) -> int:
+    """Per-node message number for MQTT: epoch (cold-boot counter) and seq in one integer."""
+    return frame["epoch"] * SEQ_PER_EPOCH + frame["seq"]
+
+
 def translate(data: bytes, received_at: datetime,
               rssi: int | None = None, snr: float | None = None) -> Translation:
     """
@@ -119,6 +128,7 @@ def translate(data: bytes, received_at: datetime,
         "timestamp_source": timestamp_source,
         "gw_received_at": iso_utc(received_at),
         "fw_ver": frame["fw_ver"],
+        "seq_num": seq_num(frame),
     }
     if rssi is not None:
         payload["rssi"] = int(rssi)

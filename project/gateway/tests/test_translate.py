@@ -128,6 +128,24 @@ def test_unmeasured_battery_is_not_published_as_zero_volts():
 
 # --- optional link fields ----------------------------------------------------------------------
 
+def test_seq_num_joins_epoch_and_seq():
+    # battery_status_charging: epoch 3, seq 42
+    msg = translate(bytes.fromhex(vector("battery_status_charging")["hex"]), RX).messages[0]
+    assert msg.payload["seq_num"] == 3 * 65536 + 42
+
+
+def test_seq_num_rises_by_one_across_a_seq_wrap():
+    # Firmware (MeshCommBase::takeSeq): after seq 0xFFFF comes epoch + 1, seq 0.
+    last = translate(frame_bytes("heartbeat_hand_checked", epoch=5, seq=0xFFFF), RX).messages[0]
+    first = translate(frame_bytes("heartbeat_hand_checked", epoch=6, seq=0), RX).messages[0]
+    assert first.payload["seq_num"] == last.payload["seq_num"] + 1
+
+
+def test_seq_num_fits_the_contract_at_its_maximum():
+    msg = translate(frame_bytes("heartbeat_hand_checked", epoch=0xFFFF, seq=0xFFFF), RX).messages[0]
+    assert msg.payload["seq_num"] == 2**32 - 1   # the contract's upper bound
+
+
 def test_rssi_and_snr_are_added_when_known():
     msg = translate(bytes.fromhex(vector("battery_status_charging")["hex"]), RX,
                     rssi=-97, snr=6.25).messages[0]
