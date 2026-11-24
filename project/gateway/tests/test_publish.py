@@ -160,6 +160,7 @@ def test_messages_still_waiting_when_stopped_are_counted():
     broker.up = False
     stats = run([HEARTBEAT, BATTERY], broker.send, clock=clock, log=lambda _m: None)
     assert broker.got == [] and stats.unsent_at_exit == 2 and stats.published == 0
+    assert stats.queued == 2
 
 
 def test_full_outage_buffer_drops_the_oldest_and_counts_it():

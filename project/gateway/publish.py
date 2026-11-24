@@ -134,23 +134,27 @@ def run(lines: Iterable[str], send: Callable[[MqttMessage], None],
     clock = clock if clock is not None else SystemClock()
     stats = stats if stats is not None else Stats()
     held: deque[Held] = deque()
-    outbox: deque[tuple[int, MqttMessage]] = deque()
+    outbox: deque[list] = deque()        # [line number, message, waited for the broker?]
 
     def queue(number: int, message: MqttMessage) -> None:
         if len(outbox) >= outbox_capacity:
-            lost_number, lost = outbox.popleft()
+            lost_number = outbox.popleft()[0]
             stats.dropped_outbox += 1
             stats.count("outage buffer full, oldest dropped")
             log(f"line {lost_number}: dropped, outage buffer full ({outbox_capacity})")
-        outbox.append((number, message))
+        outbox.append([number, message, False])
 
     def drain() -> None:
         """Send waiting messages in order; stop at the first failure."""
         while outbox:
-            number, message = outbox[0]
+            number, message, _waited = outbox[0]
             try:
                 send(message)
             except SendFailed as exc:
+                for entry in outbox:               # everything still here had to wait
+                    if not entry[2]:
+                        entry[2] = True
+                        stats.queued += 1
                 if not stats.offline:
                     stats.offline = True
                     log(f"broker unreachable ({exc}): keeping messages until it is back")
@@ -168,8 +172,6 @@ def run(lines: Iterable[str], send: Callable[[MqttMessage], None],
             stats.waiting_since = None
         while held and clock.synced():
             for number, message in translate_held(held.popleft(), clock, stats, log):
-                if outbox or stats.offline:
-                    stats.queued += 1
                 queue(number, message)
         drain()
 
