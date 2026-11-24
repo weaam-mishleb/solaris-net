@@ -8,6 +8,8 @@ the Gateway review (Yair), agreed with Ron.
 Zalman (Edge Node), Weaam Mishleb (Mesh)
 **Machine-checkable form**: `contracts/schemas/mqtt-v0.1.schema.json` · examples
 `contracts/examples/v0.1/` · check `python contracts/validate_examples.py`
+**Amended 2026-11-24** (pending this change's review): tag locations, a second topic family
+`solaris/tags/<tag_id>/location` (§1, §3.5, §6, Q6), for the field test (spec 004 FR-008).
 
 ## 1. What v0.1 covers
 
@@ -22,6 +24,14 @@ upward to the platform:
 
 Every message: **JSON object, UTF-8, QoS 1, retain = true.** The broker requires a username
 and password, so there is no anonymous access.
+
+A second topic family carries what nodes **observe** rather than what they are:
+
+| Type | Topic | Purpose |
+|---|---|---|
+| `location` | `solaris/tags/<tag_id>/location` | Where a BLE tag was heard, and by which node (§3.5) |
+
+Sections 2 to 3.4 describe `solaris/nodes/…` messages; §3.5 describes tag messages.
 
 ## 2. Common fields (all types)
 
@@ -76,6 +86,42 @@ and password, so there is no anonymous access.
 Consumers ignore a message that breaks any rule above: a missing required field, a wrong type,
 an out-of-range value, or a `device_id`/`type` that does not match the topic. Previous values
 stay displayed and no alert is raised from it.
+
+### 3.5 Tag location: `solaris/tags/<tag_id>/location`
+
+One message per tag that a node heard over BLE. The Gateway publishes one per tag record of a
+TAG_REPORT frame (binary type `0x0B`), with the position of the node that heard it, so a tag is
+placed "near the node that heard it". Same transport rules as §1: JSON object, UTF-8, QoS 1,
+retain = true. §3.4 applies: a message that breaks a rule below is ignored.
+
+| Field | Type | Required | Rule |
+|---|---|---|---|
+| `tag_id` | string | ✔ | exactly 8 lowercase hex digits (`0000a1b2`), the beacon's fixed 32-bit id. **Must equal the `<tag_id>` in the topic** |
+| `type` | string | ✔ | `location`. **Must equal the last topic level** |
+| `timestamp` | string | ✔ | when the node **heard** the tag: the node's time minus the record's `age_s`. Format as §2 |
+| `lat`, `lon` | number | ✔ | the hearing node's position, WGS-84, −90 – 90 / −180 – 180 |
+| `accuracy_m` | number | ✔ | metres, ≥ 0: how far the tag may be from `lat`/`lon` (BLE range estimate from `rssi`) |
+| `heard_by` | string | ✔ | `device_id` of the node that heard the tag (§2 pattern) |
+| `rssi` | integer | ✔ | dBm, −127 – 0: the **tag's BLE signal at `heard_by`**, strongest in that scan. Not the LoRa last-hop `rssi` of §5.5 |
+| `via` | array of string | ✔ | the path, from the tag, 1–8 entries of 1–40 chars, e.g. `["tag:0000a1b2", "sm-1", "gateway"]` |
+| `seq_num` | integer | ✔ | 0 – 2³²−1: the `seq_num` (§5.5) of the TAG_REPORT frame. Every tag of one frame has the same value; consumers count the frame once for `heard_by` |
+| `hops` | integer | – | ≥ 0, mesh hops the frame took |
+| `gw_received_at` | string | – | as §5.5, including its clock rule: only when the receiving device's clock is synced |
+
+```json
+{"tag_id": "0000a1b2", "type": "location", "timestamp": "2026-11-27T10:15:03Z",
+ "lat": 32.1054, "lon": 35.1742, "accuracy_m": 15, "heard_by": "sm-1", "rssi": -71,
+ "via": ["tag:0000a1b2", "sm-1", "gateway"], "hops": 1, "seq_num": 65610,
+ "gw_received_at": "2026-11-27T10:15:09.200Z"}
+```
+
+**Publisher rule**: publish a tag only if its `timestamp` is **newer** than the last one published
+for that tag, so the retained message is always the newest sighting. When two nodes hear the same
+tag, each sighting is published in time order.
+
+Tags are not nodes: they get no `solaris/nodes/<id>/…` topics, no Home Assistant node discovery
+(§4) and no battery or offline alerts. A `tag_id` may look like a `device_id`; the topic family
+keeps them apart.
 
 ## 4. Home Assistant registration (MQTT Discovery)
 
@@ -151,8 +197,8 @@ Example config (`battery_voltage` for `node-01`):
 
 | User | May publish | May subscribe |
 |---|---|---|
-| `publisher` (Gateway, simulator, developers) | `solaris/nodes/+/battery`, `…/heartbeat`, `…/location` | – |
-| `homeassistant` | `homeassistant/#`, `solaris/ha/#` | `solaris/nodes/#`, `solaris/ha/#`, `homeassistant/#` |
+| `publisher` (Gateway, simulator, developers) | `solaris/nodes/+/battery`, `…/heartbeat`, `…/location`, `solaris/tags/+/location` | – |
+| `homeassistant` | `homeassistant/#`, `solaris/ha/#` | `solaris/nodes/#`, `solaris/tags/#`, `solaris/ha/#`, `homeassistant/#` |
 | `observer` (read-only monitoring, debugging) | – | `solaris/#`, `homeassistant/#` |
 
 Passwords are never in the repository. Each developer creates them locally (see
@@ -163,6 +209,7 @@ Passwords are never in the repository. Each developer creates them locally (see
 | # | Owner | Date | Question | Proposal |
 |---|---|---|---|---|
 | Q1 | Ron | 2026-11-21 | Should `last_seen` reflect any message, not only heartbeat? | v0.1: heartbeat only (spec US3). Offline detection already uses any message |
+| Q6 | Ron (spec 004 FR-008, Yair) | 2026-11-24 | How do tag sightings reach Data & HA for the field test? | §3.5: `solaris/tags/<tag_id>/location`, one retained message per tag, newest wins; `type` is `location` (the last topic level, as for nodes); `seq_num` is the TAG_REPORT frame's. Open until every reviewer approves this change |
 
 ## 8. Sign-off
 
@@ -172,6 +219,7 @@ approving review that names this version. Before approving, check:
 - [ ] Topics: `solaris/nodes/<device_id>/<type>` with `battery`, `heartbeat`, `location` (§1)
 - [ ] Common fields and the 3 payloads, with types, units and ranges (§2, §3)
 - [ ] Invalid-message handling (§3.4)
+- [ ] Tag locations: topic, fields, publisher rule (§1, §3.5, Q6)
 - [ ] Home Assistant registers nodes itself; publishers send no discovery (§4)
 - [ ] Extensibility rules, reserved fields and reserved topics (§5)
 - [ ] Broker users and what each may publish (§6)
