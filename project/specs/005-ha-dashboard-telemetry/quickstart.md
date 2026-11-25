@@ -105,10 +105,10 @@ After the merge the default `acl` has the tag lines. Fields: [data-model.md §10
 | V5 | Interval change follows **(v0.1)** | With `sm-92` online, change `interval_sm` | discovery configs of all `sm-` devices republished with the new `expire_after` | US2-AS2 |
 | V6 | Low battery any kind **(v0.1)** | Publish battery 15 % for `cow-91` | one warning (feature 002 rules), pushed to the group and persistent, bilingual text | FR-014, FR-018 |
 | V7 | Nodes reporting **(v0.1)** | 10-node loop (`--loop --nodes 10`); stop 3 | 10/10, then 7/10 after their timeout | FR-008, US1 |
-| V8 | KPIs match reports **(v0.1 data, new topic)** | Loop with `--drop-rate 0.1` for 10 min; compare `sensor.solaris_network_*` with `python -m ingestor.report delivery/latency --since <window_start> --until <window_end>` | same ratio, p50, p95 for the published window; updated every 60 s | FR-005, SC-002 |
+| V8 | KPIs match reports **(v0.1 data, new topic)** | Loop with `--drop-rate 0.1` for 10 min (the delivery KPI is the reporting rate at HQ, FR-071); compare `sensor.solaris_network_*` with `python -m ingestor.report delivery/latency --since <window_start> --until <window_end>` | same ratio, p50, p95 for the published window; updated every 60 s | FR-005, SC-002 |
 | V9 | KPIs expire **(v0.1)** | `docker compose stop data-kpi`; wait 2 min | KPI sensors unavailable, network indicator unavailable | US1-AS3 |
 | V9b | No false health on a denied topic | Start `data-kpi` (`--profile kpi`) on the default ACL (no `datapublisher` grant) | `data-kpi` becomes unhealthy; its log shows reason code 0x87 | FR-009 |
-| V10 | Health indicator **(v0.1)** | `--drop-rate 0.2`; then set `health_max_p95_s` to 1 | problem when delivery < 95 %; problem when p95 > setting | FR-010 |
+| V10 | Health indicator **(v0.1)** | `--drop-rate 0.2`; then set `health_max_p95_s` to 1 | problem when the reporting rate < 95 % (dropped LOCATION messages, not seq gaps); problem when p95 > setting | FR-010 |
 | V11 | Store & forward **(v0.1)** | Publish 5 messages with `gw_received_at` 10 min old | `store_forward_count` +5; no device offline | FR-007, SC-006 |
 | V12 | Non-admin cannot change settings **(v0.1)** | Log in as the farm operator | 4 views visible; no settings or remove action on any card; *Settings* not in the sidebar | FR-025, SC-008 |
 | V13 | No phone, fresh clone **(v0.1)** | Fresh clone (empty `notify_members/`); start the stack; trigger V6 | HA starts with no configuration error; persistent notification and alert log entry; no error in HA log | FR-018 |

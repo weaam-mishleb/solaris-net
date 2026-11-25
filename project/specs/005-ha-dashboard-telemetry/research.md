@@ -129,7 +129,10 @@ Each entry gives the decision, why, and what else was considered. "HA" is Home A
 - **Decision**: new module `ingestor/kpi.py`, run as its own Compose service `data-kpi` from the
   same image (`python -m ingestor.kpi`). Every `KPI_PERIOD_S` (60) it computes, for the window
   `[now − KPI_WINDOW_MIN, now)` (60 min), using the existing `TelemetryRepository`:
-  - delivery ratio: totals of `delivery_counts()` (same formula as `report delivery` TOTAL);
+  - reporting rate at HQ (amended 2026-11-26, R18, contract #29): LOCATION cycles received ÷ expected
+  from `location_cycles()` totals (the TOTAL row of `report delivery`), plus the cycle counts and
+  `seq_gap_skipped` (diagnostic). Never a ratio from `seq_num` gaps; the official field-test PDR is
+  `tools/kpi/link_report.py` on the Gateway USB log;
   - latency p50/p95: `percentiles()` over all `latency_values()` (same as `report latency` ALL);
   - store & forward count: a new repository method `late_count(since, until, threshold_s)`:
     records with `gw_received_at` set and `received_at − gw_received_at > threshold_s` (90 s).
@@ -141,7 +144,7 @@ Each entry gives the decision, why, and what else was considered. "HA" is Home A
 - **Alternatives**: a thread in the worker (mixes two broker identities in one process);
   HA SQL sensor on PostgreSQL (HA would compute KPIs, against spec "not re-computed in HA");
   writing as `observer` (FR-009 forbids).
-- **Empty window**: no records → `delivery_ratio`, `latency_p50_s`, `latency_p95_s` are `null`;
+- **Empty window**: no records → `reporting_rate_pct`, `latency_p50_s`, `latency_p95_s` are `null`;
   HA shows "unknown", not 0.
 
 ## R7. Field readings (after FR-030 is agreed)

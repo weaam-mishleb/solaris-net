@@ -45,7 +45,7 @@ Defaults live only in the `solaris_seed_defaults` automation (existing rule). Ne
 | `input_number.solaris_fever_above_c` | 39.5 | 35.0–43.0 °C |
 | `input_number.solaris_fever_for_min` | 20 | 1–1440 min |
 | `input_number.solaris_an_link_down_min` | 10 | 1–1440 min |
-| `input_number.solaris_health_min_delivery_pct` | 95 | 0–100 % |
+| `input_number.solaris_health_min_delivery_pct` | 95 | 0–100 %; labelled "minimum reporting rate" (FR-071; entity id kept, no HA migration) |
 | `input_number.solaris_health_max_p95_s` | 60 | 1–3600 s |
 
 Kept: battery helpers, `solaris_offline_missed_reports` (3). Retired:
@@ -241,7 +241,10 @@ each with `referrerPolicy` and an attribution. Live area: an area-file object bu
 from Overpass (`console/osm-area.js`, same queries, classes and simplification as
 `fetch_osm_area.py`), stored in IndexedDB (`console/area-store.js`, database `solaris-console`,
 store `areas`, key = file name `live-<lat>-<lon>-<radius>.json`), listed with the index's entries
-for `pickArea`; "Save area for offline" downloads it. Profiles: `online_fallback: false` (field
+for `pickArea`; "Save area for offline" downloads it. Live-fetch limits (Overpass fair use): radius =
+devices' ring + 1 km, rounded up to 100 m, between 2 and 5 km (2 km with no device); at most one
+fetch at a time and once per place (a new place = the centre moved ≥ 500 m); one combined query;
+backoff 4/8/16 s on 429/502/503/504; 60 s timeout per mirror. Profiles: `online_fallback: false` (field
 test) disables tiles and live fetch; `report_interval_s` (field test 60) sets node and tag staleness
 to 2.5 × that interval (FR-073).
 

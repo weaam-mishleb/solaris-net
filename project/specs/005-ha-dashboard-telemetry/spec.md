@@ -212,14 +212,14 @@ tags` exports every sighting as CSV, and `--latest` gives one row per tag.
 The operator opens the dashboard's Overview and sees within seconds whether the network is healthy:
 how many nodes are reporting out of how many known, the delivery ratio, mesh latency (median and
 95th percentile), how many messages arrived late through store & forward, and a map of where the
-devices are. A single "network healthy" indicator turns to "problem" when delivery drops below its
+devices are. A single "network healthy" indicator turns to "problem" when the reporting rate drops below its
 threshold.
 
 **Why this priority**: It is the first thing anyone needs, and everything it shows already exists
 (feature 003 data, Phase A positions).
 
 **Independent Test**: With the stack running and the fixture publisher sending a 10-node run with
-10 % skipped messages, open the Overview: nodes reporting = 10 of 10, delivery ratio ≈ 90 %, latency
+10 % of LOCATION messages dropped, open the Overview: nodes reporting = 10 of 10, reporting rate ≈ 90 %, latency
 p50/p95 shown in seconds, all 10 nodes on the map. Stop 3 nodes: once their
 silence window passes, "nodes reporting" drops to 7 (computed in HA, FR-008).
 
@@ -466,7 +466,58 @@ disconnect the laptop from the internet and reload: the page, map and fonts stil
 
 ---
 
-### Edge Cases
+### User Story 10 – Full telemetry v0.2: everything the board measures, over any link (Priority: P3; not for the field test, needs contract v0.2)
+
+Requirement from the project lead (Boaz, 2026-11-26). Every device sends everything its board can
+measure, and a device's position and the tags it hears still reach HQ when LoRa cannot carry them,
+over cellular or satellite. The operator sees each device's full state on its page and in the
+Field Console, and knows which link each message came over. Nothing here is used before contract
+v0.2 is agreed by its reviewers (constitution I); the field test (Mon 2026-11-30) stays on v0.1.
+
+What a board can measure (to be confirmed per board in Q10-4):
+- **GPS**: speed, course, HDOP, satellites in use, GPS time (besides the position of v0.1);
+- **BME280**: temperature, humidity, pressure (the binary list's keys, FR-072);
+- **PMU**: battery voltage and current, charge state, solar/USB input, board temperature;
+- **radio**: RSSI, SNR, airtime and duty cycle, retries, queue length;
+- **device status**: uptime, reset reason, firmware version, free memory;
+- **errors**: error codes with a value (US6);
+- **IMU / compass**, if fitted: heading, tilt, acceleration.
+
+**Why this priority**: it makes the network observable well beyond the field test (diagnosis,
+power budget, coverage), but it needs a contract change, new frame types and energy figures first;
+none of it is needed for Monday's test.
+
+**Independent Test** (once v0.2 exists): a simulated device publishes one v0.2 message of each
+group, then location and tags over a second transport while LoRa is "down"; every value appears on
+the device page and in the console with its unit and history, the second-transport messages are
+stored once and marked with their transport, and the KPIs show each transport separately.
+
+**Acceptance Scenarios** (draft, to be fixed with the contract):
+
+1. **Given** a v0.2 telemetry message with any subset of the groups above, **Then** each value
+   appears on its device page and in the Field Console's device detail with its unit and history;
+   diagnostics (radio, status) as diagnostic entities; a failed reading (`INT32_MIN`) is null.
+2. **Given** LoRa is down and a device sends its location and tags over cellular or satellite,
+   **Then** they are stored and shown like LoRa ones, marked with their transport, and the same
+   frame arriving over two links is stored once.
+3. **Given** a value type the dashboard does not know, **Then** it is stored and shown as a
+   generic sensor (US3-AS3).
+4. **Given** messages over several transports, **Then** the reporting rate (FR-071) and latency
+   are reported per transport as well as in total.
+
+**Open questions (owner, needed before the contract proposal)**:
+- **Q10-1 Rates** (Boaz, Weaam, Oshri): report interval per group (GPS details, BME280, PMU, radio
+  stats, status, IMU), and the airtime, duty-cycle and energy cost of each (constitution: any
+  feature adding airtime or awake time states its mWh/day).
+- **Q10-2 Satellite subset** (Boaz, Yair): which provider and payload size; whether only location +
+  tags go over satellite (and how many tags per message); cost per message; latency expected.
+- **Q10-3 Transport field** (contract reviewers): name and values (`lora` | `cellular` |
+  `satellite`), set by whom (node, Gateway or Advanced Node), on every message or only on
+  non-LoRa ones, and how duplicates across links are recognised (`device_id`, `seq_num`,
+  `timestamp`).
+- **Q10-4 Boards** (Oshri, Weaam): which boards carry an IMU/compass and which PMU fields each
+  board exposes.
+
 
 - **Uppercase ids from the proposal** (`SM-3`): not valid under contract v0.1. Devices use the
   lowercase form (`sm-3`); the dashboard shows the device name, so operators can still read it as
@@ -569,7 +620,7 @@ disconnect the laptop from the internet and reload: the page, map and fonts stil
 - **FR-009**: The data service's publishing MUST use its own broker identity with write access
   only to the KPI topic; the existing read-only `observer` identity stays read-only.
 - **FR-010**: HA MUST show each KPI as a value with history, mark them unavailable after two missed
-  periods, and provide a "network healthy" indicator that is a problem when delivery is below a
+  periods, and provide a "network healthy" indicator that is a problem when the reporting rate (FR-071) is below a
   threshold (default 95 %), p95 mesh latency is above a threshold (default 60 s), or any AN link
   is down (once US5 data exists).
 
@@ -793,6 +844,21 @@ reviewers' agreement, constitution I; who exactly is settled in task T067 of fea
   "Save area for offline" (an area file to add to `ha/www/solaris/areas/` with
   `fetch_area.py --reindex`). The field-test profile never fetches.
 
+- **FR-077** (US10, contract v0.2): The dashboard MUST show every measurement group of US10 that a
+  device sends (GPS details, BME280, PMU, radio stats, device status, errors, IMU/compass) with
+  unit and history, keys following the binary list (FR-072) and new codes agreed in v0.2; radio and
+  status values as diagnostics; unknown keys as generic sensors.
+- **FR-078** (US10, contract v0.2): Every message MUST carry its transport (Q10-3); the data
+  service stores it, the console shows it, and the reporting rate and latency are reported per
+  transport and in total.
+- **FR-079** (US10, contract v0.2): The same frame arriving over two transports MUST be stored once
+  (duplicate rule per Q10-3) and counted once.
+- **FR-080** (US10, contract v0.2): Over satellite only the agreed subset (Q10-2: location and tags
+  at least) MUST be expected; the dashboard MUST NOT flag the other groups as missing for a device
+  that is on satellite only.
+- **FR-081** (US10): No v0.2 topic or field MAY be used, mocked as final or required before the
+  reviewers agree the contract change (constitution I); until then US10 is specification only.
+
 ### Key Entities
 
 - **Device kind**: soil station, weather station, insect trap, leaf wetness, water level, livestock
@@ -809,6 +875,9 @@ reviewers' agreement, constitution I; who exactly is settled in task T067 of fea
   position and accuracy, BLE signal, path, hops, the frame's `seq_num`, and the receiving time.
   Stored as one row each; HA keeps only the newest per tag (one tracker).
 - **Setting**: an operator-adjustable threshold, duration or interval with a placeholder default.
+- **Transport** (US10, v0.2): the link a message came over (`lora`, `cellular`, `satellite`; Q10-3).
+- **Telemetry group** (US10, v0.2): a set of measurements sent together at its own rate (GPS
+  details, BME280, PMU, radio, status, IMU/compass; Q10-1).
 - **Area file** (US9, formerly "site file"): one site's map data (fields, roads, water, place names
   from OpenStreetMap, its centre and radius) and optionally the Gateway/HQ position, generated
   before the test and served with the console; an index lists every area file with its circle.
@@ -874,6 +943,9 @@ reviewers' agreement, constitution I; who exactly is settled in task T067 of fea
   Street Map when OSM refuses them, with the active provider named; with no area file and internet
   the area is fetched live and survives a reload offline; the field-test profile makes no request
   outside the HA host.
+- **SC-021** (US10, after contract v0.2): with a simulated device sending every group and switching
+  to a second transport, 100 % of values appear with unit and transport within 1 minute, a frame
+  sent over two links is stored once, and the per-transport reporting rate matches a hand count.
 - **SC-018** (US9): Fake nodes and tags around a location with no area file (Ariel) are all framed
   on opening; after `fetch_area.py --from-ha` the same console shows that site's fields under them;
   the framing rules (empty, one device, outlier, stale) and the area choice pass their unit tests.
@@ -917,7 +989,7 @@ reviewers' agreement, constitution I; who exactly is settled in task T067 of fea
 | Unknown kind | 15 min | 45 min |
 
 - **Thresholds**: irrigation needed below **16 %** soil moisture for 10 min; possible fever above
-  **39.5 °C** for 20 min; network healthy while delivery ≥ **95 %** and p95 mesh latency
+  **39.5 °C** for 20 min; network healthy while the reporting rate ≥ **95 %** and p95 mesh latency
   ≤ **60 s**; AN link-down alert after **10 min**; map trails **24 h**; history graphs **7 days**.
 - **Data-service configuration** (FR-024, changed by restarting the KPI publisher): store & forward
   threshold **90 s**; KPI period **60 s** (at most 60 s, data-model §6); KPI window **60 min**.

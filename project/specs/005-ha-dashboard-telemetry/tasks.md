@@ -209,13 +209,17 @@ indicator on the Overview.
   - outside the window.
 - [ ] T045 [US1] Add `KPI_TOPIC = "solaris/data/network/stats"`, `KPI_PERIOD_S`, `KPI_WINDOW_MIN` and `KPI_LATE_THRESHOLD_S` to `ingestor/config.py`, read from the environment with the defaults in `data-model.md §2`. This is the one place the topic name lives (constitution III). `ingestor/kpi.py` MUST refuse to start (log the reason, exit non-zero) when `KPI_PERIOD_S` is above 60, because HA's fixed 120 s expiry assumes it (`data-model.md §6`); `ingestor/tests/test_kpi.py` covers 60 (accepted) and 61 (refused).
 - [ ] T046 [US1] Create `ingestor/kpi.py`, run with `python -m ingestor.kpi`, per research R6. It builds the payload with every field of `data-model.md §6 NetworkKPISnapshot`:
-  - `delivery_ratio_pct`, `received` and `missing` from `delivery_counts` totals, as in `report.cmd_delivery`;
+  - `reporting_rate_pct`, `cycles_received` and `cycles_expected` from the `location_cycles` totals at `LOCATION_INTERVAL_S`
+    (`ingestor/analytics/cycles.py`), as the TOTAL row of `report delivery`, and `seq_gap_skipped` = the sum of
+    `missing_count` of the window's seq gaps (diagnostic only). **Never** a delivery figure from `seq_num` gaps
+    (contract #29); the official field-test PDR is `tools/kpi/link_report.py` (data-model.md §6
+    `NetworkKPISnapshot.reporting_rate_pct`, `.cycles_received`, `.cycles_expected`, `.seq_gap_skipped`);
   - `latency_p50_s`, `latency_p95_s` and `latency_samples` from `percentiles` over all `latency_values`, as in `report.cmd_latency`;
   - `store_forward_count` from `late_count`;
   - nulls for empty windows.
   It publishes retained, QoS 1, MQTT v5, as `datapublisher` every period, logs each publish, and touches the heartbeat file only on a successful PUBACK (T048).
 - [ ] T047 [P] [US1] Write `ingestor/tests/test_kpi.py`, covering:
-  - for a seeded in-memory repository, payload numbers equal `report delivery` TOTAL and `report latency` ALL for the same window (SC-002);
+  - for a seeded in-memory repository, payload numbers equal `report delivery` TOTAL (reporting rate, cycles) and `report latency` ALL for the same window (SC-002); a window with seq gaps but every LOCATION cycle present gives 100 % (gaps are not losses);
   - an empty window gives nulls;
   - the payload validates against the field table in [contracts/kpi-topic.md](contracts/kpi-topic.md);
   - a PUBACK with reason code 0x87 leaves the heartbeat file untouched and logs an error; reason code 0 touches it (I2).
@@ -441,6 +445,16 @@ and `validate_examples.py` pass.
 
 ---
 
+## Phase 12: User Story 10 – Full telemetry v0.2 (P3, specification only)
+
+**Goal**: everything the board measures, over LoRa, cellular or satellite (spec US10, FR-077 to
+FR-081, SC-021). Not for the field test. **No implementation task until Q10-1 to Q10-4 are answered
+and contract v0.2 is agreed by its reviewers** (constitution I, FR-081).
+
+- [ ] T120 [US10] Collect the answers to Q10-1 (rates and energy), Q10-2 (satellite subset), Q10-3 (transport field) and Q10-4 (boards) from their owners; record them in the spec's Clarifications; then run `/speckit-plan` and `/speckit-tasks` for US10 and prepare the contract v0.2 proposal as a separate `contracts/`-only PR.
+
+---
+
 ## Dependencies & Execution Order
 
 - **US0 (T001–T019)**: first, independent of every other phase. T001 → T002–T005 → T006 (PR ready
@@ -468,6 +482,7 @@ and `validate_examples.py` pass.
   once T050 exists; until then they show "–".
 - **US9 generalized (T084–T090)**: after T078. T084 → T085; T086, T087, T088 in parallel with T085;
   T089 after T086–T088; T090 last. Built early with T074–T083 (Ron, 2026-11-24/25).
+- **US10 (T120)**: specification only; waits for contract v0.2 (FR-081).
 - **2026-11-26 inputs (T106–T119)**: B first (T106 → T107 → T108 → T109, T110 in parallel), then the
   US0 leftovers (T111–T115, before the deadline), then C (T116 → T117 → T118 → T119).
 - **US9 device map (T095–T105)**: after T090. T095, T096, T100 in parallel → T097 → T098, T099 →
