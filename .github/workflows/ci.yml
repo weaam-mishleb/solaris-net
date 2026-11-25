@@ -92,6 +92,9 @@ jobs:
       - name: Link report (range and delivery KPIs from the Gateway's USB log)
         run: python tools/tests/test_link_report.py
 
+      - name: Frame budget (bytes, airtime and uplink cost per day)
+        run: python tools/tests/test_frame_budget.py
+
       - name: MQTT v0.1 contract examples
         run: python contracts/validate_examples.py
 

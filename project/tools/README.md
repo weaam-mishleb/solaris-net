@@ -8,6 +8,8 @@ Python helpers that run on a PC.
 | `tests/test_proto_vectors.py` | Checks the Python codec against `firmware/test/vectors/frames.json` |
 | `kpi/link_report.py` | Delivery, RSSI/SNR, hops and latency per node, and the range KPI, from the Gateway board's USB log (spec 004) |
 | `tests/test_link_report.py` | Tests for `link_report.py` (stdlib only) |
+| `kpi/frame_budget.py` | Bytes, airtime and duty cycle per node per day, and the Gateway → HQ cost as JSON, binary and compressed batches (SCRUM-30, [analysis](../docs/analysis/2026-11-25-data-volume.md)) |
+| `tests/test_frame_budget.py` | Tests for `frame_budget.py`: layout, codec, airtime, the Edge schedule |
 
 ## Run
 
