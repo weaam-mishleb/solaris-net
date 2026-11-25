@@ -9,24 +9,28 @@ keeps every node message as permanent history in PostgreSQL. It also:
   topic, retries and ACKs). The field-test PDR comes from `tools/kpi/link_report.py` on the Gateway
   USB log; `report delivery` gives the **reporting rate at HQ** (LOCATION cycles received ÷ expected);
 - keeps an append-only, tamper-proof **audit trail**;
-- flags sudden voltage (and, after contract v0.2, latency) changes with a z-score on a sliding
-  window;
-- answers KPI questions with a small report CLI.
+- computes **mesh latency** (`gw_received_at − timestamp` on `battery` and `heartbeat` when
+  `timestamp_source` is `"node"`, contract v0.1 §5.5; `location_age_sec` on `location`) and flags
+  sudden voltage and latency changes with a z-score on a sliding window;
+- answers KPI questions with a small report CLI (`delivery`, `latency`, `stats`, `audit`, `tags`, `sensors`).
 
-It never publishes anything.
+`data-ingestor` itself never publishes anything; the companion service `data-kpi` (`kpi.py`)
+publishes the live network KPI snapshot as `datapublisher` (see below).
 
 ## Layout
 
 | Path | Role |
 |---|---|
-| `models/telemetry.py` | Pydantic v2 message models. Declared fields become columns; everything else goes to `extra_data` |
+| `models/telemetry.py` | Pydantic v2 message models (`battery`, `heartbeat`, `location`, `sensors`). Declared fields become columns; everything else goes to `extra_data` |
 | `analytics/stats.py` | NumPy statistics: window stats, p50/p95, min-max scaling, z-score anomaly rule |
+| `analytics/cycles.py` | Per-node LOCATION report-cycle slots (`location_cycles`) for `report delivery` and `data-kpi` |
 | `storage/base.py` | The `TelemetryRepository` interface and the dataclasses that cross it |
 | `storage/memory.py` | In-memory implementation (tests, decoupling proof) |
 | `storage/postgres.py` | PostgreSQL implementation (SQLAlchemy 2.0 Core, psycopg 3) |
-| `migrations/` | Alembic. `0001_initial` creates 4 tables and the immutability trigger |
+| `migrations/` | Alembic (`0001_initial` through `0005_tag_timestamp_source`): tables and immutability triggers |
 | `worker.py` | MQTT subscriber, message pipeline (`Handler`), sequence/clock/online logic, processing thread |
-| `report.py` | `python -m ingestor.report`: delivery, latency, stats, audit |
+| `report.py` | `python -m ingestor.report`: delivery, latency, stats, audit, tags, sensors |
+| `kpi.py` | `python -m ingestor.kpi` (`data-kpi`): periodic network KPI publisher on `solaris/data/network/stats` |
 | `config.py` | Settings and thresholds, and the only place that picks a storage back end |
 
 Dependencies point one way: `worker → models, analytics, storage.base`;
@@ -42,12 +46,26 @@ Dependencies point one way: `worker → models, analytics, storage.base`;
 3. Drop it silently if the same (node, type, timestamp, seq_num) is already stored. Retained
    messages are re-delivered on every reconnect.
 4. Build the typed model. Unknown fields (`rssi`, `temperature`, …) go to `extra_data`.
-5. First message of a node → `node_onboarded`.
-6. Classify `seq_num` against the node's last one: next, gap (→ seq gap row in `missing_data_events`
-   and an INFO `seq_gap` audit with `skipped_count`; not a loss), late/duplicate (stored, marked `"_ingest": {"duplicate": true}`), or
-   reset (0, or a jump of more than 1000 → `sequence_reset`).
-7. Score voltage (and latency) against the node's last 50 values; |z| > 2.5 → `anomaly`.
-8. Save record, audits, seq gap row and node state in **one transaction**.
+5. First message of a node → `node_onboarded`. Clock-source transitions (`timestamp_source`:
+   `"node"` ↔ `"gateway"`, absent means `"node"`) → `clock_unsynchronized` (warning) /
+   `clock_resynchronized` (info), once per change.
+6. Compute **mesh latency** (`gw_received_at − timestamp`, clamped ≥ 0) on `battery` and `heartbeat`
+   when `gw_received_at` is present and `timestamp_source` is `"node"` (contract v0.1 §5.5, D2); for
+   `location`, store that delta as `location_age_sec` and leave latency NULL. Store-and-forward
+   batches arriving minutes later keep their original `gw_received_at` and in-order `seq_num`, so
+   they cause no false gaps, duplicates or latency inflation (`received_at − gw_received_at` holds
+   the HQ arrival delay, counted by `late_count` above 90 s).
+7. Classify `seq_num` (`epoch × 65 536 + seq`, D3/A4) against the node's last one:
+   - `d == 1`: `next` (also across the `e:65 535 → (e+1):0` wrap);
+   - newer `epoch`: `sequence_reset` (`reason: reboot`, info, no gap);
+   - older `epoch`: `sequence_reset` (`reason: backward`, info);
+   - same `epoch`: `0` after higher → `sequence_reset` (`reason: zero`, info); `1 < d ≤ 1000` → seq
+     gap row in `missing_data_events` and an INFO `seq_gap` audit (`skipped_count`, `epoch`; not a
+     loss, contract #29); `d > 1000` → `sequence_reset` (`reason: forward_jump`, warning);
+     `−1000 ≤ d ≤ 0` → late/duplicate (stored with `"_ingest": {"duplicate": true}`);
+     `d < −1000` → `sequence_reset` (`reason: backward`, info).
+8. Score voltage and mesh latency against the node's last 50 values; |z| > 2.5 → `anomaly`.
+9. Save record (plus any `sensor_readings`), audits, seq gap row and node state in **one transaction**.
 
 Home Assistant's `solaris/ha/nodes/<id>/online` state gives `node_online`, `node_offline` or
 `node_removed`, only when it changes. Restarts are therefore silent.
@@ -76,6 +94,7 @@ docker compose -f docker/docker-compose.yml logs -f data-ingestor
 | `MQTT_HOST`, `MQTT_PORT`, `MQTT_USER`, `MQTT_PASS` | compose | broker connection (`observer`) |
 | `DATABASE_URL` | compose | `postgresql+psycopg://solaris:…@postgres:5432/solaris` |
 | `TEST_DATABASE_URL` | compose | throwaway `solaris_test` database for the tests |
+| `LOCATION_INTERVAL_S` | `.env` / compose | default `30` (field-test `edge_demo` interval; `60` with 4 nodes): expected LOCATION cycles |
 | `LOG_LEVEL` | `INGESTOR_LOG_LEVEL` in `.env` | default `INFO`: one line per rejected or anomalous message |
 
 Thresholds (window 50, minimum 10 samples, |z| > 2.5, reset jump 1000, buffer 10 000 messages)
@@ -92,7 +111,7 @@ R="docker compose -f docker/docker-compose.yml exec data-ingestor python -m inge
 $R delivery --since 2026-11-23T10:00Z [--until …] [--device sim-01] [--interval-s 30] [--format csv]
                    # per node: LOCATION msgs, cycles received / expected, reporting_rate,
                    # received, seq_skipped (not losses), uncountable; NOT the radio PDR
-$R latency  --since 2026-11-23T10:00Z            # needs contract v0.2 data
+$R latency  --since 2026-11-23T10:00Z            # mesh latency: count, mean, min, max, p50, p95
 $R stats    --device sim-01                      # the live window: mean, min, max, std, latest
 $R audit    --since 2026-11-23T10:00Z [--type seq_gap]
 $R tags     --since 2026-11-27T08:00Z [--tag 0000a1b2] [--device sm-1] [--latest] [--format csv]
@@ -133,9 +152,8 @@ docker compose -f docker/docker-compose.yml run --rm --no-deps --entrypoint "" d
   python -m pytest ingestor/tests -p no:cacheprovider
 ```
 
-Tests marked `xfail` are the latency and clock-source features. They wait for the contract v0.2
-sign-off (`../specs/003-data-management-service/contracts/mqtt-v0.2-amendment.md`). They are
-strict, so they fail the suite as soon as the feature lands, and the marker must then be removed.
+All latency and clock-source tests run unconditionally against contract v0.1 §5.5 (there are zero
+`xfail` markers).
 
 ## Adding a storage back end
 

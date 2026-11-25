@@ -42,7 +42,11 @@ from pathlib import Path
 import paho.mqtt.client as mqtt
 
 PROJECT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(PROJECT / "contracts"))
+SIM_DIR = Path(__file__).resolve().parent
+for _p in (PROJECT / "contracts", SIM_DIR):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
+from publish_fixture import EPOCH_SPAN, next_boot_epochs, save_epochs  # noqa: E402
 from validate_examples import TAG_TOPIC_TEMPLATE, TOPIC_TEMPLATE, load_schema, validate_message  # noqa: E402
 
 DEFAULT_LAT, DEFAULT_LON = 32.1054, 35.1742   # Ariel (same point as test_phase_b_dummy.py)
@@ -119,15 +123,27 @@ def layout(n: int, lat: float, lon: float, spread_m: float, rng: random.Random) 
 
 
 class Publisher:
-    def __init__(self, client: mqtt.Client):
-        self.client, self.schema, self.seq = client, load_schema(), {}
+    def __init__(self, client: mqtt.Client, epochs: dict[str, int] | None = None):
+        self.client, self.schema = client, load_schema()
+        self.epochs: dict[str, int] = dict(epochs or {})
+        self.seq: dict[str, int] = {}
         self.tag_last: dict[str, datetime] = {}
 
+    def _take_seq(self, device: str) -> int:
+        epoch = self.epochs.setdefault(device, 0)
+        s = self.seq.get(device, 0)
+        full = epoch * EPOCH_SPAN + s
+        s += 1
+        if s >= EPOCH_SPAN:
+            self.epochs[device] = epoch + 1
+            s = 0
+        self.seq[device] = s
+        return full
+
     def send(self, device: str, msg_type: str, **fields) -> None:
-        seq = self.seq.get(device, 0)
-        payload = {"device_id": device, "type": msg_type, "timestamp": now_iso(), "seq_num": seq, **fields}
+        seq_num = self._take_seq(device)
+        payload = {"device_id": device, "type": msg_type, "timestamp": now_iso(), "seq_num": seq_num, **fields}
         self._publish(TOPIC_TEMPLATE.format(device_id=device, type=msg_type), payload)
-        self.seq[device] = seq + 1
 
     def send_tag_frame(self, node: str, node_pos: tuple[float, float], tags: list[tuple[str, int, int]],
                        timestamp_source: str = "node") -> None:
@@ -138,7 +154,7 @@ class Publisher:
         that heard the tag earlier) is published with retain=False so the ingestor records all
         sightings without overwriting the retained newest one.
         """
-        seq = self.seq.get(node, 0)
+        seq_num = self._take_seq(node)
         now = datetime.now(timezone.utc)
         for tag_id, rssi, age_s in tags:
             heard = now - timedelta(seconds=age_s)
@@ -149,9 +165,8 @@ class Publisher:
                        "timestamp_source": timestamp_source,
                        "lat": node_pos[0], "lon": node_pos[1], "accuracy_m": accuracy_from_rssi(rssi),
                        "heard_by": node, "rssi": rssi, "via": [f"tag:{tag_id}", node, "gateway"],
-                       "hops": 1, "seq_num": seq, "gw_received_at": iso(now)}
+                       "hops": 1, "seq_num": seq_num, "gw_received_at": iso(now)}
             self._publish(TAG_TOPIC_TEMPLATE.format(tag_id=tag_id, type="location"), payload, retain=is_newer)
-        self.seq[node] = seq + 1
 
     def _publish(self, topic: str, payload: dict, retain: bool = True) -> None:
         errors = validate_message(topic, payload, True, self.schema)
@@ -224,7 +239,7 @@ def main() -> int:
             return 0
 
         rng = random.Random(args.seed)
-        pub = Publisher(client)
+        pub = Publisher(client, epochs=next_boot_epochs(devices))
         points = layout(args.nodes, args.lat, args.lon, args.spread, rng)
         print(f"{'node':8} {'lat':>10} {'lon':>10}  battery")
         for d, (lat, lon) in zip(devices, points):
@@ -286,6 +301,8 @@ def main() -> int:
     except KeyboardInterrupt:
         print()
     finally:
+        if not args.clear and "pub" in locals():
+            save_epochs(pub.epochs)
         client.loop_stop()
         client.disconnect()
     return 0
