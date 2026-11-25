@@ -7,7 +7,7 @@ reviewers named in each contract (constitution I).
 
 | Path | What it is |
 |---|---|
-| [`mqtt-v0.1.md`](mqtt-v0.1.md) | **The v0.1 MQTT contract.** Topics, the 3 node payloads, tag locations (`solaris/tags/<tag_id>/location`, §3.5), Home Assistant discovery, extensibility rules, broker users and sign-off. Start here |
+| [`mqtt-v0.1.md`](mqtt-v0.1.md) | **The v0.1 MQTT contract.** Topics, the 4 node payloads (incl. sensor readings `solaris/nodes/<device_id>/sensors`, §3.6), tag locations (`solaris/tags/<tag_id>/location`, §3.5), Home Assistant discovery, extensibility rules, broker users and sign-off. Start here |
 | `schemas/mqtt-v0.1.schema.json` | Machine-readable payload rules (JSON Schema 2020-12). It follows the document, and any difference is a bug |
 | `examples/v0.1/valid/*.json` | Example messages that MUST pass. These also serve as the Gateway mock (published by `simulator/publish_fixture.py`) |
 | `examples/v0.1/invalid/*.json` | Messages that MUST fail. Each breaks exactly one rule, named in `expect_error` |

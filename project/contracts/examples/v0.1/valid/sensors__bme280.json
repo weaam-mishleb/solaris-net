@@ -1,0 +1,32 @@
+{
+  "description": "Deployment build (edge): the BME280's three readings of one SENSOR_DATA frame, with gw_received_at.",
+  "topic": "solaris/nodes/sm-1/sensors",
+  "retain": true,
+  "payload": {
+    "device_id": "sm-1",
+    "type": "sensors",
+    "timestamp": "2026-11-29T09:30:00Z",
+    "seq_num": 65700,
+    "readings": [
+      {
+        "sensor_id": 1,
+        "name": "temperature",
+        "unit": "°C",
+        "value": 23.41
+      },
+      {
+        "sensor_id": 2,
+        "name": "humidity",
+        "unit": "%RH",
+        "value": 48.2
+      },
+      {
+        "sensor_id": 3,
+        "name": "pressure",
+        "unit": "hPa",
+        "value": 1009.87
+      }
+    ],
+    "gw_received_at": "2026-11-29T09:30:01.400Z"
+  }
+}

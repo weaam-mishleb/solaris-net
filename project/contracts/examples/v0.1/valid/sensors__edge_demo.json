@@ -1,0 +1,133 @@
+{
+  "description": "Field-demo build (edge_demo, PR #36): all 20 on-board readings of one frame (ids from edge/docs/field-demo.md).",
+  "topic": "solaris/nodes/sm-1/sensors",
+  "retain": true,
+  "payload": {
+    "device_id": "sm-1",
+    "type": "sensors",
+    "timestamp": "2026-11-29T09:30:00Z",
+    "seq_num": 65700,
+    "readings": [
+      {
+        "sensor_id": 1,
+        "name": "temperature",
+        "unit": "°C",
+        "value": 23.41
+      },
+      {
+        "sensor_id": 2,
+        "name": "humidity",
+        "unit": "%RH",
+        "value": 48.2
+      },
+      {
+        "sensor_id": 3,
+        "name": "pressure",
+        "unit": "hPa",
+        "value": 1009.87
+      },
+      {
+        "sensor_id": 4,
+        "name": "altitude",
+        "unit": "m",
+        "value": 28.5
+      },
+      {
+        "sensor_id": 10,
+        "name": "voltage",
+        "unit": "V",
+        "value": 3.912
+      },
+      {
+        "sensor_id": 11,
+        "name": "voltage",
+        "unit": "V",
+        "value": 5.02
+      },
+      {
+        "sensor_id": 12,
+        "name": "temperature",
+        "unit": "°C",
+        "value": 31.5
+      },
+      {
+        "sensor_id": 13,
+        "name": "temperature",
+        "unit": "°C",
+        "value": 41.0
+      },
+      {
+        "sensor_id": 20,
+        "name": "acceleration",
+        "unit": "g",
+        "value": 0.012
+      },
+      {
+        "sensor_id": 21,
+        "name": "acceleration",
+        "unit": "g",
+        "value": -0.004
+      },
+      {
+        "sensor_id": 22,
+        "name": "acceleration",
+        "unit": "g",
+        "value": 0.998
+      },
+      {
+        "sensor_id": 23,
+        "name": "angular_rate",
+        "unit": "deg/s",
+        "value": 0.3
+      },
+      {
+        "sensor_id": 24,
+        "name": "angular_rate",
+        "unit": "deg/s",
+        "value": -0.1
+      },
+      {
+        "sensor_id": 25,
+        "name": "angular_rate",
+        "unit": "deg/s",
+        "value": 0.0
+      },
+      {
+        "sensor_id": 26,
+        "name": "tilt",
+        "unit": "deg",
+        "value": 3.2
+      },
+      {
+        "sensor_id": 27,
+        "name": "temperature",
+        "unit": "°C",
+        "value": 29.8
+      },
+      {
+        "sensor_id": 30,
+        "name": "magnetic_field",
+        "unit": "µT",
+        "value": 21.4
+      },
+      {
+        "sensor_id": 31,
+        "name": "magnetic_field",
+        "unit": "µT",
+        "value": -3.9
+      },
+      {
+        "sensor_id": 32,
+        "name": "magnetic_field",
+        "unit": "µT",
+        "value": -38.2
+      },
+      {
+        "sensor_id": 33,
+        "name": "heading",
+        "unit": "deg",
+        "value": 79.6
+      }
+    ]
+  }
+}

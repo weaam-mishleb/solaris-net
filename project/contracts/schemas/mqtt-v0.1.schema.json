@@ -2,16 +2,17 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://solaris-net.local/contracts/mqtt-v0.1.schema.json",
   "title": "Solaris Net MQTT contract v0.1 - uplink payloads",
-  "description": "Payloads published on solaris/nodes/<device_id>/<type> (root oneOf) and on solaris/tags/<tag_id>/location ($defs/tag_location, chosen by topic family). Human-readable contract: contracts/mqtt-v0.1.md. Tolerant reader: unknown fields are allowed (additionalProperties true).",
+  "description": "Payloads published on solaris/nodes/<device_id>/<type> (root oneOf; battery, heartbeat, location, sensors) and on solaris/tags/<tag_id>/location ($defs/tag_location, chosen by topic family). Human-readable contract: contracts/mqtt-v0.1.md. Tolerant reader: unknown fields are allowed (additionalProperties true).",
   "type": "object",
   "required": ["type"],
   "properties": {
-    "type": { "enum": ["battery", "heartbeat", "location"] }
+    "type": { "enum": ["battery", "heartbeat", "location", "sensors"] }
   },
   "oneOf": [
     { "$ref": "#/$defs/battery" },
     { "$ref": "#/$defs/heartbeat" },
-    { "$ref": "#/$defs/location" }
+    { "$ref": "#/$defs/location" },
+    { "$ref": "#/$defs/sensors" }
   ],
   "$defs": {
     "base": {
@@ -95,6 +96,30 @@
         "type": { "const": "location" },
         "lat": { "type": "number", "minimum": -90, "maximum": 90, "description": "Decimal degrees, WGS-84." },
         "lon": { "type": "number", "minimum": -180, "maximum": 180, "description": "Decimal degrees, WGS-84." }
+      }
+    },
+    "sensors": {
+      "allOf": [{ "$ref": "#/$defs/base" }],
+      "required": ["readings"],
+      "properties": {
+        "type": { "const": "sensors" },
+        "readings": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "description": "One entry per SensorRecord of the SENSOR_DATA frame (contract section 3.6). sensor_id is unique within a message (checked by validate_examples.py).",
+          "items": {
+            "type": "object",
+            "required": ["sensor_id", "name", "unit", "value"],
+            "additionalProperties": true,
+            "properties": {
+              "sensor_id": { "type": "integer", "minimum": 0, "maximum": 255, "description": "The record's sensor_id: one sensor (or axis) on that node." },
+              "name": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$", "description": "Registry name of the sensor type (binary-protocol.md); type_<hex code> for a type the Gateway does not know." },
+              "unit": { "type": "string", "maxLength": 16, "description": "Registry unit of name; empty for a type_<hex> name." },
+              "value": { "type": ["number", "null"], "description": "Scaled value; null = failed reading (INT32_MIN in the frame)." }
+            }
+          }
+        }
       }
     },
     "tag_location": {
