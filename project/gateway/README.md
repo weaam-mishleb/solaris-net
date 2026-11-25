@@ -39,11 +39,14 @@ contract before `translate()` returns it, so the Gateway cannot publish what the
 | Frame | Published as | Notes |
 |---|---|---|
 | `HEARTBEAT` | `solaris/nodes/<id>/heartbeat` | |
-| `BATTERY_STATUS` | `solaris/nodes/<id>/battery` | `voltage` from the header's `battery_mv` / 1000; `percentage` from the body. Not published when `battery_mv` is 0 (not measured): 0 V would raise a false critical alert. |
+| `BATTERY_STATUS` | `solaris/nodes/<id>/battery` | `voltage` from the header's `battery_mv` / 1000; `percentage` from the body. Not published when `battery_mv` is 0 (not measured): 0 V would raise a false critical-battery alert |
+| `LOCATION` | `solaris/nodes/<id>/location` | `lat`/`lon` = `lat_e7`/`lon_e7` / 10⁷. `timestamp` = the **fix** time (node time − `fix_age_s`). Not published when `fix_age_s` = 65535 (stale) |
+| `TAG_REPORT` | `solaris/tags/<tag_id>/location`, **one per tag** | Placed at the hearing node's position. `timestamp` = node time − the tag's `age_s`; `heard_by`, BLE `rssi`, `via` = `[tag:<id>, <node>, gateway]`, `accuracy_m` from the BLE `rssi` (table `TAG_ACCURACY_M` in `translate.py`, to calibrate on the bench). Nothing published with no usable position or no tags. `publish.py` drops a sighting that is not newer than the one already published for that tag (contract §3.5) |
 | anything else | nothing | No v0.1 topic. `Translation.skipped` says why. |
 
-Every message gets `timestamp_source`, `gw_received_at` and `fw_ver`, plus `rssi`/`snr` when
-the caller knows them. When the node's `timestamp` is 0 or its `clock_unsynced` status bit is
+Every node message gets `timestamp_source`, `gw_received_at`, `fw_ver` and `seq_num`
+(= epoch × 65536 + seq), plus `rssi`/`snr` when the caller knows them. Tag messages get
+`timestamp_source`, `gw_received_at` and `seq_num`; their `rssi` is the tag's BLE signal. When the node's `timestamp` is 0 or its `clock_unsynced` status bit is
 set, `timestamp` is the Gateway receive time and `timestamp_source` is `"gateway"` (contract
 §5.5).
 
@@ -118,6 +121,7 @@ A live stream through the Gateway, until Ctrl+C (watch it with `tools/watch.py`)
 ```bash
 python gateway/tools/fake_nodes.py --publish                 # 3 nodes, a round every 5 s
 python gateway/tools/fake_nodes.py --publish --loss 0.1      # 10% of frames lost on the air
+python gateway/tools/fake_nodes.py --publish --tags 12       # + node positions and 12 tags, one walking
 python gateway/tools/fake_nodes.py --publish --gateway-sync-after 12
                        # Gateway clock unsynced for 12 s: frames wait, then go out with their real times
 ```

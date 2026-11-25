@@ -67,6 +67,26 @@ def test_lost_frames_leave_a_gap_in_seq():
     assert any(b - a > 1 for a, b in zip(seqs, seqs[1:])), "expected at least one gap"
 
 
+
+def test_map_mode_sends_positions_and_tags_that_all_pass_the_gateway():
+    times = iter(range(NOW, NOW + 10_000, 30))          # a round every 30 s
+    raw = frame_lines(make_nodes(3), 6, interval=0, battery_every=3, loss=0.0,
+                      rng=random.Random(1), clock=lambda: next(times), sleep=lambda _s: None, tags=12)
+    gateway_clock = ManualClock(datetime.now(timezone.utc))
+
+    def ticking(lines):                                 # the Gateway's clock moves on too
+        for line in lines:
+            gateway_clock.advance(1)
+            yield line
+
+    sent = []
+    stats = run(ticking(raw), sent.append, clock=gateway_clock, log=lambda _m: None)
+    assert stats.bad_frame == 0 and stats.contract == 0
+    topics = [m.topic for m in sent]
+    assert sum(t.endswith("/location") and t.startswith("solaris/nodes/") for t in topics) == 18
+    walker = [m.payload["heard_by"] for m in sent if m.payload.get("tag_id") == "7e57ff00"]
+    assert len(set(walker)) >= 2          # the walking tag is heard by more than one node
+
 if __name__ == "__main__":
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_")]
     failed = 0
