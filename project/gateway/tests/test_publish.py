@@ -21,7 +21,7 @@ from solaris_proto import encode  # noqa: E402
 VECTORS = json.loads((GATEWAY.parent / "firmware" / "test" / "vectors" / "frames.json")
                      .read_text())["vectors"]
 HEARTBEAT = next(v["hex"] for v in VECTORS if v.get("frame", {}).get("type") == "HEARTBEAT")
-SENSOR = next(v["hex"] for v in VECTORS if v.get("frame", {}).get("type") == "SENSOR_DATA")
+SENSOR = next(v["hex"] for v in VECTORS if v.get("frame", {}).get("type") == "NETWORK_STATUS")  # no v0.1 topic
 TRUNCATED = next(v["hex"] for v in VECTORS if v.get("error") == "truncated")
 
 RX = datetime(2026, 11, 23, 21, 0, 0, tzinfo=timezone.utc)

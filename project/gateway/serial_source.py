@@ -24,6 +24,7 @@ Usage (from project/), see publish.py:
 from __future__ import annotations
 
 import json
+import time
 from typing import Callable, Iterable, Iterator, TextIO
 
 from solaris_proto import ProtocolError, encode
@@ -47,6 +48,9 @@ def sink_to_frame_lines(raw: Iterable[str], log: Callable[[str], None] = print,
         except json.JSONDecodeError:
             continue                          # a line cut by a reset or a full buffer
         kind = event.get("event")
+        if kind == "time":
+            log(f"board clock set: unix {event.get('unix')} (its ACKs now give the nodes this time)")
+            continue
         if kind in ERROR_EVENTS:
             log(f"board: {text}")
             continue
@@ -63,8 +67,18 @@ def sink_to_frame_lines(raw: Iterable[str], log: Callable[[str], None] = print,
         yield " ".join(str(x) for x in (data.hex(), rssi, snr) if x is not None)
 
 
-def serial_lines(port: str, baud: int = BAUD) -> Iterator[str]:
-    """Lines from a serial port, until Ctrl+C. Needs pyserial (gateway/requirements.txt)."""
+def set_board_time(link, now: Callable[[], float] = time.time) -> None:
+    """Give the Gateway board the PC's time (the PC's clock is NTP-synced). The board puts it
+    in every ACK as gw_time, so the nodes set their clocks from it (contract section 5.5:
+    the network's clock comes from the receiving device, and only from a synced clock).
+    Without it the board's ACKs carry whatever its RTC holds, and nodes take a wrong time."""
+    link.write(f"time {int(now())}\n".encode("ascii"))
+    link.flush()
+
+
+def serial_lines(port: str, baud: int = BAUD, set_time: bool = True) -> Iterator[str]:
+    """Lines from a serial port, until Ctrl+C. Needs pyserial (gateway/requirements.txt).
+    set_time: first give the board the PC's time (set_board_time)."""
     try:
         import serial  # pyserial
     except ImportError:
@@ -76,6 +90,9 @@ def serial_lines(port: str, baud: int = BAUD) -> Iterator[str]:
                          "Is the board plugged in, and is no other program (e.g. a serial "
                          "monitor) using the port?")
     with link:
+        if set_time:
+            time.sleep(2)        # opening the port can restart the board: let it boot first
+            set_board_time(link)
         while True:
             raw = link.readline()             # b"" after the 1 s timeout: just read again
             if raw:
