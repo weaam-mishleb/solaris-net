@@ -42,7 +42,7 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 4294967295,
-          "description": "Reserved, optional. Message number = epoch * 65536 + seq (cold-boot counter, per-boot counter). seq wraps into epoch + 1 after 65535, so it rises by 1 per message; only a cold boot (not a deep-sleep wake-up) jumps (contract §5.5, Q2)."
+          "description": "Reserved, optional. Message number = epoch * 65536 + seq (cold-boot counter, per-boot counter). seq wraps into epoch + 1 after 65535 and only a cold boot (not a deep-sleep wake-up) jumps. seq advances on every radio transmission, including frames with no MQTT topic, retries and ACKs, so a gap is not a lost message (contract §5.5, Q2)."
         },
         "rssi": {
           "type": "integer",
