@@ -68,6 +68,12 @@ service.
      `areas/index.json`; the simulation is generated around a configured centre.
 8. **Operator view** (R17): `simulator/ha_tidy.py` removes test leftovers the supported way and
    sets the Field Console as default page and the operator sidebar (FR-064, FR-065).
+9. **Contract #29 and Gateway branches** (R18, 2026-11-26): seq gaps become INFO `seq_gap`
+   (migration 0003); `report delivery` shows LOCATION cycles received ÷ expected
+   (`ingestor/analytics/cycles.py`); the official field-test PDR is `tools/kpi/link_report.py`.
+   Sensor keys follow the binary list; field-test staleness 150 s.
+10. **OSM online, OSM data offline** (R19): Map = OSM tiles with Esri World Street Map fallback;
+    live Overpass area fetch in the browser (`console/osm-area.js`, IndexedDB `console/area-store.js`).
    - The unchanged simulator is a second panel, "Network design (simulated)".
 
 ## Technical Context
@@ -133,7 +139,7 @@ layer).
 | III. Single Source of Truth | One kind table, one reading catalogue, one discovery script, one notify script and one translation table, each in one place. The generator writes derived files; `--check` stops drift. Defaults stay only in `solaris_seed_defaults`. KPI topic name in `ingestor/config.py`. | PASS |
 | IV. Layer Ownership | All changes are in `ha/`, `ingestor/`, `simulator/`, `docker/`, `docs/` (Ron). `contracts/` changes go through the separate reviewed PR. | PASS |
 | V. Reproducible Environments | `PyYAML==6.0.4` exact; images unchanged. `MQTT_DATAPUBLISHER_PASSWORD` and the phone files in `notify_members/` come from example files and are git-ignored; the empty folder is committed so a fresh clone starts. | PASS |
-| VI. Observability & Integrity | Latency comes only from `gw_received_at` via the data service. The store & forward count is exposed. `data-kpi` logs each publish. No payload latency is used. | PASS |
+| VI. Observability & Integrity | Latency comes only from `gw_received_at` via the data service. The store & forward count is exposed. `data-kpi` logs each publish. No payload latency is used. 2026-11-26 (#29, R18): `seq_num` gaps are still detected and counted (INFO `seq_gap` audit, `seq_skipped` in `report delivery`), duplicates and late frames too; since the contract (§5.5, agreed by its reviewers) says a gap at HQ is not a lost message, missing frames are counted where every frame is seen, the Gateway USB log (`tools/kpi/link_report.py`). The constitution's wording "detect and count missing … messages" may deserve a PATCH clarification by the team; not changed here. | PASS |
 | VII. Simplicity | Two additions: the dashboard generator and the `data-kpi` process. Justified in Complexity Tracking. Every new top-level item has a README section. | PASS (justified) |
 | VIII. Measurable Outcomes | KPIs: Packet Delivery Ratio and mesh latency, shown live and identical to the reports (SC-002, V8). | PASS |
 | US9 Field Console | I: no new topic or field. III: one simulator copy (mounted), labels from the one translation table, offline rule from the registry, report intervals from the DeviceKind table (copied into the catalog by the generator). IV: everything under `ha/`, `simulator/`, `docs/`. V: Leaflet 1.9.4 and fonts 5.3.0 exact, with checksums (stored byte-exact, `-text`). VII: no per-node config; no site or demo name in code (test); the panel, the data-source split, the catalog and the scenario files are justified in Complexity Tracking. VIII: validation with screenshots (SC-013, SC-016). | PASS (justified) |
@@ -265,5 +271,7 @@ through the separate reviewed PR.
 | Data-source split of the console (view + HaSource + SimSource, one interface; R17) | Ron's decision 2026-11-25: one console for the live network and the simulation, any site (FR-061). Two real uses exist (VII: abstraction only with a second real use) | Two consoles would copy the view; keeping the simulator page only leaves demo names in code, needs internet and fits one site. |
 | Generated console catalog (`console/catalog.json` from `console.yaml` + package intervals) | FR-062: kinds, capabilities and sensors as data; intervals must keep their one source (III) | A hand-kept JSON would copy the intervals; reading the package YAML in the browser would need a YAML parser. |
 | Scenario files (`console/scenarios/*.json`) | FR-062: the full design and the 3-node field test on the same code; texts in both languages | Scenarios in code put demo names (AN-1, TRK-1, carriers) and texts into the modules (FR-062 forbids it). |
+| Live area fetch in the browser (`console/osm-area.js`) and its IndexedDB store (`console/area-store.js`) | FR-076: online with no area file, the operator still gets the site's fields; the fetched area survives a reload offline and can be saved as a file | Server-side fetch through HA needs a backend change; fetching on every load fails offline; only tiles gives no field shapes offline |
+| `ingestor/analytics/cycles.py` and migration `0003_seq_gap_audit` | FR-070, FR-071: after #29 the report needs a measure HQ can give (cycles by node timestamp) and a new INFO audit type the CHECK must allow | Keeping the seq-gap ratio is wrong after #29; reusing `sequence_gap` (a WARNING named as a loss) would keep the wrong meaning |
 | Separate `data-kpi` process | FR-009: its own broker identity with write access to one topic; ingest path unchanged | A worker thread would mix two broker identities in one process. Writing as `observer` breaks its read-only rule. |
 | Condition sweep in HA (minute loop) | Per-device duration alerts without per-device YAML | Per-entity triggers need per-node YAML (VII). Template binary sensors with `delay_on` need one per device. |

@@ -95,16 +95,20 @@ every sensor except the online binary sensor and device tracker.
 
 ## 5. Reading catalogue (static table, R7)
 
-Key → unit, HA device class, state class, section. Initial rows (from the proposal, adapted):
+Key → unit, HA device class, state class, section. The first six keys are the binary protocol's
+sensor list (spec 001 `binary-protocol.md`, codes 0x01–0x06; Weaam, SCRUM-19, FR-072); a value of
+`INT32_MIN` in the frame means the read failed and is carried as **null** (never a number). The
+other rows are proposals for contract v0.2 (no binary code yet):
 
 | Key | Unit | Device class | Section |
 |---|---|---|---|
-| `soil_moisture` | % | moisture | Soil |
-| `soil_temp` | °C | temperature | Soil |
-| `air_temp` | °C | temperature | Weather |
+| `temperature` | °C | temperature | Weather |
 | `humidity` | % | humidity | Weather |
 | `pressure` | hPa | atmospheric_pressure | Weather |
-| `light` | lx | illuminance | Weather |
+| `illuminance` | lx | illuminance | Weather |
+| `soil_moisture` | % | moisture | Soil |
+| `voltage` | V | voltage | Devices |
+| `soil_temp` (v0.2) | °C | temperature | Soil |
 | `wind_speed` | m/s | wind_speed | Weather |
 | `rain` | mm | precipitation | Weather |
 | `leaf_wetness` | % | – | Crop protection |
@@ -126,8 +130,9 @@ Schema: [contracts/kpi-topic.md](contracts/kpi-topic.md).
 |---|---|---|
 | `published_at` | ISO 8601 UTC string | publish time |
 | `window_start`, `window_end` | ISO 8601 UTC string | `[now − KPI_WINDOW_MIN, now)` |
-| `delivery_ratio_pct` | number 0–100 or null | null when no countable messages |
-| `received`, `missing` | integer ≥ 0 | totals behind the ratio |
+| `reporting_rate_pct` | number 0–100 or null | LOCATION cycles received ÷ expected (§7 `LocationCycles`, totals over nodes); null when nothing is expected. Not a radio PDR (FR-070, FR-071) |
+| `cycles_received`, `cycles_expected` | integer ≥ 0 | totals behind the rate |
+| `seq_gap_skipped` | integer ≥ 0 | `seq_num` values skipped in the window (INFO, not losses) |
 | `latency_p50_s`, `latency_p95_s` | number ≥ 0 or null | null when no latency values |
 | `latency_samples` | integer ≥ 0 | |
 | `store_forward_count` | integer ≥ 0 | `received_at − gw_received_at > KPI_LATE_THRESHOLD_S` |
@@ -135,12 +140,12 @@ Schema: [contracts/kpi-topic.md](contracts/kpi-topic.md).
 
 HA side: one sensor per numeric field with a fixed `expire_after: 120` s, i.e. two periods at the
 default 60 s (US1-AS3). Entity ids are `sensor.solaris_kpi_<field>` (e.g.
-`sensor.solaris_kpi_delivery_ratio_pct`, `sensor.solaris_kpi_latency_p95_s`); the Field Console
+`sensor.solaris_kpi_reporting_rate_pct`, `sensor.solaris_kpi_latency_p95_s`); the Field Console
 (§11) reads them by these ids. HA does not read `KPI_PERIOD_S`, so the period MUST stay ≤ 60 s; a longer
 period needs this value changed in the same change (one value per layer, constitution III). Plus:
 - `sensor.solaris_nodes_reporting` (template, FR-008): count of registry records with
   `offline == false`; attribute `known` = record count.
-- `binary_sensor.solaris_network_problem` (template, FR-010): on when delivery < setting, p95 >
+- `binary_sensor.solaris_network_problem` (template, FR-010): on when the reporting rate < setting, p95 >
   setting, or any `an` record has an active `an_link` condition; unavailable when KPIs are.
 
 ## 7. Repository addition (`ingestor/storage/base.py`, R6)
@@ -148,6 +153,21 @@ period needs this value changed in the same change (one value per layer, constit
 `late_count(since, until, threshold_s) -> int`: number of records in `[since, until)` on
 `received_at` with `gw_received_at` not null and `received_at − gw_received_at > threshold_s`.
 Implemented in both back ends, covered by the repository contract tests.
+
+**Seq gaps (contract #29, FR-070)**:
+
+| Entity.field | Rule |
+|---|---|
+| `AuditEvent.event_type` | adds `seq_gap` (severity `info`); `sequence_gap` stays allowed for stored history only, never written again. Migration `0003_seq_gap_audit` recreates the CHECK from every `AuditEvent` value |
+| `SeqGapEvent` (table `missing_data_events`, unchanged name and columns) | one row per gap: `device_id`, `detected_at`, `expected_seq`, `received_seq`, `missing_count` (= the number of `seq_num` values **skipped**, not lost), `audit_id` → the `seq_gap` audit, whose `details` hold `previous_seq`, `received_seq`, `skipped_count`, `seq_gap_id` |
+| `DeliveryCounts.missing` | read as "skipped": the sum of `missing_count`; reports call it `seq_skipped` |
+
+**Report cycles (FR-071, FR-074)**: `LocationCycles(device_id, location_msgs, cycles_received,
+cycles_expected, rate)` from `ingestor/analytics/cycles.py`. Slots are `interval_s` wide, counted
+from `since`; a node's expected slots run from the slot of its first LOCATION `timestamp` in
+`[since, until)` to the last slot before `until`; a slot with at least one LOCATION (by the node's
+`timestamp`, so held or burst frames land in their own slot) counts once; `rate` =
+`cycles_received / cycles_expected` (null when 0 expected).
 
 ## 8. Alert event (existing `solaris_alert`, extended types)
 
@@ -214,6 +234,16 @@ reports itself as a node; BLE tags heard by nodes are not nodes.
 | `places` | list of `{n, k, x, y}` | village names |
 | `attribution` | string | OSM ODbL notice, shown on the map |
 | `gateway` | `{lat, lon, label?}` | optional; the Gateway and HQ laptop position (spec 004: recorded on the day). Used only while this area is the one shown; else the panel's `config.gateway`; else no Gateway is drawn. |
+
+**Online layers and live areas** (FR-075, FR-076, 2026-11-26). Map: OSM standard tiles, else Esri
+World Street Map (two-tile check: different bytes and HTTP 200); Satellite: Esri World Imagery;
+each with `referrerPolicy` and an attribution. Live area: an area-file object built in the browser
+from Overpass (`console/osm-area.js`, same queries, classes and simplification as
+`fetch_osm_area.py`), stored in IndexedDB (`console/area-store.js`, database `solaris-console`,
+store `areas`, key = file name `live-<lat>-<lon>-<radius>.json`), listed with the index's entries
+for `pickArea`; "Save area for offline" downloads it. Profiles: `online_fallback: false` (field
+test) disables tiles and live fetch; `report_interval_s` (field test 60) sets node and tag staleness
+to 2.5 × that interval (FR-073).
 
 **Area index** `ha/www/solaris/areas/index.json`, rewritten by `fetch_area.py` (`--reindex` after
 hand edits): `{default, areas: [{file, name, center, radius_m, gateway?}]}`. The console shows the

@@ -367,3 +367,56 @@ Each entry gives the decision, why, and what else was considered. "HA" is Home A
 - **Alternatives**: keep the simulator page only (no offline, no other sites, demo names in code);
   a second console for the simulation (two copies of the view); the simulator's in-browser
   OpenStreetMap download (needs internet: replaced by site files and an offline crop).
+
+## R18. Delivery after contract #29, Gateway hold and outbox, sensor names (2026-11-26)
+
+**Decision**: a `seq_num` gap is an INFO `seq_gap` audit, kept with its row for analysis, never a
+loss. The field-test PDR is `tools/kpi/link_report.py` on the Gateway board's USB log; the data
+service reports the **reporting rate at HQ** instead: LOCATION cycles received ÷ expected at the
+report interval, counted by the node's timestamp (data-model §7).
+
+**Rationale**: since #29 (contract §5.5, Q2) a node's seq advances on every radio transmission
+(frames with no MQTT topic, retries, ACKs), so a gap at HQ does not mean a lost message; only the
+Gateway's log sees every frame. The reporting rate answers the question HQ can answer: did each
+node's position arrive once per cycle. Counting by the node's timestamp keeps late frames (the
+Gateway holds frames until its clock is synced, `feature/gateway-hold`) and bursts (outage buffer,
+`feature/gateway-outbox`) in their own cycle; both arrive in order per node, so they produce no
+`seq_gap`. A Gateway restart loses what it held (in memory): those show as `seq_gap`, correctly not
+as losses. `feature/gateway-seq-num` publishes `seq_num = epoch × 65 536 + seq`, as the ingestor
+already expects; `feature/gateway-serial` adds `--log`, the input of `link_report.py`.
+
+**Alternatives considered**: keep the PDR from gaps (wrong after #29); drop the delivery report
+(the team still needs the HQ view during the test); count by arrival time (a burst after an outage
+would fill one cycle and leave the others empty).
+
+**Proposed wording for the owners of other specs** (not edited here, folders outside Data & HA):
+- spec 003 (US2 "Missing messages are detected and counted", FR-013 to FR-016, SC-010): "A
+  `seq_num` gap is recorded as an INFO `seq_gap` for analysis and is not a lost message (contract
+  §5.5 after #29). Delivery for the field test is measured on the Gateway's USB log
+  (`tools/kpi/link_report.py`); the data service reports LOCATION cycles received ÷ expected."
+- spec 004, KPI table, "Node position delivery" (Ron): "Radio delivery per node and point:
+  `tools/kpi/link_report.py` on the Gateway USB log (official PDR). At HQ: LOCATION cycles received
+  ÷ expected at 60 s (`report delivery`)."
+
+**Sensor names** (Weaam, SCRUM-19): the binary list (`temperature`, `humidity`, `pressure`,
+`illuminance`, `soil_moisture`, `voltage`), `INT32_MIN` → null. **Tag ids** (Oshri, SCRUM-21):
+derived by the Gateway, iBeacon `major << 16 | minor`, Eddystone-UID last 4 bytes of the instance;
+no change on our side (8 hex digits). **Field-test interval** 60 s → stale after 150 s in the
+field-test profile.
+
+## R19. OpenStreetMap tiles online, area data offline (2026-11-26)
+
+**Decision**: Map = OSM standard tiles (`tile.openstreetmap.org`), Referer
+`strict-origin-when-cross-origin`, attribution "© OpenStreetMap contributors", tiles only for the
+current view; if the two-tile check fails (403 "Access blocked" or a placeholder), Esri World Street
+Map. Offline: Fields from area files; online with no matching area file: the area fetched live from
+Overpass in the browser (same queries and simplification as `fetch_area.py`), kept in IndexedDB,
+and offered as a file ("Save area for offline"). Field-test profile: no tiles, no fetch.
+
+**Rationale**: OSM's tile policy allows interactive use with a valid Referer and attribution, and
+forbids bulk download and prefetch; Overpass answers browsers (CORS). IndexedDB keeps a fetched area
+across reloads without a server write; a file can be committed to `ha/www/solaris/areas/`.
+
+**Alternatives considered**: CARTO (API key since 2026); Esri only (team prefers OSM); fetching
+areas through HA (needs a backend change, no gain over the browser).
+

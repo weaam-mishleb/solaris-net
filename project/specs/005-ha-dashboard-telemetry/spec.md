@@ -133,6 +133,36 @@ message payload. It does not change how they are measured.
   with online tiles if they load. The simulation is generated around a chosen centre (Gateway, HA
   home or a position) instead of one fixed site.
 
+### Session 2026-11-26 (contract #29, Jira SCRUM-33/19/21, Gateway branches, online map; Ron)
+
+- Q: How is delivery measured now that a `seq_num` gap is not a lost message (contract #29 on main,
+  SCRUM-33 a)? → A: The official field-test PDR comes from the Gateway board's USB log
+  (`tools/kpi/link_report.py` on `gateway/publish.py --log`), not from the data service. The data
+  service keeps every gap for analysis as an INFO `seq_gap` audit (never "missing" or "lost") and
+  its delivery report shows, per node, LOCATION report cycles received ÷ expected at the report
+  interval, labelled as the reporting rate at HQ.
+- Q: Topics for SENSOR_DATA, DEVICE_STATUS, NETWORK_STATUS (SCRUM-33 c)? → A: None before Monday
+  2026-11-30; they belong to contract v0.2 (US3, US5, US6 keep waiting). PR #26 (a revert of #21)
+  was not intended and is closed by Ron (SCRUM-33 b).
+- Q: Which sensor names (Weaam, SCRUM-19)? → A: The binary protocol's list: `temperature`,
+  `humidity`, `pressure`, `illuminance`, `soil_moisture`, `voltage` (not `air_temp`/`rh`).
+  `INT32_MIN` in a reading means the read failed: the value is null, never a number.
+- Q: Tag ids and the field-test interval (Oshri, SCRUM-21)? → A: The Gateway derives `tag_id`:
+  iBeacon `major << 16 | minor`, Eddystone-UID the last 4 bytes of the instance (8 hex digits, the
+  contract's form). Field-test nodes report every 60 s, so in the field-test profile a node or tag
+  is stale after 150 s (2.5 × 60 s).
+- Q: What do Yair's Gateway branches change for us (`feature/gateway-seq-num`, `gateway-hold`,
+  `gateway-outbox`, `gateway-serial`)? → A: Frames can arrive late (held until the Gateway's clock
+  is synced, then published with their real receive time) or in a burst after a broker outage,
+  always in order per node; a Gateway restart loses what it held (seq gaps, INFO). The data service
+  and the console accept both without false alarms and count report cycles by the node's own
+  timestamp, not by arrival.
+- Q: Which online map (decision 2026-11-26)? → A: OpenStreetMap's standard tiles, online only, with
+  Referer and attribution and no prefetch or bulk download (OSM tile policy); if they are refused,
+  Esri World Street Map. Offline stays the Fields layer from area files (OSM data), plus a live area
+  fetch from Overpass when online and no area file matches (kept in the browser, with "Save area for
+  offline"). The field-test profile requests no tile and fetches nothing.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 0 – Field test: nodes and tags on the map (Priority: P0, deadline Thu 2026-11-26)
@@ -170,7 +200,7 @@ tags` exports every sighting as CSV, and `--latest` gives one row per tag.
    invalid one with a `message_rejected` audit, like node messages.
 6. **Given** one node frame that carried 17 tags (17 tag messages with the same `seq_num`), **Then**
    that node's sequence tracking counts the frame once: the first message advances it, the other 16
-   count as duplicates with no warning audit, and the node's delivery ratio is not lowered.
+   count as frame repeats with no audit (no `seq_gap`), and the frame counts once for that node.
 7. **Given** a time window, **When** `python -m ingestor.report tags --since … [--latest]` runs,
    **Then** it prints every sighting (or the newest per tag) as a table or CSV with the columns
    needed for the detection and placement KPIs.
@@ -493,8 +523,8 @@ disconnect the laptop from the internet and reload: the page, map and fonts stil
   message after a reconnect, is skipped, as for node messages). Invalid messages get a
   `message_rejected` audit (spec 004 FR-010).
 - **FR-044**: The tag message's `seq_num` MUST feed the `heard_by` node's sequence tracking (feature
-  003 rules). Repeats of the same `seq_num` from one frame count as duplicates without a warning
-  audit; the first one counts as one received message in the node's delivery ratio.
+  003 rules). Repeats of the same `seq_num` from one frame count as frame repeats without an audit;
+  the first one counts as one received frame for `heard_by` (once per `heard_by`, contract §3.5).
 - **FR-045**: `python -m ingestor.report tags` MUST export tag sightings for a window (filters: tag,
   node; `--latest` = newest sighting per tag), as a table or CSV, for the tag detection and
   placement KPIs of spec 004.
@@ -669,11 +699,12 @@ reviewers' agreement, constitution I; who exactly is settled in task T067 of fea
   and nothing is loaded from a CDN or Google Fonts at run time. The base map is the "Fields" vector
   layer from an area file in `ha/www/solaris/areas/` (FR-067), generated before the test for the
   test site with `simulator/tools/fetch_area.py`; online tiles are optional layers that fall back
-  to Fields: Map = Esri World Street Map, Satellite = Esri World Imagery (public, no key; never
-  `tile.openstreetmap.org`, which blocks apps, nor CARTO, which needs an API key since 2026); every tile request sends the page origin as Referer
-  (`strict-origin-when-cross-origin`); a layer that answers with a placeholder for every tile
-  (CARTO without an API key) is hidden after one check; after 4 errors with no tile the console
-  shows Fields and a short note, never error tiles.
+  to Fields (FR-075): Map = OpenStreetMap's standard tiles, or Esri World Street Map when OSM
+  refuses; Satellite = Esri World Imagery (never CARTO, which needs an API key since 2026); every
+  tile request sends the page origin as Referer (`strict-origin-when-cross-origin`) and every layer
+  carries its attribution; a layer that refuses or answers with a placeholder for every tile is
+  replaced or hidden after one check; after 4 errors with no tile the console shows Fields and a
+  short note, never error tiles.
 - **FR-059**: Labels MUST come from the shared translation table (FR-026, keys `console.*`) in
   English and Hebrew, picked from the user's HA language; the layout reads right-to-left in Hebrew
   and the map is never mirrored.
@@ -727,6 +758,40 @@ reviewers' agreement, constitution I; who exactly is settled in task T067 of fea
   `gateway`, `home` or `lat,lon`; default the Gateway, else the centre, of the index's default
   area) using the area file containing that centre (none: the fixed layout runs on a plain
   background), not one fixed site.
+
+- **FR-070**: A `seq_num` gap MUST NOT be reported as a lost or missing message anywhere (contract
+  v0.1 §5.5 and Q2 after #29). The data service records it as an INFO `seq_gap` audit with the
+  previous and received `seq_num` and the number skipped, and keeps it (table
+  `missing_data_events`, documented as "seq gaps") for analysis. Wherever this spec says "delivery
+  ratio" for the live KPIs (US1, FR-005, FR-036, FR-055), it means the reporting rate of FR-071.
+- **FR-071**: `python -m ingestor.report delivery` MUST show, per node and window, LOCATION report
+  cycles received ÷ expected at the report interval (`--interval-s`, default 60 s, the field-test
+  interval): cycles are interval slots counted by the node's `timestamp` from the node's first
+  LOCATION in the window, each slot with at least one LOCATION counts once (late or burst frames
+  land in their own slot; repeats count once). The output names it "reporting rate at HQ" and
+  points to `tools/kpi/link_report.py` (Gateway USB log) as the official field-test PDR. It also
+  shows messages received, `seq_gap` totals (skipped, not lost) and uncountable messages.
+- **FR-072**: Sensor keys MUST follow the binary protocol's list (`temperature`, `humidity`,
+  `pressure`, `illuminance`, `soil_moisture`, `voltage`; spec 001 `binary-protocol.md`); a failed
+  reading (`INT32_MIN`) is null and never shown as a number. Keys outside the list (soil
+  temperature, leaf wetness, water level, collar and trap values) stay proposals for contract v0.2.
+- **FR-073**: The field-test profile MUST use the field test's report interval (60 s): a node or
+  tag is stale after 150 s (2.5 intervals) in the Field Console.
+- **FR-074**: Late frames (held by the Gateway until its clock is synced) and bursts (after a broker
+  outage) MUST be stored in arrival order without false alarms: no `seq_gap` for in-order frames,
+  latency from `gw_received_at` (FR-006), report cycles by the node's `timestamp` (FR-071), and the
+  console's log, KPIs and packet animation stay bounded (80 log rows, capped animations).
+- **FR-075**: The Map layer MUST be OpenStreetMap's standard tiles (`tile.openstreetmap.org`, max
+  zoom 19, "© OpenStreetMap contributors"), loaded only for the current view (no prefetch, no bulk
+  download); if a two-tile check fails (refused or placeholder), the console uses Esri World Street
+  Map instead and says which one is active (attribution and the Map button's tooltip). Default
+  base: Fields when an area matches the devices; otherwise Map, then Satellite, then a plain
+  background.
+- **FR-076**: When online, no area file matches the devices' centre and the profile allows it, the
+  console MUST fetch the area live from Overpass (the same queries, classes and simplification as
+  `fetch_area.py`), draw it, keep it in the browser (IndexedDB) for later offline use, and offer
+  "Save area for offline" (an area file to add to `ha/www/solaris/areas/` with
+  `fetch_area.py --reindex`). The field-test profile never fetches.
 
 ### Key Entities
 
@@ -782,8 +847,8 @@ reviewers' agreement, constitution I; who exactly is settled in task T067 of fea
   its own circle within 1 minute of its first message, at the position and with the `heard_by` of
   its newest message; no node pin is replaced by a tag.
 - **SC-011** (US0): For a simulated run, the ingestor stores exactly as many tag sightings as valid
-  tag messages were published (exact re-deliveries excepted), and each node's delivery ratio
-  counts each tag frame once.
+  tag messages were published (exact re-deliveries excepted), and each node counts each tag frame
+  once (frame repeats, no `seq_gap`).
 - **SC-012** (US0): The bench test of spec 004 (Fri 2026-11-27) is recorded in `docs/validation/`
   with setup, raw outputs and the tag detection and placement numbers from `report tags`
   (constitution VIII).
@@ -802,6 +867,13 @@ reviewers' agreement, constitution I; who exactly is settled in task T067 of fea
 - **SC-017**: After the tidy-up command on a used stack, HA has no test node, tag, retained test
   message or scratch dashboard, also after a restart; the default page is the Field Console and the
   sidebar shows only the operator set (FR-064).
+- **SC-019** (#29): A run with skipped `seq_num` values shows no "missing" or "lost" wording in any
+  report or audit; `report delivery` gives LOCATION cycles received ÷ expected per node that match a
+  hand count, and a burst of held frames with old timestamps counts in their own cycles.
+- **SC-020** (US9): In HA (light and dark), the Map layer shows OpenStreetMap tiles, or Esri World
+  Street Map when OSM refuses them, with the active provider named; with no area file and internet
+  the area is fetched live and survives a reload offline; the field-test profile makes no request
+  outside the HA host.
 - **SC-018** (US9): Fake nodes and tags around a location with no area file (Ariel) are all framed
   on opening; after `fetch_area.py --from-ha` the same console shows that site's fields under them;
   the framing rules (empty, one device, outlier, stale) and the area choice pass their unit tests.

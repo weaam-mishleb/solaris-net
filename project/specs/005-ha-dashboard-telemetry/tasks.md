@@ -405,6 +405,42 @@ the devices' centre; the simulation runs around any centre (spec FR-066 to FR-06
 
 ---
 
+## Phase 11b: 2026-11-26 inputs (contract #29, Jira SCRUM-33/19/21, Gateway branches, online map)
+
+**Goal**: delivery stops being computed from `seq_num` gaps (#29), the field-test leftovers are
+closed before the deadline, and the console's online map follows the OSM decision (spec Session
+2026-11-26, FR-070 to FR-076, SC-019, SC-020). Order: B, then US0 leftovers, then C.
+
+**Independent Test**: quickstart V32–V34; F6 again with the new delivery report.
+
+### B: seq gaps are not losses (contract #29), blocking the KPIs
+
+- [ ] T106 [P] Add `AuditEvent.SEQ_GAP = "seq_gap"` to `ingestor/storage/base.py` (keep `SEQUENCE_GAP` for stored history) and `ingestor/migrations/versions/0003_seq_gap_audit.py`, which recreates the `audit_logs.event_type` CHECK with every `AuditEvent` value (data-model.md §7 `AuditEvent.event_type`) (FR-070).
+- [ ] T107 In `ingestor/worker.py`, a gap becomes an INFO `seq_gap` audit with `previous_seq`, `received_seq`, `skipped_count`; the gap row is still stored (`missing_data_events`, documented as "seq gaps", data-model.md §7 `SeqGapEvent`); `memory.py`/`postgres.py` link it to the `seq_gap` audit (`details.seq_gap_id`); no "missing"/"lost" in any message text (FR-070).
+- [ ] T108 Create `ingestor/analytics/cycles.py` (`location_cycles(rows, since, until, interval_s)`, data-model.md §7 `LocationCycles`) and rewrite `report delivery` in `ingestor/report.py`: per node LOCATION messages, cycles received ÷ expected, rate, `seq_gap` skipped total, uncountable; `--interval-s` (config `LOCATION_INTERVAL_S`, default 60); the header names it the reporting rate at HQ and points to `tools/kpi/link_report.py` as the official field-test PDR (FR-071).
+- [ ] T109 [P] Tests on both back ends: `ingestor/tests/test_worker.py`, `test_sequence.py`, `test_tags.py` (one count per TAG_REPORT `seq_num` per `heard_by`), `test_repository_contract.py`, `test_report.py`, new `test_cycles.py` (late frames, burst after an outage with old timestamps, repeats, interval slots) and a migration check; `simulator/test_phase_b_dummy.py` cases for `seq_gap` and the new report (FR-070, FR-071, FR-074, SC-019).
+- [ ] T110 [P] Docs: `ingestor/README.md`; spec 005 `data-model.md §6/§7`, `contracts/kpi-topic.md` (reporting rate instead of a seq-gap ratio), research R18; notes in the US0 validation records and the bench runbook (official PDR = `link_report.py`); the console's KPI tile (`ha/www/solaris/console/ha-source.js`) reads `reporting_rate_pct`, `cycles_received`/`cycles_expected` and the translations follow (kpi-topic.md); proposed wording for spec 003 (US2, FR-013–FR-016, SC-010) and spec 004 (KPI "Node position delivery") in `research.md` R18 for their owners (those folders are not edited here).
+
+### US0 leftovers (deadline Thu 2026-11-26)
+
+- [ ] T111 [US0] #24 is merged: copy the tag lines of `docker/mosquitto/config/acl.proposed` into the default `acl` (T073's step for tags) and switch `docker/.env.example` back to `MOSQUITTO_ACL=acl`.
+- [ ] T112 [P] [US0] Field-test profile: `report_interval_s: 60` in `ha/www/solaris/console/profiles/field-test.json`; HaSource uses it for node and tag staleness (150 s) when set (FR-073).
+- [ ] T113 [P] [US0] Sensor keys follow the binary list (FR-072): `ha/dashboards/console.yaml` (`air_temp` → `temperature`, `rh` → `humidity`, `illuminance` in lx, `voltage`), the console translations, `data-model.md §5` (with `INT32_MIN` → null and the v0.2 proposals marked); regenerate the catalog.
+- [ ] T114 [P] [US0] Gateway hold/outbox: an ingestor test for a held batch and an outage burst in order (no `seq_gap`, latency from `gw_received_at`, cycles by timestamp); the console log cap and packet cap checked; findings in research R18 (FR-074).
+- [ ] T115 [US0] Quickstart "before leaving": set the field-test profile, the area file, and the HA interval helper of the field-test kind to 1 min; bench runbook KPI rows (`link_report.py` for PDR and range, `report delivery` for the reporting rate).
+
+### C: OpenStreetMap online, OSM data offline
+
+- [ ] T116 [US9] Map layer: OSM standard tiles (`tile.openstreetmap.org`, max zoom 19, "© OpenStreetMap contributors", `referrerPolicy`), Esri World Street Map as the fallback when the two-tile check fails; the active provider named in the Map button's tooltip; default base Fields → Map → Satellite → plain; no prefetch (FR-075).
+- [ ] T117 [US9] Live area fetch: `ha/www/solaris/console/osm-area.js` (the Overpass queries, classes and simplification of `fetch_osm_area.py`, in JS) and `console/area-store.js` (IndexedDB); fetched when online, no area file matches and the profile allows it; drawn as Fields; "Save area for offline" downloads the area file; the field-test profile never fetches (FR-076).
+- [ ] T118 [P] [US9] Tests: every tile layer has `referrerPolicy` and an attribution (replaces the test that forbade OSM); `osm-area.js` conversion matches `fetch_osm_area.convert` on the same fixture (Node); profile rules (SC-020).
+- [ ] T119 [US9] Validation in HA (light and dark; Ariel and a spot with no area file; field-test profile): which Map provider is active, live fetch and reload offline, 0 outside requests in the field-test profile; `docs/validation/2026-11-26-console-osm.md`; quickstart V32–V34 (SC-020).
+
+**Checkpoint**: V32–V34 and F6 pass; ingestor tests on both back ends, `ha/tests`, the dummy demo
+and `validate_examples.py` pass.
+
+---
+
 ## Dependencies & Execution Order
 
 - **US0 (T001–T019)**: first, independent of every other phase. T001 → T002–T005 → T006 (PR ready
@@ -432,6 +468,8 @@ the devices' centre; the simulation runs around any centre (spec FR-066 to FR-06
   once T050 exists; until then they show "–".
 - **US9 generalized (T084–T090)**: after T078. T084 → T085; T086, T087, T088 in parallel with T085;
   T089 after T086–T088; T090 last. Built early with T074–T083 (Ron, 2026-11-24/25).
+- **2026-11-26 inputs (T106–T119)**: B first (T106 → T107 → T108 → T109, T110 in parallel), then the
+  US0 leftovers (T111–T115, before the deadline), then C (T116 → T117 → T118 → T119).
 - **US9 device map (T095–T105)**: after T090. T095, T096, T100 in parallel → T097 → T098, T099 →
   T101 → T102 → T103 → T104 → T105.
 - **Operator view (T091–T093)**: after T080 (the Field Console panel it makes the default page).
