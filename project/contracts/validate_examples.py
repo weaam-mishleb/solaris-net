@@ -5,7 +5,7 @@ Usage (from project/):
     python contracts/validate_examples.py --strict   # also WARN on fields the schema does not define
 
 Rules (contracts/mqtt-v0.1.md):
-  * two topic families: solaris/nodes/<device_id>/<type> (sections 2-3.3) and
+  * two topic families: solaris/nodes/<device_id>/<type> (sections 2-3.3, 3.6) and
     solaris/tags/<tag_id>/location (section 3.5); the topic decides which schema applies;
   * every file in examples/v0.1/valid/ MUST pass;
   * every file in examples/v0.1/invalid/ MUST fail, and an error MUST name its "expect_error";
@@ -34,7 +34,15 @@ CONTRACT_DOC = CONTRACT_DIR / "mqtt-v0.1.md"
 
 TOPIC_RE = re.compile(r"^solaris/nodes/(?P<device_id>[^/]+)/(?P<type>[^/]+)$")
 TOPIC_TEMPLATE = "solaris/nodes/{device_id}/{type}"
-V01_TYPES = ("battery", "heartbeat", "location")
+V01_TYPES = ("battery", "heartbeat", "location", "sensors")
+# Sensor readings (section 3.6): registry name -> unit (binary-protocol.md, sensor type registry).
+# A type the Gateway does not know is published as type_<hex code> with an empty unit.
+SENSOR_UNITS = {
+    "temperature": "°C", "humidity": "%RH", "pressure": "hPa", "illuminance": "lx", "soil_moisture": "%",
+    "voltage": "V", "altitude": "m", "acceleration": "g", "angular_rate": "deg/s", "magnetic_field": "µT",
+    "heading": "deg", "tilt": "deg",
+}
+UNKNOWN_SENSOR_RE = re.compile(r"^type_[0-9a-f]{2}$")
 # Tag locations (section 3.5): a second topic family; payloads use $defs/tag_location.
 TAG_TOPIC_RE = re.compile(r"^solaris/tags/(?P<tag_id>[^/]+)/(?P<type>[^/]+)$")
 TAG_TOPIC_TEMPLATE = "solaris/tags/{tag_id}/{type}"
@@ -127,12 +135,39 @@ def validate_message(topic: str, payload, retain: bool = True, root: dict | None
     else:
         errors += _schema_errors(root, msg_type, payload)
 
+    if msg_type == "sensors":
+        errors += _sensor_rules(payload)
     if m:
         if payload.get("device_id") != m.group("device_id"):
             errors.append(("device_id", f"payload device_id {payload.get('device_id')!r} != topic "
                                         f"device_id {m.group('device_id')!r}"))
         if msg_type in V01_TYPES and msg_type != m.group("type"):
             errors.append(("type", f"payload type {msg_type!r} != topic type {m.group('type')!r}"))
+    return errors
+
+
+def _sensor_rules(payload: dict) -> list[tuple[str, str]]:
+    """Section 3.6 rules JSON Schema cannot express: unique sensor_id, registry names and units."""
+    errors: list[tuple[str, str]] = []
+    readings = payload.get("readings")
+    if not isinstance(readings, list):
+        return errors
+    seen: set = set()
+    for i, r in enumerate(readings):
+        if not isinstance(r, dict):
+            continue
+        sid, name, unit = r.get("sensor_id"), r.get("name"), r.get("unit")
+        if isinstance(sid, int):
+            if sid in seen:
+                errors.append(("readings", f"sensor_id {sid} appears twice in one message"))
+            seen.add(sid)
+        if isinstance(name, str) and isinstance(unit, str):
+            if name in SENSOR_UNITS and unit != SENSOR_UNITS[name]:
+                errors.append((f"readings.{i}.unit", f"unit {unit!r} is not the registry unit of {name!r} ({SENSOR_UNITS[name]!r})"))
+            elif name not in SENSOR_UNITS and not UNKNOWN_SENSOR_RE.match(name):
+                errors.append((f"readings.{i}.name", f"name {name!r} is not in the sensor registry and not type_<hex>"))
+            elif UNKNOWN_SENSOR_RE.match(name) and unit != "":
+                errors.append((f"readings.{i}.unit", f"a {name} reading has no registry unit: unit must be empty"))
     return errors
 
 

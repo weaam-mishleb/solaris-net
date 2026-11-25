@@ -1,0 +1,20 @@
+{
+  "description": "sensor_id is one byte, 0-255.",
+  "topic": "solaris/nodes/sm-1/sensors",
+  "retain": true,
+  "payload": {
+    "device_id": "sm-1",
+    "type": "sensors",
+    "timestamp": "2026-11-29T09:30:00Z",
+    "seq_num": 65700,
+    "readings": [
+      {
+        "sensor_id": 256,
+        "name": "temperature",
+        "unit": "°C",
+        "value": 23.4
+      }
+    ]
+  },
+  "expect_error": "readings.0.sensor_id"
+}
