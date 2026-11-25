@@ -134,8 +134,9 @@ In the scenarios below, `e:n` means boot counter *e* and per-boot counter *n*, i
    (e.g. 5:9), **Then** it is a counter reset with reason "backward": an audit entry, a new
    baseline, no gap and no duplicate marker.
 7. **Given** a time window and a node, **When** the KPI owner asks for the delivery figures,
-   **Then** the service reports messages received, messages missing and the delivery ratio,
-   received ÷ (received + missing), for that node and window.
+   **Then** the service reports LOCATION report cycles received ÷ expected (the reporting rate at
+   HQ, specs/005 FR-071), messages received, `seq_num` values skipped (not losses, contract #29) and
+   not-countable messages; the official field-test PDR comes from `tools/kpi/link_report.py`.
 
 ---
 
@@ -416,9 +417,10 @@ pass. The message-handling code imports no storage-specific code.
 - **FR-017**: Replayed retained messages (identical node, type, timestamp and sequence number to
   a stored record) MUST NOT be stored again, and MUST NOT affect gap, duplicate, clock or anomaly
   logic.
-- **FR-018**: The data service MUST provide, for a chosen node (or all nodes) and time window, the
-  messages received, messages missing and the delivery ratio. Messages without a sequence number
-  MUST be reported separately as not countable.
+- **FR-018**: The data service MUST provide, for a chosen node (or all nodes) and time window,
+  LOCATION report cycles received ÷ expected (reporting rate at HQ, specs/005 FR-071), messages
+  received and `seq_num` values skipped (not lost messages, contract #29). Messages without a
+  sequence number MUST be reported separately as not countable.
 
 **Audit trail**
 
@@ -516,9 +518,9 @@ reviewers named in the contract header, constitution I)
   downloaded).
 - **SC-002**: In a test run of 1 000 valid messages from 10 simulated nodes, 100 % are stored
   exactly once, each within 2 seconds of arrival.
-- **SC-003**: In a continuous run with a 10 % skip rate, the total missing count the service
-  reports equals the number of messages the publisher reports as skipped, exactly, for every
-  node.
+- **SC-003**: In a continuous run with a 10 % skip rate, the total skipped `seq_num` count the
+  service records (`seq_skipped` / `missing_data_events`) equals the number of messages the publisher
+  reports as skipped, exactly, for every node.
 - **SC-004**: For messages with known times, every stored latency and location age equals the
   expected value within 1 ms. Zero `location` records have a latency value.
 - **SC-005**: After 3 restarts of the data service during a continuous run, there are zero
@@ -541,7 +543,8 @@ reviewers named in the contract header, constitution I)
   gap, every latency equals its mesh latency (within 1 ms), and no offline alert or "node offline"
   entry is produced.
 - **SC-012**: In a run with simulated reboots, every reboot produces exactly one "sequence reset"
-  (reason "reboot") and the missing count equals the messages the publisher skipped within boots.
+  (reason "reboot") and the skipped `seq_num` count equals the messages the publisher skipped within
+  boots.
 
 ## Assumptions
 

@@ -1,4 +1,4 @@
-# Status: Ron's layer (Data & Home Assistant), updated 2026-11-27 (US11 node sensors done locally; contract branch pushed)
+# Status: Ron's layer (Data & Home Assistant), updated 2026-11-25 night
 
 Handoff note so a new session starts with the same context. Read this first, then the files it
 links. Paths are relative to `project/` unless they start with `../`.
@@ -7,12 +7,23 @@ links. Paths are relative to `project/` unless they start with `../`.
 
 | | |
 |---|---|
-| Git | `origin/main` = `3ca8790`. Branch **`005-ha-dashboard-telemetry`**: 47 local commits on it, **not pushed**, no PR yet. Branch **`contract/mqtt-v0.1-sensors`** (worktree `../../solaris-contract-sensors`): `c209571`, **pushed**, PR to open from https://github.com/weaam-mishleb/solaris-net/pull/new/contract/mqtt-v0.1-sensors with body `docs/pr/contract-sensors-pr-body.md` (local only) |
-| Contract files in 005 | `contracts/` in the 005 working tree are **uncommitted copies** of the sensors branch (needed by the tests and HA validation). Never commit them in 005; after the contract PR merges, rebase and they come from `main` |
-| Constitution | v2.0.2 (`.specify/memory/constitution.md`): `ingestor/` is Ron's folder |
-| Spec Kit feature | **`specs/005-ha-dashboard-telemetry/`** (`.specify/feature.json` points at it). US0 (field test) done on the simulator; US9 Field Console, operator view and the device-driven map done (T074–T105) |
-| Field test (spec 004, Yair, PR #23 merged) | bench test Fri 27, field test Sat/Sun, results Mon 30 |
-| Contracts | #24 (tag topic §3.5) and #29 (§5.5/Q2: a `seq_num` gap is **not** a lost message; delivery from the Gateway USB log, `tools/kpi/link_report.py`) are in `main`; the ingestor follows #29 (INFO `seq_gap`, migration 0003). §3.6 `sensors`: branch `contract/mqtt-v0.1-sensors`, in review |
+| Git | `origin/main` = `3a80cc1` (after #38). Branch **`005-ha-dashboard-telemetry`**: local commits only, **not pushed**, no PR yet; backup `backup/005-2026-11-25-night`. Branch **`contract/mqtt-v0.1-sensors`** (worktree `../../solaris-contract-sensors`): `4711527`, **pushed**, ready for Ron to open PR from https://github.com/weaam-mishleb/solaris-net/compare/main...contract/mqtt-v0.1-sensors?expand=1 with body `docs/pr/contract-sensors-pr-body.md`. Branch **`contract/mqtt-v0.1-common-fields`**: `ebab101`, **local only (not pushed)**, body `docs/pr/contract-common-fields-pr-body.md` (T035/T036) |
+| Contract files in 005 | `contracts/` in the 005 working tree are **uncommitted copies** of `contract/mqtt-v0.1-sensors` (`4711527`, needed by the tests and HA validation). Never commit them in 005; after the contract PR merges, rebase and they come from `main` |
+| Constitution | **v2.0.3** (`.specify/memory/constitution.md`, T067 / I2): `ingestor/` is Ron's folder; MQTT contract row points at `contracts/mqtt-v0.1.md` with the rule in force ("every listed contract reviewer approves") |
+| Spec Kit feature | **`specs/005-ha-dashboard-telemetry/`** (`.specify/feature.json` points at it). US0 (field test, incl. #24 `timestamp_source`, `retain=false` older sightings, `tag_id = major << 16 \| minor`), US9 Field Console (`?v=13`, OSM online + Esri fallback, Overpass IndexedDB offline), US11 node sensors (`edge_demo` 20 readings + sparklines) all done and validated on the stack |
+| Spec 003 (Phase B) | 83/84 tasks done (`T057`, `T067`, `T074`–`T084` finished and validated in `docs/validation/2026-11-25-phase-b-revision.md`; `T035`/`T036` prepared locally on `contract/mqtt-v0.1-common-fields`; only `T040` waits for `T035` to merge) |
+| Field test (spec 004, Yair, PR #23 merged) | bench test Fri 27 (`docs/validation/2026-11-27-field-test-bench.md`), demo Sun 29, results Mon 30 |
+| Contracts | #21 (`seq_num = epoch × 65536 + seq`, clock sync & hold), #24 (tag topic §3.5 incl. `timestamp_source`), #29 (a `seq_num` gap is **not** a lost message; delivery from `tools/kpi/link_report.py`), #36/`#38` (`edge_demo` 30 s + `0x80`–`0x85` sensor units) are in `main`. §3.6 `sensors`: `contract/mqtt-v0.1-sensors` (`4711527`), pushed for review |
+
+## 2026-11-25 night: contract nits pushed, #24 tag leftovers, 30 s config, spec 003 Phase 11 & B4/B7/B10/B13/B14, constitution v2.0.3, T035/T036 branch
+
+- **`contract/mqtt-v0.1-sensors` (`4711527`, pushed)**: ordered Q6 before Q7, marked Q6 answered (`#24` merged 2026-11-25, Yair, Weaam), fixed Amended date to `2026-11-25`, updated `docs/pr/contract-sensors-pr-body.md`. `validate_examples.py`: 18 valid, 25 invalid, 5 doc examples → OK.
+- **Tags against #24 (T129)**: migration `0005_tag_timestamp_source` (applied on stack), `TagSighting.timestamp_source` on both repositories, clock-source tracking on `heard_by`, `report tags` `timestamp_source` column, HA `solaris_tag_ingest` full §3.5 validation + `timestamp_source` attribute + newest-timestamp guard when older sightings arrive with `retain=false`, Field Console `?v=13`, and `simulator/map_demo.py` `ibeacon_tag_id` (`major << 16 | minor`, `--tag-major`) + `retain=false` older sightings. Verified live on the stack (3 nodes, 12 tags, 1 walking tag, unretained older sighting, 20 `edge_demo` sensors per node).
+- **Report interval 30 s everywhere (T130)**: `LOCATION_INTERVAL_S=30` wired into `ingestor/config.py`, `docker/docker-compose.yml` (`data-ingestor` and `data-kpi`) and `docker/.env.example`; `field-test.json` `report_interval_s: 30` (stale = 75 s = 2.5 intervals).
+- **Spec 003 open tasks (`T057`, `T074`–`T084`)**: `publish_fixture.py --loop` adds simulated mesh latency + `--gateway-clock-rate`, boot-counter numbering (`epoch × 65536 + seq`, wrap, `simulator/.sim-state.json`), `--reboot-rate` (with end-of-boot boundary protection), and `--forward-nodes`/`--forward-delay` store & forward; `map_demo.py` and `test_phase_b_dummy.py` (`34/34` PASS) updated; `B4`, `B7`, `B10`, `B13` (600.05 s hold, 0 duplicates/gaps/offline alerts) and `B14` (exact per-node reboot and skip match) recorded in `docs/validation/2026-11-25-phase-b-revision.md`. Open questions recorded in specs 003 and 005 (`T084`).
+- **Constitution `v2.0.3` (`T067` / `I2`)**: contract table points to `contracts/mqtt-v0.1.md` and states that every listed contract reviewer approves.
+- **Prepared locally (not pushed)**: `contract/mqtt-v0.1-common-fields` (`ebab101` from `origin/main`) with `validate_common_fields` + self-check (`T035`) and `location__fix_age.json` (`T036`), PR body in `docs/pr/contract-common-fields-pr-body.md`.
+- **Tests, tidy & analysis**: `validate_examples.py` OK (18 valid, 25 invalid, 5 doc examples; `contract/mqtt-v0.1-common-fields` 14 valid, 16 invalid, 4 doc examples + self-check OK); ingestor in stack `212 passed, 1 skipped` (both back ends); dummy demo `34/34` PASS; `ha/tests` `69 passed` + `build.py --check` OK; host suite `272 passed, 39 skipped`; `/speckit-analyze` 0 critical, 0 high; HA tidied (0 test nodes, 0 test tags, 0 retained test topics).
 
 ## 2026-11-27: node sensors for Sunday's demo (US11, T121–T128, deadline Sat 28)
 

@@ -97,7 +97,9 @@ service.
   sha256 in `ha/www/solaris/vendor/MANIFEST.sha256`.
 
 **Storage**:
-- PostgreSQL (feature 003): unchanged schema; one new read method, `late_count`.
+- PostgreSQL (feature 003): migrations `0002_tag_sightings` and `0005_tag_timestamp_source` (US0,
+  `data-model.md §10`), `0003_seq_gap_audit` (#29, `§7`), `0004_sensor_readings` (US11, `§12`),
+  and repository read methods `tag_sightings`, `sensor_readings`, `late_count`.
 - HA state: helpers and the registry attributes. HA's recorder must keep at least 7 days
   (`purge_keep_days: 10`, the HA default, stated explicitly; FR-022).
 
@@ -138,7 +140,7 @@ layer).
 | Principle | Check | Result |
 |---|---|---|
 | I. Contracts First (US0) | The tag topic is used only after the tags contract PR is merged by all reviewers; until then on a dev broker with `acl.proposed`. Its own PR, separate from PR #21. | PASS |
-| I. Contracts First | The new topics, types and fields (FR-030–FR-037) are proposals only and are not used until all reviewers agree in a contracts PR. HA subscribes only to v0.1 topics. Reviewer set: open item I2 (feature 003 T067). | PASS |
+| I. Contracts First | The new topics, types and fields (FR-030–FR-037) are proposals only and are not used until all reviewers agree in a contracts PR. HA subscribes only to v0.1 topics. Reviewer set: resolved in constitution v2.0.3 (feature 003 T067 / I2: every listed contract reviewer approves `contracts/mqtt-v0.1.md`). | PASS |
 | II. Work Against Mocks | Fixture publisher `--kinds`. `publish_extended.py` for the proposed types on a dev ACL. `data-kpi` runs against the in-memory repository in tests. | PASS |
 | III. Single Source of Truth | One kind table, one reading catalogue, one discovery script, one notify script and one translation table, each in one place. The generator writes derived files; `--check` stops drift. Defaults stay only in `solaris_seed_defaults`. KPI topic name in `ingestor/config.py`. | PASS |
 | IV. Layer Ownership | All changes are in `ha/`, `ingestor/`, `simulator/`, `docker/`, `docs/` (Ron). `contracts/` changes go through the separate reviewed PR. | PASS |

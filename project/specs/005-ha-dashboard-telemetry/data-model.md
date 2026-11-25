@@ -2,8 +2,9 @@
 
 **Date**: 2026-11-24 · **Spec**: [spec.md](spec.md) · **Research**: [research.md](research.md)
 
-No database change except one read method (§7). Everything else is HA state (helpers, the node
-registry attributes, discovered entities) and MQTT messages.
+Database additions: `tag_sightings` (§10, migrations `0002` and `0005`), `0003_seq_gap_audit` (§7),
+`sensor_readings` (§12, migration `0004`), plus repository read method `late_count` (§7). Everything
+else is HA state (helpers, registry attributes, discovered entities) and MQTT messages.
 
 ## 1. DeviceKind (static table in `ha/packages/solaris.yaml`, R1)
 
@@ -292,7 +293,8 @@ the group of the point nearest the median. Ring = farthest framed position + max
 at least 300 m. One position: centred at zoom 16. No position: the Gateway, else HA's home
 (`hass.config`), else the simulation's centre. The map refits while auto-fit is on and a position
 not framed before appears; a pan or zoom by the operator turns auto-fit off; *Fit to devices* turns
-it on and refits. `stale`: HaSource = node status not ok, tag older than 2.5 × 15 min; SimSource =
+it on and refits. `stale`: HaSource = node status not ok, tag older than 2.5 × the profile's
+`report_interval_s` when set (75 s in `field-test`), else 2.5 × 15 min; SimSource =
 node stale by the simulator's rule.
 
 **Data sources** (FR-061). The view (`field-console.js`) draws whatever its source returns; the
