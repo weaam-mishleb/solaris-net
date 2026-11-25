@@ -15,11 +15,11 @@
 #   coverage  draw the access-band coverage circle in the simulation (repeaters; default true)
 #   sensors   readings a node of this kind reports (simulation; keys of `sensors` below)
 kinds:
-  sm: { shape: node, sensors: [soil_moisture, soil_temp, air_temp, rh] }
-  wx: { shape: node, sensors: [air_temp, rh, pressure, illuminance] }
-  tr: { shape: node, sensors: [insects, air_temp] }
-  lw: { shape: node, sensors: [leaf_wetness, air_temp, rh] }
-  wl: { shape: node, sensors: [water_level, air_temp] }
+  sm: { shape: node, sensors: [soil_moisture, soil_temp, temperature, humidity] }
+  wx: { shape: node, sensors: [temperature, humidity, pressure, illuminance] }
+  tr: { shape: node, sensors: [insects, temperature] }
+  lw: { shape: node, sensors: [leaf_wetness, temperature, humidity] }
+  wl: { shape: node, sensors: [water_level, temperature] }
   cow: { shape: mobile, mobile: true, sensors: [activity, body_temp] }
   atv: { shape: mobile, mobile: true, sensors: [speed] }
   trk: { shape: mule, mobile: true, infra: true, role: mule, sensors: [speed] }
@@ -33,13 +33,18 @@ kinds:
 # Sensor definitions for the simulation: unit, decimals, bytes in payload format v1, and the model
 # that generates readings (diurnal / wave / sawtooth / daylight / counter / speed; see
 # console/sim-source.js reading()). storm_* apply while a "fade" fault is on.
+# Keys follow the binary protocol's sensor list (spec 001 binary-protocol.md 0x01-0x06: temperature,
+# humidity, pressure, illuminance, soil_moisture, voltage; Weaam, SCRUM-19; specs/005 FR-072). A failed
+# reading (INT32_MIN) is null. soil_temp, leaf_wetness, insects, water_level, activity, body_temp and
+# speed have no binary code yet: proposals for contract v0.2.
 sensors:
   soil_moisture: { unit: "%", dp: 1, bytes: 3, model: { type: sawtooth, start_lo: 26, start_hi: 38, period_h: 40, rate_per_h: 0.42, noise: 0.3, storm_add: 3, min: 5 } }
   soil_temp: { unit: "°C", dp: 1, bytes: 3, model: { type: diurnal, base: 18, amp: 3.5, peak: 16, off: 1, noise: 0.15 } }
-  air_temp: { unit: "°C", dp: 1, bytes: 3, model: { type: diurnal, base: 21, amp: 8, peak: 14, off: 1, noise: 0.4, storm_add: -4 } }
-  rh: { unit: "%", dp: 0, bytes: 2, model: { type: diurnal, base: 58, amp: -24, peak: 14, noise: 2, storm_add: 25, min: 15, max: 100 } }
+  temperature: { unit: "°C", dp: 1, bytes: 3, model: { type: diurnal, base: 21, amp: 8, peak: 14, off: 1, noise: 0.4, storm_add: -4 } }
+  humidity: { unit: "%", dp: 0, bytes: 2, model: { type: diurnal, base: 58, amp: -24, peak: 14, noise: 2, storm_add: 25, min: 15, max: 100 } }
   pressure: { unit: "hPa", dp: 1, bytes: 3, model: { type: wave, base: 1012, amp: 2.5, div: 30000, noise: 0.2, storm_add: -9 } }
-  illuminance: { unit: "klx", dp: 1, bytes: 3, model: { type: daylight, peak: 95, from: 6, to: 18, noise: 3, storm_mul: 0.25 } }
+  illuminance: { unit: "lx", dp: 0, bytes: 3, model: { type: daylight, peak: 95000, from: 6, to: 18, noise: 3000, storm_mul: 0.25 } }
+  voltage: { unit: "V", dp: 2, bytes: 3, model: { type: wave, base: 3.95, amp: 0.05, div: 40000, noise: 0.01, min: 3.3, max: 4.2 } }
   leaf_wetness: { unit: "%", dp: 0, bytes: 2, model: { type: diurnal, base: 30, amp: -35, peak: 15, noise: 4, min: 0, max: 100, storm_value: 92, storm_noise: 3 } }
   insects: { unit: "", dp: 0, bytes: 6, model: { type: counter, p: 0.35 } }
   water_level: { unit: "cm", dp: 0, bytes: 6, model: { type: sawtooth, start: 180, period_h: 30, rate_per_h: 5, noise: 1, min: 10 } }

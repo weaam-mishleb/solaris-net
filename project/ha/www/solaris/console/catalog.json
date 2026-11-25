@@ -5,8 +5,8 @@
    "sensors": [
     "soil_moisture",
     "soil_temp",
-    "air_temp",
-    "rh"
+    "temperature",
+    "humidity"
    ],
    "interval_min": 15,
    "name_key": "kind.sm"
@@ -14,8 +14,8 @@
   "wx": {
    "shape": "node",
    "sensors": [
-    "air_temp",
-    "rh",
+    "temperature",
+    "humidity",
     "pressure",
     "illuminance"
    ],
@@ -26,7 +26,7 @@
    "shape": "node",
    "sensors": [
     "insects",
-    "air_temp"
+    "temperature"
    ],
    "interval_min": 15,
    "name_key": "kind.tr"
@@ -35,8 +35,8 @@
    "shape": "node",
    "sensors": [
     "leaf_wetness",
-    "air_temp",
-    "rh"
+    "temperature",
+    "humidity"
    ],
    "interval_min": 15,
    "name_key": "kind.lw"
@@ -45,7 +45,7 @@
    "shape": "node",
    "sensors": [
     "water_level",
-    "air_temp"
+    "temperature"
    ],
    "interval_min": 15,
    "name_key": "kind.wl"
@@ -144,7 +144,7 @@
     "noise": 0.15
    }
   },
-  "air_temp": {
+  "temperature": {
    "unit": "°C",
    "dp": 1,
    "bytes": 3,
@@ -158,7 +158,7 @@
     "storm_add": -4
    }
   },
-  "rh": {
+  "humidity": {
    "unit": "%",
    "dp": 0,
    "bytes": 2,
@@ -187,16 +187,30 @@
    }
   },
   "illuminance": {
-   "unit": "klx",
-   "dp": 1,
+   "unit": "lx",
+   "dp": 0,
    "bytes": 3,
    "model": {
     "type": "daylight",
-    "peak": 95,
+    "peak": 95000,
     "from": 6,
     "to": 18,
-    "noise": 3,
+    "noise": 3000,
     "storm_mul": 0.25
+   }
+  },
+  "voltage": {
+   "unit": "V",
+   "dp": 2,
+   "bytes": 3,
+   "model": {
+    "type": "wave",
+    "base": 3.95,
+    "amp": 0.05,
+    "div": 40000,
+    "noise": 0.01,
+    "min": 3.3,
+    "max": 4.2
    }
   },
   "leaf_wetness": {
