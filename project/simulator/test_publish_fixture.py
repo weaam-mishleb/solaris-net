@@ -77,8 +77,8 @@ def test_reboots_and_skips_match_ingestor_counts_exactly(tmp_path, capsys):
         handler.process(topic, json.dumps(payload).encode(), now_fn())
 
     rc = pf.run_loop(
-        _args("--nodes", "3", "--count", "40", "--interval", "0", "--reboot-rate", "0.1",
-              "--drop-rate", "0.15", "--gateway-clock-rate", "0.1", "--seed", "11"),
+        _args("--nodes", "5", "--count", "100", "--interval", "0", "--reboot-rate", "0.05",
+              "--drop-rate", "0.1", "--gateway-clock-rate", "0.05", "--seed", "11"),
         schema, send_fn=deliver, state_file=state, sleep_fn=lambda _: None, now_fn=now_fn,
     )
     assert rc == 0

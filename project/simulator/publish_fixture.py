@@ -305,17 +305,18 @@ def run_loop(args, schema: dict, send_fn=None, state_file: Path = DEFAULT_STATE_
             started = mono_fn()
             last_tick = args.count is not None and tick == args.count - 1
             for node in nodes:
-                # Optional mid-run reboot on ticks after the current boot already sent at least one message.
-                if tick > 0 and not last_tick and node.boot_sent and args.reboot_rate > 0 and rng.random() < args.reboot_rate:
-                    node.reboot(tick)
+                reboot_after_tick = (
+                    not last_tick and args.reboot_rate > 0 and rng.random() < args.reboot_rate
+                )
                 msgs = loop_messages(node, tick, rng, args.gateway_clock_rate, now_fn=now_fn)
                 for i, payload in enumerate(msgs):
                     seq_num, wrap_edge = node.take_seq()
                     payload["seq_num"] = seq_num
-                    # Never skip a boot's first message, either side of a 65535->0 wrap, or the final message:
-                    # reboots and wraps are not gaps (R7), so keeping their boundaries intact guarantees
-                    # publisher `skipped` == ingestor `seq_gap` skipped count (SC-003, SC-012).
-                    protected = (not node.boot_sent) or wrap_edge or (last_tick and i == len(msgs) - 1)
+                    # Never skip a boot's first or last message (before a reboot or exit), or either side
+                    # of a 65535->0 wrap: reboots and wraps are not gaps (R7), so keeping their boundaries
+                    # intact guarantees publisher `skipped` == ingestor `seq_gap` skipped count (SC-003, SC-012).
+                    end_of_boot = (last_tick or reboot_after_tick) and i == len(msgs) - 1
+                    protected = (not node.boot_sent) or wrap_edge or end_of_boot
                     if not protected and rng.random() < args.drop_rate:
                         node.skipped += 1
                         continue
@@ -334,6 +335,8 @@ def run_loop(args, schema: dict, send_fn=None, state_file: Path = DEFAULT_STATE_
                     else:
                         send_fn(node.device_id, topic, payload)
                         node.sent += 1
+                if reboot_after_tick and node.boot_sent:
+                    node.reboot(tick + 1)
             if held and mono_fn() - last_flush >= args.forward_delay:
                 flush_held()
                 last_flush = mono_fn()
