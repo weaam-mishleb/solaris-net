@@ -37,13 +37,12 @@ docker compose -f docker/docker-compose.yml up -d --build
 ```
 
 **Live network KPIs** (optional, specs/005 US1, service `data-kpi`, profile `kpi`): create the
-publisher user of the KPI topic, put its password in `docker/.env`, and run on the dev ACL until the
-KPI topic is agreed (the default `acl` denies it, and `data-kpi` then turns unhealthy, by design):
+publisher user of the KPI topic and put its password in `docker/.env`:
 
 ```bash
 docker compose -f docker/docker-compose.yml run --rm --no-deps --entrypoint mosquitto_passwd \
   mosquitto -b /mosquitto/config/passwd datapublisher '<datapublisher-password>'
-#   docker/.env: MQTT_DATAPUBLISHER_PASSWORD=<datapublisher-password>, MOSQUITTO_ACL=acl.proposed
+#   docker/.env: MQTT_DATAPUBLISHER_PASSWORD=<datapublisher-password>
 docker compose -f docker/docker-compose.yml --profile kpi up -d mosquitto data-kpi
 ```
 
