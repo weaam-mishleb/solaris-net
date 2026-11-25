@@ -97,7 +97,8 @@ message payload. It does not change how they are measured.
 - Q: What is the Field Console and where does it live? → A: A Home Assistant sidebar page (custom
   panel "Field Console") with the look of the Mesh Field Console simulator
   (`docs/design/mesh-field-console.html`, kept unchanged), showing live data. Priority P2, after the
-  field-test story; it starts only after the Friday bench test passes.
+  field-test story; it is merged and used in the field only after the Friday bench test passes
+  (built early on Ron's request, see Assumptions).
 - Q: Where does its data come from? → A: Only from Home Assistant's own state (no new topic, no
   direct broker or database access): node and tag trackers, battery and last-seen entities, the
   registries, the data service's KPI entities (US1), and HA's state-change stream for the log.
@@ -107,6 +108,24 @@ message payload. It does not change how they are measured.
   table; the layout reads correctly right-to-left.
 - Q: Is the simulator itself shown? → A: Yes, unchanged, as a second sidebar page "Network design
   (simulated)", clearly marked as simulated.
+
+### Session 2026-11-25 (one console for any data source and any site; operator view, Ron)
+
+- Q: Live data and the simulation in one console? → A: Yes. One view (layout, map, panels; the
+  simulator's look) and a data source chosen by configuration: **ha** (live, from HA's state) or
+  **sim** (the design simulator's engine, moved out of the page). Both give the view the same
+  things: devices, tags, KPIs, links, a stream of events, the site map.
+- Q: What may the code know about a site or a demo? → A: Nothing. The site map, device kinds and
+  their capabilities (infrastructure, mobile, role, uplink, sensors), sensor definitions and units,
+  report intervals, fault scenarios and walkthrough texts live in data files. Report intervals stay
+  in the package's DeviceKind table (one source). A 3-node field test and the full design with
+  Advanced Nodes and relays run on the same code.
+- Q: Where does the simulation run? → A: In the console panel when its config says `source: sim`,
+  and on a standalone page served next to it (no HA needed); both offline.
+- Q: What should an operator see in HA? → A: Only what they need: Field Console (the default page),
+  the two Solaris dashboards, Map, Activity (logbook) and Settings; HA's other panels are hidden,
+  not deleted. Test leftovers (nodes, tags, retained messages, scratch dashboards, orphaned helpers)
+  are removed by a repeatable script, so a used stack and a fresh clone look the same.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -353,7 +372,7 @@ messages: both appear in the Fields and Livestock views respectively, with no da
 
 ---
 
-### User Story 9 – Field Console: the live network on one page (Priority: P2; starts after the bench test passes)
+### User Story 9 – Field Console: the live network on one page (Priority: P2; built early, merged and used in the field only after the bench test)
 
 During and after the field test, the team opens one Home Assistant page, the **Field Console**, and
 sees the whole test network the way the design simulator shows it: a strip of network KPIs, a map
@@ -364,7 +383,8 @@ The simulator stays available, unchanged, as a second page marked as simulated.
 
 **Why this priority**: the HA Map (US0) is enough to run the field test; the console makes the
 result readable at a glance and matches the design the team presented. It must not distract from
-the field test, so it starts only after the Friday bench test passes.
+the field test: it was built early on Ron's request (2026-11-24/25) without touching the US0 data
+path, and it is merged and used in the field only after the Friday bench test passes.
 
 **Independent Test**: with the stack running and the simulator publishing 3 nodes, 20 tags and one
 walking tag (`simulator/map_demo.py --tags 20 --walk-tag …`), open *Field Console*: every node and
@@ -392,6 +412,14 @@ disconnect the laptop from the internet and reload: the page, map and fonts stil
    fonts, Fields map); only the optional online map layers are unavailable, and it says so.
 7. **Given** a user whose HA language is Hebrew, **Then** every label is in Hebrew and the layout
    reads right-to-left; the map itself is not mirrored.
+8. **Given** the console configured with `source: sim` and the full-design scenario on any site
+   file, **Then** it shows the simulated network with the simulator's controls (speed, coverage,
+   faults, walkthrough), marked as a simulation, and every walkthrough step can be completed.
+9. **Given** the 3-node field-test scenario on a different site file, **Then** the same code shows 3
+   nodes, one Gateway and the tags, with 433 MHz node → Gateway and USB → HQ, and its own faults and
+   walkthrough; no code change is needed to switch scenario or site.
+10. **Given** an operator opens HA, **Then** the Field Console is the first page and the sidebar
+    shows only Field Console, the Solaris dashboards, Map, Activity and Settings.
 
 ---
 
@@ -600,15 +628,17 @@ reviewers' agreement, constitution I; who exactly is settled in task T067 of fea
 - **FR-051**: The design simulator `docs/design/mesh-field-console.html` MUST be kept byte-for-byte
   unchanged and served from that one copy as a second sidebar page "Network design (simulated)",
   shown in a frame and labelled as simulated example data.
-- **FR-052**: The console MUST be one web component in one file, with no build step, no npm and no
-  HACS. It reuses the simulator's colour variables, light/dark palettes (following HA's dark mode),
-  layout and markup: KPI strip, Leaflet map with the "Fields" base, device detail, ingest log,
-  device table, legend. The simulation engine, fault injection, walkthrough and speed controls are
-  not part of it.
-- **FR-053**: The console MUST read only the `hass` object HA gives every panel (states, entity and
-  device registries, and its websocket connection). Nodes are found by their `solaris_<device_id>`
-  device and tags by their `solaris_tag:<tag_id>` device, with no per-node or per-tag configuration
-  (constitution VII); a new node or tag appears within 1 minute without reloading.
+- **FR-052**: The console MUST be one web component (the view) plus its data-source modules, plain
+  ES modules with no build step, no npm and no HACS. The view reuses the simulator's colour
+  variables, light/dark palettes (following HA's dark mode, else the browser's), layout and markup:
+  KPI strip, Leaflet map with the "Fields" base, device detail, ingest log, device table, legend;
+  the simulator's speed, coverage, fault and walkthrough controls appear only when the data source
+  provides them (FR-061).
+- **FR-053**: With `source: ha`, the console MUST read only the `hass` object HA gives every panel
+  (states, entity and device registries, and its websocket connection). Nodes are found by their
+  `solaris_<device_id>` device and tags by their `solaris_tag:<tag_id>` device, with no per-node or
+  per-tag configuration (constitution VII); a new node or tag appears within 1 minute without
+  reloading.
 - **FR-054**: Tags MUST be drawn as circles of radius `gps_accuracy` at their position, with
   `heard_by`, `rssi`, time and path in the detail panel, and a route line `tag › node › Gateway ›
   HQ` built from the tag's path for the selected tag (a node's route ends `node › Gateway › HQ`).
@@ -629,8 +659,30 @@ reviewers' agreement, constitution I; who exactly is settled in task T067 of fea
 - **FR-059**: Labels MUST come from the shared translation table (FR-026, keys `console.*`) in
   English and Hebrew, picked from the user's HA language; the layout reads right-to-left in Hebrew
   and the map is never mirrored.
-- **FR-060**: Legend and labels MUST describe the field test (433 MHz node → Gateway, USB Gateway
-  → HQ); the code for relays, Advanced Nodes and LTE stays and draws them when such devices exist.
+- **FR-060**: Legend and labels MUST follow the devices present: the field test shows 433 MHz node →
+  Gateway and USB Gateway → HQ; relays, Advanced Nodes, 915 MHz hops and LTE are drawn and listed
+  only when such devices exist.
+- **FR-061**: The data source MUST be chosen by configuration (the panel's `config.source`: `ha` or
+  `sim`; URL parameters on the standalone page) and both sources MUST give the view the same
+  interface: devices, tags, KPIs, links, coverage, uplinks, ingest log, device detail, legend, the
+  site map, the current time, and a stream of events (`data-model.md §11`). The `sim` source is the
+  design simulator's engine (radio model, routing, store and forward, failover, walkthrough) moved
+  out of the simulator page, with the same behaviour.
+- **FR-062**: Nothing specific to a site or a demo MAY be written in the console's code: the site map
+  (`area`), device kinds and capabilities, sensor definitions and units (catalog), report intervals
+  (the package's DeviceKind table, FR-005, carried into the catalog by the generator), radio model,
+  device placement, faults, roles and walkthrough texts (scenario files, English and Hebrew) are
+  data. A check fails if a site, node or carrier name appears in the modules.
+- **FR-063**: A standalone page MUST run the console without HA (default `source: sim`), served from
+  the same folder, for demonstrations and tests; the simulator's area download (internet) is
+  replaced by site files, which can also be cut offline out of a larger site file.
+- **FR-064**: An operator's HA MUST show the Field Console as the default page and, in the sidebar,
+  only Field Console, the Solaris dashboards, Map, Activity and Settings; HA's other panels are
+  hidden, never deleted. HA keeps the sidebar per user, so it is set per user.
+- **FR-065**: Test leftovers MUST be removable by one repeatable command that uses the supported
+  path (clear the retained data topics, then `script.solaris_remove_node` / `solaris_remove_tag`):
+  test nodes and tags, scratch dashboards and orphaned `solaris_*` registry entries; it runs as a
+  dry run unless asked to apply, and never touches stored history.
 
 ### Key Entities
 
@@ -651,6 +703,11 @@ reviewers' agreement, constitution I; who exactly is settled in task T067 of fea
 - **Site file** (US9): the test site's map data (fields, roads, water, place names from
   OpenStreetMap, its centre and radius) and the Gateway/HQ position, generated before the test and
   served with the console.
+- **Console catalog** (US9): per device kind its capabilities (map shape, mobile, infrastructure,
+  role node/relay/mule/sink, uplink LTE/USB, failover, sensors) and per sensor its unit, decimals,
+  frame size and simulation model; report intervals come from the DeviceKind table.
+- **Scenario** (US9, simulation): radio model, how devices are placed (generated from the site's
+  fields, or a fixed layout relative to the Gateway), tags, faults, walkthrough roles and steps.
 
 ## Success Criteria *(mandatory)*
 
@@ -694,6 +751,13 @@ reviewers' agreement, constitution I; who exactly is settled in task T067 of fea
   request outside the HA host (checked in the browser's network log).
 - **SC-015** (US9): A non-admin user opens both pages; a Hebrew-language user sees Hebrew labels
   and a right-to-left layout, an English one English labels.
+- **SC-016** (US9): With `source: sim`, the full-design scenario on the default site and the 3-node
+  field-test scenario on a second site both load offline (no request outside the serving host), and
+  every walkthrough step of each reaches "seen"; switching scenario or site changes only
+  configuration.
+- **SC-017**: After the tidy-up command on a used stack, HA has no test node, tag, retained test
+  message or scratch dashboard, also after a restart; the default page is the Field Console and the
+  sidebar shows only the operator set (FR-064).
 
 ## Assumptions
 
@@ -704,9 +768,10 @@ reviewers' agreement, constitution I; who exactly is settled in task T067 of fea
   FR-030 to FR-037 proposals. Tag position is "near the node that heard it" (spec 004 D7):
   `accuracy_m` is the publisher's BLE range estimate, not a measured error.
 
-- **US9 after the bench test**: the Field Console (FR-050 to FR-060) uses no new topic or
-  contract field; it reads what US0, US2 and (when merged) US1 already put into HA. It is started
-  only after the spec 004 bench test passes, and it never blocks the field test.
+- **US9 after the bench test**: the Field Console (FR-050 to FR-063) uses no new topic or
+  contract field; it reads what US0, US2 and (when merged) US1 already put into HA. It was planned
+  after the spec 004 bench test and was built early on Ron's request (2026-11-24/25) without
+  touching the US0 data path; it never blocks the field test.
 
 - **Contract**: contract v0.1 stays the source of truth (topics `solaris/nodes/<device_id>/<type>`,
   lowercase device ids, tolerant reader). The proposal's topic layout, uppercase ids and payload

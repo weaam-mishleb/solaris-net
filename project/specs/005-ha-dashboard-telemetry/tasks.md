@@ -337,6 +337,23 @@ except additive lines in `ha/packages/solaris.yaml` and `docker/docker-compose.y
 
 **Checkpoint**: V21–V25 pass; `pytest ha/tests` and `build.py --check` pass.
 
+### Phase 10c: User Story 9 – one console, any data source, any site (2026-11-25, Ron)
+
+**Goal**: split the console into a view and data sources (live HA, simulation), and move everything
+site- or demo-specific into data files (spec FR-052, FR-053, FR-060 to FR-063, `data-model.md §11`).
+
+**Independent Test**: quickstart V26–V28.
+
+- [X] T084 [US9] **Done 2026-11-25**: Split `ha/www/solaris/field-console.js` into the view (layout, CSS, map, panels; unchanged look) and `console/ha-source.js` (HaSource, the former `hass` reading) with the shared interface of `data-model.md §11` (`devices`, `tags`, `kpis`, `links`, `coverage`, `uplinks`, `log`, `detail`, `legend`, `area`, `now`, events). The source is picked from the panel's `config.source`; `ha/packages/solaris.yaml` panel `config: {source: ha, area: area.json}`, `?v=5`. The `?v=` of the module URL is passed on to every module it loads (31-day cache); the element starts on `hass` or an explicit source and replays properties set before its upgrade.
+- [X] T085 [US9] **Done 2026-11-25**: Create `console/sim-source.js` (SimSource): the simulator's engine (radio model, routing, store and forward, failover, mobility, sensor models, walkthrough checks) moved out of `docs/design/mesh-field-console.html` (kept unchanged), driven by the catalog and a scenario; generic fault types (`power_off`, `uplink_down`, `fade`), role pickers and done-checks; sinks with USB or LTE uplink (FR-061).
+- [X] T086 [P] [US9] **Done 2026-11-25**: Create `ha/dashboards/console.yaml` (kind capabilities, sensors) and make `ha/dashboards/build.py` write `ha/www/solaris/console/catalog.json`, merging `data-model.md §1 DeviceKind.interval` and `DeviceKind.name_key` from the package (one source; `--check` covers it). 104 new `console.*` keys (sensors, simulation statuses, facts, KPIs, controls) in `en.yaml` and `he.yaml`; `console.subtitle`/`footnote` became `console.ha.*` (FR-062).
+- [X] T087 [P] [US9] **Done 2026-11-25**: Create `console/scenarios/design.json` (the simulator's full network, numbers unchanged: AN, relays, tractor, ATV, herd, 6 tags, 3 faults, 6 walkthrough steps) and `console/scenarios/field-test.json` (3 nodes + Gateway + 3 tags with one walking, 433 MHz access, USB uplink, 2 faults, 5 steps), English and Hebrew (FR-062).
+- [X] T088 [P] [US9] **Done 2026-11-25**: `simulator/fetch_osm_area.py --from-area FILE --lat --lon --radius-km` cuts a smaller site offline; `console/areas/field-test-demo.json` (2 km, 14 fields, Gateway). Create the standalone page `ha/www/solaris/console.html` (URL parameters; default `source=sim`) (FR-063).
+- [X] T089 [US9] **Done 2026-11-25**: Extend `ha/tests/test_console.py`: no site/node/carrier names in the modules, catalog generated and in sync with the package intervals, every scenario complete with the same placeholders in both languages, offline crop, panel config; translations check covers the new keys. `ha/tests` 32 pass.
+- [X] T090 [US9] **Done 2026-11-25**: `docs/validation/2026-11-25-console-generalized.md` + 9 screenshots: full design on the default site and the field test on the demo site in a browser (light, dark, Hebrew RTL), 0 requests outside the host; headless run of every walkthrough step of both scenarios; HaSource in HA unchanged (V26–V28, SC-016).
+
+**Checkpoint**: V26–V28 pass; `pytest ha/tests` and `build.py --check` pass.
+
 ---
 
 ## Phase 11: Polish & cross-cutting
@@ -351,6 +368,9 @@ except additive lines in `ha/packages/solaris.yaml` and `docker/docker-compose.y
   - Run the demo, `ha/tests` and `ingestor/tests` in the stack.
   - Record raw outputs in `docs/validation/<date>-feature-005.md`.
 - [ ] T072 Update `docs/STATUS.md`: feature 005 state, the contracts PR number from T039, and open items (contract agreement, placeholders awaiting hardware, the known non-admin API limit from research R11).
+- [X] T091 **Done 2026-11-25** Create `simulator/ha_tidy.py` (FR-065): dry run by default; `--apply` clears the retained data topics of matching nodes and tags as the publisher, runs `script.solaris_remove_node` / `solaris_remove_tag`, deletes scratch storage dashboards, removes orphaned `solaris_*` registry entries (also `restored: true` after a restart), sets the system default page and the token user's sidebar (FR-064). Stdlib WebSocket client + paho.
+- [X] T092 [P] **Done 2026-11-25** Create `ha/tests/test_tidy.py`: every node sensor in `script.solaris_publish_discovery` except position and online is `entity_category: diagnostic` (guards T042's RSSI/SNR/firmware/seq entities), the remove script clears what discovery publishes, the tidy defaults select only test devices, the operator sidebar set. `ha/tests` 37 pass.
+- [X] T093 **Done 2026-11-25** Run the tidy-up on the dev stack with before/after screenshots: 51 → 4 devices (HA's own), 228 → 0 retained topics, "test" dashboard and 2 orphaned entries removed, Field Console as default page, operator sidebar; survives a restart. Record in `docs/validation/2026-11-25-ha-tidy.md`; document in `simulator/README.md` and `docker/README.md` (SC-017).
 - [ ] T073 After T039 is merged:
   - copy the T049 lines and the `publisher` lines for P1–P4 into `docker/mosquitto/config/acl`;
   - remove the `kpi` profile from `data-kpi` in `docker/docker-compose.yml`, so it starts by default;
@@ -385,6 +405,9 @@ except additive lines in `ha/packages/solaris.yaml` and `docker/docker-compose.y
 - **US9 (T074–T083)**: after T019 passes (bench test). T074, T075, T076 in parallel → T077 →
   T078 → T080 → T082; T079 any time before T080; T081 after T076–T078; T083 last. KPI tiles fill
   once T050 exists; until then they show "–".
+- **US9 generalized (T084–T090)**: after T078. T084 → T085; T086, T087, T088 in parallel with T085;
+  T089 after T086–T088; T090 last. Built early with T074–T083 (Ron, 2026-11-24/25).
+- **Operator view (T091–T093)**: after T080 (the Field Console panel it makes the default page).
 - **Polish**: T069 to T072 after the stories in scope. T073 only after the contracts PR merges.
 
 ### Parallel opportunities

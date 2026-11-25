@@ -85,6 +85,9 @@ After the merge the default `acl` has the tag lines. Fields: [data-model.md §10
 | V23 | Field Console offline **(US9)** | Disconnect the internet; reload with the browser's network log open | page, map, fonts load; no request leaves the HA host; Map/Satellite say tiles are unavailable and fall back to Fields | FR-058, SC-014 |
 | V24 | Field Console language and roles **(US9)** | Log in as the non-admin farm operator with HA language Hebrew, then English | both panels in the sidebar; Hebrew labels and RTL layout (map not mirrored), then English | FR-059, SC-015 |
 | V25 | Network design page **(US9)** | Open *Network design (simulated)* | the unchanged simulator (same sha256 as `docs/design/`), marked as simulated | FR-051 |
+| V26 | Simulation, full design **(US9)** | Open `/local/solaris/console.html` (or any static server on `ha/www/solaris/`); run the walkthrough | the simulated network on the default site, marked as a simulation; every step reaches "seen"; 0 requests outside the host | FR-061, FR-062, SC-016 |
+| V27 | Simulation, field test on another site **(US9)** | `console.html?scenario=console/scenarios/field-test.json&area=console/areas/field-test-demo.json&lang=he` | 3 nodes, Gateway, 3 tags; 433 MHz and USB lines; Hebrew RTL; every step reaches "seen"; no code change | FR-060 to FR-063, SC-016 |
+| V28 | Operator view **(FR-064, FR-065)** | `python simulator/ha_tidy.py` (dry run), then `--apply --nodes '*' --tags '*'`; restart HA | no test node, tag or retained topic left after the restart; Field Console is the first page; sidebar = Field Console, Solaris EN/HE, Map, Activity, Settings | SC-017 |
 | V20 | Live demo | `python simulator/test_ha_dashboard_demo.py` | PASS for every v0.1 case (and the after-contract cases on a Q0b broker) | all |
 
 Record results in `docs/validation/<date>-feature-005.md` (method, setup, raw output), as for
