@@ -1,0 +1,2 @@
+# The design simulator is kept byte-for-byte (sha256 in ha/tests/test_console.py): never convert line endings.
+design/mesh-field-console.html -text

@@ -1,0 +1,2 @@
+# Checked byte-for-byte by sha256 (tests/test_console.py) and served as is: never convert line endings.
+www/solaris/vendor/** -text
