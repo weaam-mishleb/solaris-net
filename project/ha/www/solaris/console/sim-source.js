@@ -644,7 +644,7 @@ export class SimSource {
     return [
       { id: 'online', label: t('online'), value: `${fresh}/${sensorsDev.length}`, sub: isolated ? t('online_isolated', { n: isolated }) : t('online_ok'),
         state: fresh === sensorsDev.length ? 'ok' : fresh < sensorsDev.length - 3 ? 'crit' : 'warn' },
-      { id: 'pdr', label: this.t('console.kpi.delivery'), value: `${pdrV.toFixed(1)}%`, sub: t('pdr_sub', { n: S.stats.delivered.toLocaleString(), lost: S.stats.lost }),
+      { id: 'pdr', label: t('pdr'), value: `${pdrV.toFixed(1)}%`, sub: t('pdr_sub', { n: S.stats.delivered.toLocaleString(), lost: S.stats.lost }),
         state: pdrV >= 99 ? 'ok' : pdrV >= 97 ? 'warn' : 'crit' },
       { id: 'lat', label: this.t('console.kpi.latency'), value: Lt.length ? dur(med) : '—', sub: Lt.length ? this.t('console.kpi.latency_sub', { p95: dur(p95) }) : t('lat_wait') },
       { id: 'sf', label: this.t('console.kpi.sf'), value: String(held), sub: t('sf_sub', { nodes: nodeHeld, reps: held - nodeHeld, rec: S.stats.sfDelivered }), state: held > 40 ? 'warn' : '' },

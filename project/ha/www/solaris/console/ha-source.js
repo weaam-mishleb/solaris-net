@@ -199,7 +199,8 @@ export class HaSource {
     const up = known.length - off;   // FR-008's rule: registry records not offline
     const k = id => { const st = h.states[KPI(id)]; return usable(st) ? num(st.state) : null; };
     const waiting = t('console.kpi.waiting');
-    const pdr = k('delivery_ratio_pct'), p50 = k('latency_p50_s'), p95 = k('latency_p95_s'), sf = k('store_forward_count');
+    // reporting rate at HQ: LOCATION cycles received / expected (kpi-topic.md); not a radio PDR (#29)
+    const pdr = k('reporting_rate_pct'), p50 = k('latency_p50_s'), p95 = k('latency_p95_s'), sf = k('store_forward_count');
     const recent = m.tags.filter(g => (g.time || g.updated) && m.now - (g.time || g.updated) < TAG_RECENT_MS).length;
     const last = this._lastUpdate;
     return [
@@ -207,7 +208,7 @@ export class HaSource {
         sub: known.length ? t('console.kpi.nodes_sub', { stale, offline: off }) : t('console.kpi.nodes_none'),
         state: !known.length ? '' : off === 0 && stale === 0 ? 'ok' : off > 0 ? 'crit' : 'warn' },
       { id: 'delivery', label: t('console.kpi.delivery'), value: pdr === null ? '–' : `${pdr.toFixed(1)}%`,
-        sub: pdr === null ? waiting : t('console.kpi.delivery_sub', { received: k('received') ?? '–', missing: k('missing') ?? '–' }),
+        sub: pdr === null ? waiting : t('console.kpi.delivery_sub', { received: k('cycles_received') ?? '–', expected: k('cycles_expected') ?? '–' }),
         state: pdr === null ? '' : pdr >= 99 ? 'ok' : pdr >= 97 ? 'warn' : 'crit' },
       { id: 'latency', label: t('console.kpi.latency'), value: p50 === null ? '–' : dur(p50), sub: p50 === null ? waiting : t('console.kpi.latency_sub', { p95: p95 === null ? '–' : dur(p95) }) },
       { id: 'sf', label: t('console.kpi.sf'), value: sf === null ? '–' : String(sf), sub: sf === null ? waiting : t('console.kpi.sf_sub'), state: sf > 0 ? 'warn' : '' },

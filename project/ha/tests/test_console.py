@@ -151,7 +151,7 @@ def test_console_translations_complete():
                    "no_backbone", "duty_wait", "forwarding", "backbone_ok", "carrying", "repeating", "isolated", "buffering", "via", "direct"),
         "sim.fact": ("name", "handovers", "note", "site", "field", "next_hop", "stored", "delivered_sent", "received", "held",
                      "uplink_lte", "uplink_usb", "backbone", "forwarding_to", "duty"),
-        "sim.kpi": ("online", "online_isolated", "online_ok", "pdr_sub", "lat_wait", "sf_sub", "duty", "uplinks", "uplinks_down"),
+        "sim.kpi": ("online", "online_isolated", "online_ok", "pdr", "pdr_sub", "lat_wait", "sf_sub", "duty", "uplinks", "uplinks_down"),
     }.items() for k in ks}
     missing = (used | dynamic) - keys
     assert not missing, missing
