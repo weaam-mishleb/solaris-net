@@ -3,7 +3,9 @@
 Run inside the stack:
     docker compose -f docker/docker-compose.yml exec data-ingestor python -m ingestor.report <command> ...
 
-Commands: delivery (Packet Delivery Ratio), latency (p50/p95), stats (rolling window), audit,
+Commands: delivery (reporting rate at HQ: LOCATION cycles received / expected; NOT the radio PDR,
+which comes from tools/kpi/link_report.py on the Gateway USB log), latency (p50/p95), stats
+(rolling window), audit,
 tags (tag sightings for the field-test KPIs, spec 005 FR-045).
 Exit codes: 0 success, 2 bad arguments, 3 database unreachable.
 """
@@ -18,6 +20,7 @@ import sys
 from datetime import datetime, timezone
 
 from ingestor import config
+from ingestor.analytics.cycles import location_cycles, totals
 from ingestor.analytics.stats import METRICS, percentiles, summarize, window_stats
 from ingestor.storage.base import AuditEvent, StorageError, StorageUnavailable, TelemetryRepository
 
@@ -55,7 +58,10 @@ def build_parser() -> _Parser:
             p.add_argument("--device", default=None)
         p.add_argument("--format", choices=("table", "csv"), default="table")
 
-    common(sub.add_parser("delivery", help="per-node received/missing/PDR"))
+    p = sub.add_parser("delivery", help="per node: LOCATION cycles received / expected (reporting rate at HQ)")
+    common(p)
+    p.add_argument("--interval-s", type=float, default=config.LOCATION_INTERVAL_S,
+                   help=f"report interval of the nodes in seconds (default {config.LOCATION_INTERVAL_S:g}, the field test)")
     common(sub.add_parser("latency", help="per-node latency statistics"))
     p = sub.add_parser("stats", help="current rolling statistics of one node")
     p.add_argument("--device", required=True)
@@ -92,14 +98,36 @@ def _fmt(value, digits: int):
 
 # --- commands -------------------------------------------------------------------------------------
 
+DELIVERY_NOTE = ("reporting_rate = LOCATION report cycles received / expected at --interval-s, by the node's "
+                 "timestamp (the reporting rate at HQ). It is not the radio PDR: the official field-test PDR is "
+                 "tools/kpi/link_report.py on the Gateway USB log (publish.py --log). seq_skipped counts seq_num "
+                 "values skipped (INFO seq_gap), which are not lost messages (contract v0.1 section 5.5, #29).")
+
+
 def cmd_delivery(repo: TelemetryRepository, a) -> str:
-    rows, tot = [], [0, 0, 0]
-    for d in repo.delivery_counts(a.since, a.until, device_id=a.device):
-        rows.append([d.device_id, d.received, d.missing, d.uncountable, _fmt(d.ratio, 4)])
-        tot = [tot[0] + d.received, tot[1] + d.missing, tot[2] + d.uncountable]
-    denom = tot[0] + tot[1]
-    rows.append(["TOTAL", *tot, _fmt(tot[0] / denom if denom else None, 4)])
-    return render(["device_id", "received", "missing", "uncountable", "pdr"], rows, a.format)
+    """Spec 005 FR-071: per node LOCATION cycles, plus messages received, seq values skipped and
+    uncountable messages. Late frames (held, or a burst after an outage) are read by arrival from
+    ``since`` on and counted in the cycle of their own timestamp."""
+    locs = [r for r in repo.records(since=a.since, msg_type="location")
+            if a.device is None or r.device_id == a.device]
+    cycles = {c.device_id: c for c in location_cycles(locs, a.since, a.until, a.interval_s)}
+    counts = {d.device_id: d for d in repo.delivery_counts(a.since, a.until, device_id=a.device)}
+    header = ["device_id", "location_msgs", "cycles_received", "cycles_expected", "reporting_rate",
+              "received", "seq_skipped", "uncountable"]
+    rows, all_counts = [], [0, 0, 0]
+    for dev in sorted(set(cycles) | set(counts)):
+        c, d = cycles.get(dev), counts.get(dev)
+        rec, skip, unc = (d.received, d.missing, d.uncountable) if d else (0, 0, 0)
+        all_counts = [all_counts[0] + rec, all_counts[1] + skip, all_counts[2] + unc]
+        rows.append([dev, c.location_msgs if c else 0, c.cycles_received if c else 0, c.cycles_expected if c else 0,
+                     _fmt(c.rate, 4) if c else None, rec, skip, unc])
+    t = totals(list(cycles.values()))
+    rows.append(["TOTAL", t.location_msgs, t.cycles_received, t.cycles_expected, _fmt(t.rate, 4), *all_counts])
+    out = render(header, rows, a.format)
+    if a.format == "csv":
+        print(DELIVERY_NOTE, file=sys.stderr)
+        return out
+    return out + f"\nInterval {a.interval_s:g} s. " + DELIVERY_NOTE + "\n"
 
 
 def _latency_row(name: str, values: list[float]) -> list:

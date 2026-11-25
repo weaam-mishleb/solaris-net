@@ -16,6 +16,7 @@ WINDOW_SIZE = 50          # values kept per (device, metric) sliding window
 MIN_SAMPLES = 10          # no anomaly verdict before this many values
 Z_THRESHOLD = 2.5         # |z| above this is an anomaly
 RESET_THRESHOLD = 1000    # sequence jump treated as a counter reset, not a gap
+LOCATION_INTERVAL_S = float(os.getenv("LOCATION_INTERVAL_S", "60"))  # report delivery cycles (field test: 60 s, spec 005 FR-071)
 QUEUE_MAX = 10_000        # messages buffered in memory during a storage outage
 HEALTH_FILE = "/tmp/ingestor-alive"
 HEALTH_INTERVAL_SEC = 10  # touch the health file at least this often
