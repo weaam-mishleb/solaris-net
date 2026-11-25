@@ -49,7 +49,7 @@ DEFAULT_ACK = {"CONFIG_UPDATE", "COMMAND", "ERROR"}
 
 # code: (name, unit, scale exponent, valid min, valid max)
 SENSOR_TYPES = {
-    0x01: ("temperature", "C", -2, -40.0, 85.0),
+    0x01: ("temperature", "\u00b0C", -2, -40.0, 85.0),     # °C, as binary-protocol.md and MQTT v0.1 §3.6
     0x02: ("humidity", "%RH", -2, 0.0, 100.0),
     0x03: ("pressure", "hPa", -2, 300.0, 1100.0),
     0x04: ("illuminance", "lx", 0, 0.0, 120000.0),
@@ -59,7 +59,7 @@ SENSOR_TYPES = {
     0x80: ("altitude", "m", -1, -500.0, 9000.0),
     0x81: ("acceleration", "g", -3, -16.0, 16.0),
     0x82: ("angular_rate", "deg/s", -1, -2048.0, 2048.0),
-    0x83: ("magnetic_field", "uT", -1, -3000.0, 3000.0),
+    0x83: ("magnetic_field", "\u00b5T", -1, -3000.0, 3000.0),  # µT (U+00B5, micro sign)
     0x84: ("heading", "deg", -1, 0.0, 360.0),
     0x85: ("tilt", "deg", -1, 0.0, 180.0),
 }

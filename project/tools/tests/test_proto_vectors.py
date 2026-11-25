@@ -6,12 +6,13 @@
 
 import json
 import pathlib
+import re
 import sys
 
 TOOLS = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS))
 
-from solaris_proto.frame import MAX_FRAME_SIZE, ProtocolError, decode, encode  # noqa: E402
+from solaris_proto.frame import MAX_FRAME_SIZE, SENSOR_TYPES, ProtocolError, decode, encode  # noqa: E402
 
 VECTORS = json.loads((TOOLS.parent / "firmware" / "test" / "vectors" / "frames.json").read_text())["vectors"]
 VALID = [v for v in VECTORS if "error" not in v]
@@ -86,6 +87,36 @@ def test_scaled_sensor_values():
     assert (hum["name"], hum["value"]) == ("humidity", 61.25)
     fail = next(v for v in VALID if v["name"] == "sensor_data_read_failure")
     assert fail["frame"]["body"]["records"][0]["value"] is None
+
+
+def _contract_registry():
+    """code -> (name, unit) from the sensor type registry table in binary-protocol.md."""
+    doc = (TOOLS.parent / "specs" / "001-sensor-mesh-network" / "contracts" / "binary-protocol.md").read_text(
+        encoding="utf-8")
+    table = doc[doc.index("### Sensor type registry"):]
+    rows = re.findall(r"^\| (0x[0-9A-F]{2}) \| (\w+)[^|]*\| ([^|]*?) \|", table, re.M)
+    return {int(code, 16): (name, unit) for code, name, unit in rows}
+
+
+def _cpp_registry():
+    """code name -> (name, unit) from kSensorTypes in the C++ codec, with its C string escapes decoded."""
+    src = (TOOLS.parent / "firmware" / "lib" / "solaris_protocol" / "src" / "frame.cpp").read_text(encoding="utf-8")
+    out = {}
+    for const, name, unit in re.findall(r'\{(SENSOR_\w+), "(\w+)", ((?:"[^"]*"\s*)+),', src):
+        text = "".join(re.findall(r'"([^"]*)"', unit))
+        out[const] = (name, text.encode("latin-1").decode("unicode_escape").encode("latin-1").decode("utf-8"))
+    return out
+
+
+def test_sensor_registry_matches_the_contract():
+    # The Gateway publishes these names and units in MQTT v0.1 §3.6, whose validator checks them
+    # against the same table, so a codec that drifts from binary-protocol.md breaks the sensor topic.
+    contract = _contract_registry()
+    assert contract[0x01] == ("temperature", "°C") and contract[0x83] == ("magnetic_field", "µT")
+    python = {code: info[:2] for code, info in SENSOR_TYPES.items()}
+    assert python == contract
+    cpp = _cpp_registry()
+    assert sorted(cpp.values()) == sorted(contract.values())
 
 
 if __name__ == "__main__":

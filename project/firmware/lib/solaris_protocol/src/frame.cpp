@@ -79,7 +79,8 @@ int fixedBodySize(uint8_t t) {
 }
 
 const SensorTypeInfo kSensorTypes[] = {
-    {SENSOR_TEMPERATURE, "temperature", "C", -2, -40.0, 85.0},
+    // Units are UTF-8 and match binary-protocol.md: "\xC2\xB0" "C" is °C, "\xC2\xB5" "T" is µT (U+00B5).
+    {SENSOR_TEMPERATURE, "temperature", "\xC2\xB0" "C", -2, -40.0, 85.0},
     {SENSOR_HUMIDITY, "humidity", "%RH", -2, 0.0, 100.0},
     {SENSOR_PRESSURE, "pressure", "hPa", -2, 300.0, 1100.0},
     {SENSOR_ILLUMINANCE, "illuminance", "lx", 0, 0.0, 120000.0},
@@ -88,7 +89,7 @@ const SensorTypeInfo kSensorTypes[] = {
     {SENSOR_ALTITUDE, "altitude", "m", -1, -500.0, 9000.0},
     {SENSOR_ACCELERATION, "acceleration", "g", -3, -16.0, 16.0},
     {SENSOR_ANGULAR_RATE, "angular_rate", "deg/s", -1, -2048.0, 2048.0},
-    {SENSOR_MAGNETIC_FIELD, "magnetic_field", "uT", -1, -3000.0, 3000.0},
+    {SENSOR_MAGNETIC_FIELD, "magnetic_field", "\xC2\xB5" "T", -1, -3000.0, 3000.0},
     {SENSOR_HEADING, "heading", "deg", -1, 0.0, 360.0},
     {SENSOR_TILT, "tilt", "deg", -1, 0.0, 180.0},
 };
