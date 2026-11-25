@@ -1032,6 +1032,25 @@ reviewers' agreement, constitution I; who exactly is settled in task T067 of fea
   on opening; after `fetch_area.py --from-ha` the same console shows that site's fields under them;
   the framing rules (empty, one device, outlier, stale) and the area choice pass their unit tests.
 
+## Open questions
+
+### Answered
+
+| Question | Answer | Who | When |
+|---|---|---|---|
+| `SENSOR_DATA` format, sensor names and failed reads | Generic topic `solaris/nodes/<device_id>/sensors` (§3.6), `readings[{sensor_id, name, unit, value}]`; names and units from the binary sensor type registry (`temperature`, `humidity`, `pressure`, `illuminance`, `soil_moisture`, `voltage`, plus `0x80`–`0x85`: `altitude`, `acceleration`, `angular_rate`, `magnetic_field`, `heading`, `tilt`), never `air_temp`/`rh`; `INT32_MIN` → `value: null` (unknown in HA, never 0). | Weaam (SCRUM-19), Oshri (PR #36), Ron (§3.6) | 2026-11-25 |
+| Is a `seq_num` gap a lost message? | **No.** `seq` advances on every radio transmission (retries, ACKs, frames without an MQTT topic). Gaps are logged as INFO `seq_gap`, never reported as missing or lost. | Weaam (PR #29) | 2026-11-25 |
+| Official delivery KPI for the field test | `tools/kpi/link_report.py` on the Gateway USB log (`gateway/publish.py --log`). `ingestor.report delivery` and `data-kpi` report LOCATION cycles received ÷ expected ("reporting rate at HQ"). | Ron / team (SCRUM-33) | 2026-11-25 |
+| How is `tag_id` derived from BLE beacons? | 32-bit id (8 lowercase hex digits): iBeacon `major << 16 \| minor`; Eddystone-UID = last 4 bytes of the 6-byte instance id. | Oshri (SCRUM-21) | 2026-11-25 |
+| Receiving-device clock sync and frame hold | Synced from GPS (T-Beam L76K) and NTP over cellular; while unsynced, no time is sent to nodes and frames are held with monotonic `rx_millis`, published with computed `gw_received_at` once synced. | Yair (PR #21) | 2026-11-23 / 2026-11-24 |
+| Tag sightings topic and ordering | `solaris/tags/<tag_id>/location` (§3.5), incl. optional `timestamp_source`; retained message = newest sighting; older sightings arriving live (`retain=false`) are stored by the ingestor and ignored by HA's tracker template. | Ron, Yair, Weaam (PR #24) | 2026-11-25 |
+| Demo and field-test report interval | **30 s** (`edge_demo`, `EDGE_INTERVAL_S=30`, `LOCATION_INTERVAL_S=30`, `field-test.json` `report_interval_s: 30`, stale = 2.5 intervals = 75 s; 60 s alternative with 4 nodes). | Oshri (PR #36), Ron | 2026-11-25 |
+
+### Still open (US10, contract v0.2 — after the demo and field test)
+
+See User Story 10 (`Q10-1` rates and energy, `Q10-2` satellite subset, `Q10-3` transport field,
+`Q10-4` board sensors). None blocks US0, US9 or US11.
+
 ## Assumptions
 
 ### Scope and dependencies

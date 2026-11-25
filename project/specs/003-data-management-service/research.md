@@ -165,7 +165,7 @@ Each decision has a Decision, a Rationale and the Alternatives considered. Requi
   | `E(s) > E(last)` | `reset`, reason `reboot` | audit `sequence_reset` (info, previous/new epoch), **no missing count**, `last := s` |
   | `E(s) < E(last)` | `reset`, reason `backward` | audit `sequence_reset` (info), `last := s` |
   | same epoch, `s == 0 and last > 0` | `reset`, reason `zero` | audit (info), `last := 0` (only possible in epoch 0) |
-  | same epoch, `1 < d ≤ threshold` | `gap` | missing event and `sequence_gap` audit, `missing = d − 1`; `last := s` |
+  | same epoch, `1 < d ≤ threshold` | `gap` | seq gap row (`missing_data_events`) and INFO `seq_gap` audit, `skipped_count = d − 1` (not a lost message: Weaam, PR #29, 2026-11-25); `last := s` |
   | same epoch, `d > threshold` | `reset`, reason `forward_jump` | audit (**warning**), `last := s` |
   | same epoch, `−threshold ≤ d ≤ 0` | `duplicate` | `_ingest.duplicate = true`, `last` unchanged |
   | same epoch, `d < −threshold` | `reset`, reason `backward` | audit (info), `last := s` |

@@ -575,10 +575,11 @@ reviewers named in the contract header, constitution I)
 
 ### Defaults chosen (adjustable in planning)
 
-- **Sequence numbering** (D3, A4): the per-boot counter starts at 0 at every boot and wraps into
-  the next boot counter after 65 535 (`MeshCommBase::takeSeq`, tested in the firmware). **Reset
-  threshold** within one boot counter: 1 000, as before. Still open (OQ-3): whether every per-boot
-  number becomes exactly one MQTT message.
+- **Sequence numbering** (D3, A4, #29): the per-boot counter starts at 0 at every cold boot and wraps
+  into the next boot counter after 65 535 (`MeshCommBase::takeSeq`, tested in the firmware). **Reset
+  threshold** within one boot counter: 1 000, as before. Answered 2026-11-25 (Weaam, PR #29, OQ-3):
+  a node's `seq` advances on every radio transmission (including frames without an MQTT topic,
+  retries and ACKs), so a `seq_num` gap is **not** a lost message.
 - **Rolling window**: the last 50 values per node and metric. **Minimum** before anomaly
   detection: 10 values.
 - **Storage outage buffer**: up to 10 000 messages held in memory.
@@ -612,15 +613,19 @@ requirements on behaviour:
   database service, are added complexity under constitution VII. They are justified by the
   request's explicit storage-swap goal for later phases and by FR-027.
 
-### Questions for other layers
+### Open questions (answered)
 
-| # | To | Question | Status |
+| # | Question | Answer | Who & when |
 |---|---|---|---|
-| OQ-1 | Yair | How is the receiving device's clock synchronized? | **Answered 2026-11-23 (A3)**: GPS (T-Beam L76K) and NTP over cellular; an unsynced Advanced Node fills no `gw_received_at` |
-| OQ-2 | Weaam, Yair | Agree `seq_num` = epoch × 65 536 + seq. | **Answered 2026-11-23 (A4)**: matches Weaam's firmware (`takeSeq`) and Yair's Gateway; formalised in contract §5.5/§7 by T085 |
-| OQ-3 | Weaam | Does the per-boot counter start at 0? What at 65 535? Does every per-boot number become exactly one MQTT message? | Start and wrap **answered (A4)**: starts at 0, wraps into epoch + 1. Still open: one number per MQTT message (no control frames or retransmissions with their own numbers); assumed yes |
-| A1 | Yair | (downlink, out of scope) How is command execution reported? | **Answered 2026-11-23**: see *Constraints recorded for the later downlink feature* |
-| A2 | Yair | Are v0.1 examples for the gateway fields missing? | **Answered 2026-11-23**: on `main` since PR #6; only a `location` fix-age example is missing (T036) |
+| OQ-1 | How is the receiving device's clock synchronized, and what happens before sync? | GPS (T-Beam L76K) and NTP over cellular when available. An unsynced receiving device sends no time to nodes and publishes no unsynced times: it **holds** frames with monotonic `rx_millis` and publishes them with computed `gw_received_at` once synced (frames held across a restart are dropped and counted). | Yair, 2026-11-23 / revised 2026-11-24 (PR #21) |
+| OQ-2 | How is `seq_num` encoded from `epoch` and `seq`? | `seq_num = epoch × 65 536 + seq`, where `epoch` is the cold-boot counter (power-on or reset, continuing from RTC memory across deep-sleep wake-ups). | Weaam & Yair, 2026-11-23 (PR #21) |
+| OQ-3 | Does `seq` start at 0, how does it wrap at 65 535, and is a `seq_num` gap a lost message? | `seq` starts at 0 on cold boot and wraps past 65 535 into `epoch + 1`, `seq = 0`. A `seq_num` gap is **not** a lost message: `seq` advances on every radio transmission (retries, ACKs, and frame types with no MQTT topic). Kept as INFO `seq_gap` only. | Weaam, 2026-11-23 (PR #21) & 2026-11-25 (PR #29) |
+| OQ-4 | How is Packet Delivery Ratio (PDR) measured for the field test? | Official PDR comes from `tools/kpi/link_report.py` on the Gateway USB log (`gateway/publish.py --log`), never from `seq_num` gaps. `ingestor.report delivery` reports LOCATION cycles received ÷ expected (reporting rate at HQ). | Ron / team, 2026-11-25 (SCRUM-33) |
+| OQ-5 | What format, names and units carry `SENSOR_DATA` readings? | Names and units come directly from the binary sensor type registry (`temperature`, `humidity`, `pressure`, `illuminance`, `soil_moisture`, `voltage`, plus `0x80`–`0x85`: `altitude`, `acceleration`, `angular_rate`, `magnetic_field`, `heading`, `tilt`), `INT32_MIN` → `null` (failed read), published on `solaris/nodes/<device_id>/sensors` (§3.6). | Weaam, 2026-11-25 (SCRUM-19); Oshri, 2026-11-25 (PR #36) |
+| OQ-6 | How is `tag_id` derived from BLE beacons? | 32-bit unsigned value (8 lowercase hex digits): iBeacon `major << 16 \| minor`; Eddystone-UID = last 4 bytes of the 6-byte instance id. | Oshri, 2026-11-25 (SCRUM-21) |
+| OQ-7 | What is the node report interval for the demo and field test? | **30 s** (`edge_demo`, `EDGE_INTERVAL_S=30`, `LOCATION_INTERVAL_S=30`, stale = 2.5 intervals = 75 s; 60 s is the alternative with 4 nodes). | Oshri, 2026-11-25 (PR #36) |
+| A1 | (downlink, out of scope) How is command execution reported? | No execution report: node sends ERROR on failure; states are queued → delivered (ACK) → failed (ERROR), never "executed". | Yair, 2026-11-23 (PR #21) |
+| A2 | Are v0.1 examples for the gateway fields missing? | On `main` since PR #6; only `location__fix_age.json` remained (T036). | Yair, 2026-11-23 |
 
 ## Revision 2026-11-23 (Yair's review of Phase B)
 
