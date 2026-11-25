@@ -208,9 +208,9 @@ class PostgresTelemetryRepository(TelemetryRepository):
         gap_index = None
         if result.missing is not None:
             _aware(result.missing.detected_at, "detected_at")
-            gaps = [i for i, a in enumerate(result.audits) if a.event_type is AuditEvent.SEQUENCE_GAP]
+            gaps = [i for i, a in enumerate(result.audits) if a.event_type is AuditEvent.SEQ_GAP]
             if len(gaps) != 1:
-                raise StorageError("a missing-data event needs exactly one sequence_gap audit in the result")
+                raise StorageError("a seq-gap event needs exactly one seq_gap audit in the result")
             gap_index = gaps[0]
 
         def tx(conn):
@@ -222,7 +222,7 @@ class PostgresTelemetryRepository(TelemetryRepository):
             for i, a in enumerate(result.audits):
                 details = dict(a.details)
                 if i == gap_index:
-                    details["missing_event_id"] = missing_id
+                    details["seq_gap_id"] = missing_id
                 audit_ids.append(conn.execute(
                     audit_logs.insert().returning(audit_logs.c.id),
                     {"event_type": a.event_type.value, "device_id": a.device_id,

@@ -79,7 +79,7 @@ def epoch_of(seq_num: int) -> int:
 class SeqResult:
     kind: str                 # uncounted | baseline | next | gap | duplicate | reset
     last: int | None          # the node's last_seq after this message
-    missing: int = 0          # gap only
+    missing: int = 0          # gap only: seq_num values skipped (not lost messages, contract #29)
     expected: int | None = None
     received: int | None = None
     reason: str | None = None  # reset only: reboot | backward | zero | forward_jump
@@ -221,10 +221,12 @@ class Handler:
         missing = None
         seq = classify_seq(state.last_seq, seq_num)
         if seq.kind == "gap":
+            # A gap is kept for analysis, never counted as lost messages: a node's seq also
+            # advances on frames with no topic, retries and ACKs (contract v0.1 §5.5, Q2, #29).
             missing = MissingDataEvent(device_id, received_at, seq.expected, seq.received, seq.missing)
-            audits.append(AuditEntry(AuditEvent.SEQUENCE_GAP, device_id, received_at, Severity.WARNING, {
-                "expected_seq": seq.expected, "received_seq": seq.received, "missing_count": seq.missing,
-                "epoch": epoch_of(seq.received)}))
+            audits.append(AuditEntry(AuditEvent.SEQ_GAP, device_id, received_at, Severity.INFO, {
+                "previous_seq": state.last_seq, "received_seq": seq.received, "expected_seq": seq.expected,
+                "skipped_count": seq.missing, "epoch": epoch_of(seq.received)}))
         elif seq.kind == "reset":
             severity = Severity.WARNING if seq.reason == "forward_jump" else Severity.INFO
             audits.append(AuditEntry(AuditEvent.SEQUENCE_RESET, device_id, received_at, severity, {

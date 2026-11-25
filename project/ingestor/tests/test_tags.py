@@ -125,8 +125,8 @@ def test_tag_frame_after_gap_gives_one_gap(handler, memory_repo, device_id):
     send(handler, tag_msg(tag_id(), device_id, sec=0, seq=100))
     for _ in range(3):
         send(handler, tag_msg(tag_id(), device_id, sec=60, seq=103))
-    gaps = memory_repo.audit_entries(device_id=device_id, event_type=AuditEvent.SEQUENCE_GAP)
-    assert len(gaps) == 1 and gaps[0].details["missing_count"] == 2
+    gaps = memory_repo.audit_entries(device_id=device_id, event_type=AuditEvent.SEQ_GAP)
+    assert len(gaps) == 1 and gaps[0].details["skipped_count"] == 2
     [d] = memory_repo.delivery_counts(at(-10), at(200), device_id=device_id)
     assert (d.received, d.missing) == (2, 2)
 
@@ -139,9 +139,22 @@ def test_tag_frames_and_node_messages_share_one_sequence(handler, memory_repo, d
     send(handler, tag_msg(tag_id(), device_id, sec=10, seq=2))
     battery.update(timestamp=ts(20), seq_num=3)
     handler.process(f"solaris/nodes/{device_id}/battery", json.dumps(battery).encode(), at(21))
-    assert memory_repo.audit_entries(device_id=device_id, event_type=AuditEvent.SEQUENCE_GAP) == []
+    assert memory_repo.audit_entries(device_id=device_id, event_type=AuditEvent.SEQ_GAP) == []
     [d] = memory_repo.delivery_counts(at(-10), at(100), device_id=device_id)
     assert (d.received, d.missing) == (3, 0)
+
+
+def test_one_frame_counts_once_per_heard_by(handler, memory_repo, device_id):
+    """Contract §3.5: a TAG_REPORT's seq_num counts once for each node that heard the tags."""
+    other = device_id + "b"
+    tags = [tag_id() for _ in range(3)]
+    for t in tags:                       # both nodes heard the same three tags in their own frame
+        send(handler, tag_msg(t, device_id, seq=7))
+        send(handler, tag_msg(t, other, seq=7))
+    counts = {d.device_id: (d.received, d.missing) for d in memory_repo.delivery_counts(at(-10), at(100))
+              if d.device_id in (device_id, other)}
+    assert counts == {device_id: (1, 0), other: (1, 0)}
+    assert memory_repo.audit_entries(event_type=AuditEvent.SEQ_GAP, device_id=device_id) == []
 
 
 def test_invalid_tag_message_rejected(handler, memory_repo, device_id):

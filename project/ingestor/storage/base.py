@@ -23,7 +23,8 @@ class AuditEvent(str, enum.Enum):
     NODE_REMOVED = "node_removed"
     CLOCK_UNSYNCHRONIZED = "clock_unsynchronized"
     CLOCK_RESYNCHRONIZED = "clock_resynchronized"
-    SEQUENCE_GAP = "sequence_gap"
+    SEQUENCE_GAP = "sequence_gap"   # history only (before contract #29); never written again
+    SEQ_GAP = "seq_gap"             # INFO: seq_num values skipped; not lost messages (contract §5.5, #29)
     SEQUENCE_RESET = "sequence_reset"
     MESSAGE_REJECTED = "message_rejected"
     ANOMALY = "anomaly"
@@ -133,6 +134,9 @@ class AuditEntry:
 
 @dataclass(frozen=True)
 class MissingDataEvent:
+    """One `seq_num` gap (table missing_data_events): `missing_count` = values skipped, not lost
+    messages (contract v0.1 §5.5 after #29). Also called ``SeqGapEvent``."""
+
     device_id: str
     detected_at: datetime
     expected_seq: int
@@ -141,6 +145,9 @@ class MissingDataEvent:
     id: int | None = None
     audit_id: int | None = None
     """Both set by the repository (on read); ignored on save."""
+
+
+SeqGapEvent = MissingDataEvent   # the name data-model §7 uses
 
 
 @dataclass(frozen=True)
@@ -200,9 +207,9 @@ class TelemetryRepository(ABC):
         """Store audits (in order), the missing event, the record (skipped if its replay key
         exists) and the node state, all or nothing.
 
-        When ``result.missing`` is set, the repository links it to the ``sequence_gap`` audit in
-        the same result both ways: the event's ``audit_id`` and the audit's
-        ``details["missing_event_id"]`` (both rows are immutable, so the ids are reserved first).
+        When ``result.missing`` (a seq gap) is set, the repository links it to the ``seq_gap`` audit
+        in the same result both ways: the event's ``audit_id`` and the audit's
+        ``details["seq_gap_id"]`` (both rows are immutable, so the ids are reserved first).
         """
 
     @abstractmethod

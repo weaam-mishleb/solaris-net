@@ -133,9 +133,9 @@ class InMemoryTelemetryRepository(TelemetryRepository):
         gap_index = None
         if result.missing is not None:
             _check_missing(result.missing)
-            gaps = [i for i, a in enumerate(result.audits) if a.event_type is AuditEvent.SEQUENCE_GAP]
+            gaps = [i for i, a in enumerate(result.audits) if a.event_type is AuditEvent.SEQ_GAP]
             if len(gaps) != 1:
-                raise StorageError("a missing-data event needs exactly one sequence_gap audit in the result")
+                raise StorageError("a seq-gap event needs exactly one seq_gap audit in the result")
             gap_index = gaps[0]
 
         with self._lock:
@@ -144,7 +144,7 @@ class InMemoryTelemetryRepository(TelemetryRepository):
             for i, a in enumerate(result.audits):
                 details = copy.deepcopy(a.details)
                 if i == gap_index:
-                    details["missing_event_id"] = missing_id
+                    details["seq_gap_id"] = missing_id
                 aid = len(self._audits) + 1
                 self._audits.append(replace(_utc(a, "occurred_at"), details=details, id=aid))
                 audit_ids.append(aid)
