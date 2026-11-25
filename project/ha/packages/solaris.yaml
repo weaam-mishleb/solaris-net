@@ -6,7 +6,14 @@
 #   2. Ingest             - validates every v0.1 message, registers new nodes via MQTT Discovery (D4)
 #   3. Battery alerts     - warning / critical with hysteresis (D7)
 #   4. Offline alerts     - missed_reports x report_interval, checked every minute (D8)
-#   5. Settings           - 8 operator-tunable helpers, seeded once with defaults (D9)
+#   5. Settings           - operator-tunable helpers, seeded once with defaults (D9; specs/005 adds
+#                           per-kind report intervals and alert thresholds, seeded by *_v2)
+#   7. Kinds (specs/005)  - device kind from the id prefix (sm-, wx-, cow-, ...), stored once per
+#                           node; it picks the report interval, the HA area and the dashboard view
+#   6. Tags               - one device_tracker per BLE tag on solaris/tags/<tag_id>/location
+#                           (contract v0.1 section 3.5; specs/005 User Story 0, field test)
+#   8. Field Console      - two sidebar pages (specs/005 User Story 9): the live Field Console and
+#                           the unchanged design simulator; files in ha/www/solaris (/local/solaris/)
 #
 # Concurrency rule: only the registry template sensor writes node state, and only in response
 # to the events solaris_node_seen / solaris_alert_state / solaris_node_removed / HA start.
@@ -71,18 +78,183 @@ input_number:
     step: 1
     mode: box
     icon: mdi:lan-disconnect
-  solaris_report_interval_min:
-    name: "Solaris expected reporting interval (min)"
+  # Per-kind report interval (specs/005 data-model section 2). Offline and staleness timeout =
+  # solaris_offline_missed_reports x this interval. Replaces the global solaris_report_interval_min.
+  solaris_interval_sm_min:
+    name: "Solaris interval: soil station (min)"
     min: 1
     max: 1440
     step: 1
     unit_of_measurement: "min"
     mode: box
     icon: mdi:timer-outline
+  solaris_interval_wx_min:
+    name: "Solaris interval: weather station (min)"
+    min: 1
+    max: 1440
+    step: 1
+    unit_of_measurement: "min"
+    mode: box
+    icon: mdi:timer-outline
+  solaris_interval_tr_min:
+    name: "Solaris interval: insect trap (min)"
+    min: 1
+    max: 1440
+    step: 1
+    unit_of_measurement: "min"
+    mode: box
+    icon: mdi:timer-outline
+  solaris_interval_lw_min:
+    name: "Solaris interval: leaf wetness (min)"
+    min: 1
+    max: 1440
+    step: 1
+    unit_of_measurement: "min"
+    mode: box
+    icon: mdi:timer-outline
+  solaris_interval_wl_min:
+    name: "Solaris interval: water level (min)"
+    min: 1
+    max: 1440
+    step: 1
+    unit_of_measurement: "min"
+    mode: box
+    icon: mdi:timer-outline
+  solaris_interval_cow_min:
+    name: "Solaris interval: livestock collar (min)"
+    min: 1
+    max: 1440
+    step: 1
+    unit_of_measurement: "min"
+    mode: box
+    icon: mdi:timer-outline
+  solaris_interval_atv_min:
+    name: "Solaris interval: field ATV (min)"
+    min: 1
+    max: 1440
+    step: 1
+    unit_of_measurement: "min"
+    mode: box
+    icon: mdi:timer-outline
+  solaris_interval_trk_min:
+    name: "Solaris interval: tractor repeater (min)"
+    min: 1
+    max: 1440
+    step: 1
+    unit_of_measurement: "min"
+    mode: box
+    icon: mdi:timer-outline
+  solaris_interval_r_min:
+    name: "Solaris interval: relay (min)"
+    min: 1
+    max: 1440
+    step: 1
+    unit_of_measurement: "min"
+    mode: box
+    icon: mdi:timer-outline
+  solaris_interval_an_min:
+    name: "Solaris interval: Advanced Node (min)"
+    min: 1
+    max: 1440
+    step: 1
+    unit_of_measurement: "min"
+    mode: box
+    icon: mdi:timer-outline
+  solaris_interval_tg_min:
+    name: "Solaris interval: tag node (min)"
+    min: 1
+    max: 1440
+    step: 1
+    unit_of_measurement: "min"
+    mode: box
+    icon: mdi:timer-outline
+  solaris_interval_unknown_min:
+    name: "Solaris interval: kind unknown (min)"
+    min: 1
+    max: 1440
+    step: 1
+    unit_of_measurement: "min"
+    mode: box
+    icon: mdi:timer-outline
+  # Alert thresholds (specs/005 data-model section 2; placeholders until the hardware confirms them)
+  solaris_irrigation_below_pct:
+    name: "Solaris irrigation needed below (%)"
+    min: 0
+    max: 100
+    step: 1
+    unit_of_measurement: "%"
+    mode: box
+    icon: mdi:water-alert
+  solaris_irrigation_for_min:
+    name: "Solaris irrigation needed after (min)"
+    min: 1
+    max: 1440
+    step: 1
+    unit_of_measurement: "min"
+    mode: box
+    icon: mdi:timer-sand
+  solaris_fever_above_c:
+    name: "Solaris possible fever above (°C)"
+    min: 35
+    max: 43
+    step: 0.1
+    unit_of_measurement: "°C"
+    mode: box
+    icon: mdi:thermometer-alert
+  solaris_fever_for_min:
+    name: "Solaris possible fever after (min)"
+    min: 1
+    max: 1440
+    step: 1
+    unit_of_measurement: "min"
+    mode: box
+    icon: mdi:timer-sand
+  solaris_an_link_down_min:
+    name: "Solaris Advanced Node link down after (min)"
+    min: 1
+    max: 1440
+    step: 1
+    unit_of_measurement: "min"
+    mode: box
+    icon: mdi:lan-disconnect
+  solaris_health_min_delivery_pct:
+    name: "Solaris network healthy: delivery at least (%)"
+    min: 0
+    max: 100
+    step: 1
+    unit_of_measurement: "%"
+    mode: box
+    icon: mdi:check-network
+  solaris_health_max_p95_s:
+    name: "Solaris network healthy: p95 latency at most (s)"
+    min: 1
+    max: 3600
+    step: 1
+    unit_of_measurement: "s"
+    mode: box
+    icon: mdi:timer-alert
+
+# Notify group for every Solaris alert (specs/005 FR-018, research R9). Members: one git-ignored file
+# per phone in docker/homeassistant/config/notify_members/ (quickstart Q9), plus the committed
+# 00-noop.yaml. HA does not create a group with no members, and a call to a missing notify action
+# stops a script even with continue_on_error (checked 2026-11-24 on HA 2026.11.2, research R9), so the group
+# always has the no-op member below. Alerts still create their own persistent notification.
+notify:
+  - platform: group
+    name: solaris_operators
+    services: !include_dir_list ../notify_members
+
+command_line:
+  - notify:
+      name: solaris_noop   # notify.solaris_noop: reads the message and discards it
+      command: "cat > /dev/null"
 
 input_boolean:
   solaris_defaults_seeded:
     name: "Solaris alert defaults seeded"
+    icon: mdi:check-decagram
+  solaris_defaults_seeded_v2:
+    name: "Solaris defaults seeded (kinds and specs/005 thresholds)"
     icon: mdi:check-decagram
 
 # ----------------------------------------------------------------------------------------------
@@ -99,6 +271,9 @@ template:
       - trigger: event
         event_type: solaris_node_removed
         id: removed
+      - trigger: event
+        event_type: solaris_condition_state
+        id: condition
       - trigger: homeassistant
         event: start
         id: start
@@ -122,7 +297,27 @@ template:
               {%- set old = nodes.get(d.device_id) or {'device_id': d.device_id, 'first_seen': d.rx, 'battery_severity': 'none'} -%}
               {%- set rec = dict(old, last_rx=d.rx, offline=false) -%}
               {%- if d.battery_severity is defined -%}{%- set rec = dict(rec, battery_severity=d.battery_severity) -%}{%- endif -%}
+              {#- specs/005 data-model section 3: kind is set once; an_id follows the latest AN. -#}
+              {%- if rec.kind is not defined and d.kind is defined -%}{%- set rec = dict(rec, kind=d.kind) -%}{%- endif -%}
+              {%- if d.an_id is defined and d.an_id -%}{%- set rec = dict(rec, an_id=d.an_id) -%}{%- endif -%}
+              {%- if d.reading_keys is defined -%}
+                {%- set rec = dict(rec, readings=((rec.get('readings') or []) + (d.reading_keys | reject('in', rec.get('readings') or []) | list))) -%}
+              {%- endif -%}
               {{ dict(nodes, **{d.device_id: rec}) }}
+            {%- elif trigger.id == 'condition' -%}
+              {#- solaris_condition_state: one alert condition of one node (U2). since: null clears it. -#}
+              {%- set d = trigger.event.data -%}
+              {%- if d.device_id in nodes -%}
+                {%- set rec = nodes[d.device_id] -%}
+                {%- set conds = rec.get('conditions') or {} -%}
+                {%- if d.since -%}
+                  {%- set conds = dict(conds, **{d.alert_type: {'since': d.since, 'active': d.active | default(false)}}) -%}
+                {%- else -%}
+                  {%- for k, v in conds.items() if k != d.alert_type -%}{%- set ns.out = dict(ns.out, **{k: v}) -%}{%- endfor -%}
+                  {%- set conds = ns.out -%}
+                {%- endif -%}
+                {{ dict(nodes, **{d.device_id: dict(rec, conditions=conds)}) }}
+              {%- else -%}{{ nodes }}{%- endif -%}
             {%- elif trigger.id == 'offline' -%}
               {%- for k, v in nodes.items() -%}
                 {%- set ns.out = dict(ns.out, **{k: (dict(v, offline=true) if k in trigger.event.data.device_ids else v)}) -%}
@@ -142,10 +337,44 @@ template:
               {{ ns.out }}
             {%- else -%}{{ nodes }}{%- endif -%}
 
+  # Tag registry (specs/005 data-model section 10). State = number of known tags. Tags are not
+  # nodes, so they stay out of the node registry (no offline or battery alerts for tags).
+  - triggers:
+      - trigger: event
+        event_type: solaris_tag_seen
+        id: seen
+      - trigger: event
+        event_type: solaris_tag_removed
+        id: removed
+    sensor:
+      - name: "Solaris tag registry"
+        unique_id: solaris_tag_registry
+        icon: mdi:tag-multiple
+        unit_of_measurement: "tags"
+        state: >-
+          {%- set tags = (this.attributes.get('tags') or {}) if this is defined else {} -%}
+          {%- set n = tags | count -%}
+          {%- if trigger.id == 'seen' and trigger.event.data.tag_id not in tags -%}{{ n + 1 }}
+          {%- elif trigger.id == 'removed' and trigger.event.data.tag_id in tags -%}{{ n - 1 }}
+          {%- else -%}{{ n }}{%- endif -%}
+        attributes:
+          tags: >-
+            {%- set tags = (this.attributes.get('tags') or {}) if this is defined else {} -%}
+            {%- set ns = namespace(out={}) -%}
+            {%- if trigger.id == 'seen' and trigger.event.data.tag_id not in tags -%}
+              {{ dict(tags, **{trigger.event.data.tag_id: trigger.event.data.rx}) }}
+            {%- elif trigger.id == 'removed' -%}
+              {%- for k, v in tags.items() if k != trigger.event.data.tag_id -%}
+                {%- set ns.out = dict(ns.out, **{k: v}) -%}
+              {%- endfor -%}
+              {{ ns.out }}
+            {%- else -%}{{ tags }}{%- endif -%}
+
 recorder:
   exclude:
     entities:
       - sensor.solaris_node_registry
+      - sensor.solaris_tag_registry
 
 # ----------------------------------------------------------------------------------------------
 # Automations
@@ -170,7 +399,6 @@ automation:
       recovery_pct: 2
       recovery_v: 0.05
       missed_reports: 3
-      report_interval_min: 15
     actions:
       - action: input_number.set_value
         target: { entity_id: input_number.solaris_battery_warn_pct }
@@ -193,11 +421,60 @@ automation:
       - action: input_number.set_value
         target: { entity_id: input_number.solaris_offline_missed_reports }
         data: { value: "{{ missed_reports }}" }
-      - action: input_number.set_value
-        target: { entity_id: input_number.solaris_report_interval_min }
-        data: { value: "{{ report_interval_min }}" }
       - action: input_boolean.turn_on
         target: { entity_id: input_boolean.solaris_defaults_seeded }
+
+  # Seed the specs/005 defaults once (data-model sections 1-2). The ONLY place these numbers live.
+  # Separate flag, so installs seeded before specs/005 get them too. The kind table (anchor
+  # solaris_kinds) is also read by solaris_ingest (prefix lookup) and the discovery script (area).
+  - id: solaris_seed_defaults_v2
+    alias: "Solaris: seed kind intervals and thresholds"
+    mode: single
+    triggers:
+      - trigger: homeassistant
+        event: start
+    conditions:
+      - condition: state
+        entity_id: input_boolean.solaris_defaults_seeded_v2
+        state: "off"
+    variables:
+      # Longest prefix first (trk- before tr-). Intervals are placeholders (spec Defaults).
+      kinds: &solaris_kinds
+        - { key: trk, prefix: "trk-", area: "Solaris · Vehicles", view: livestock, interval: 5, name_key: kind.trk }
+        - { key: cow, prefix: "cow-", area: "Solaris · Herd", view: livestock, interval: 10, name_key: kind.cow }
+        - { key: atv, prefix: "atv-", area: "Solaris · Vehicles", view: livestock, interval: 5, name_key: kind.atv }
+        - { key: sm, prefix: "sm-", area: "Solaris · Soil", view: fields, interval: 15, name_key: kind.sm }
+        - { key: wx, prefix: "wx-", area: "Solaris · Weather", view: fields, interval: 15, name_key: kind.wx }
+        - { key: tr, prefix: "tr-", area: "Solaris · Crop protection", view: fields, interval: 15, name_key: kind.tr }
+        - { key: lw, prefix: "lw-", area: "Solaris · Crop protection", view: fields, interval: 15, name_key: kind.lw }
+        - { key: wl, prefix: "wl-", area: "Solaris · Water", view: fields, interval: 15, name_key: kind.wl }
+        - { key: an, prefix: "an-", area: "Solaris · Backbone", view: devices, interval: 5, name_key: kind.an }
+        - { key: tg, prefix: "tg-", area: "Solaris · Tags", view: devices, interval: 15, name_key: kind.tg }
+        - { key: r, prefix: "r-", area: "Solaris · Backbone", view: devices, interval: 5, name_key: kind.r }
+        - { key: unknown, prefix: "", area: "Solaris · Kind unknown", view: devices, interval: 15, name_key: kind.unknown }
+      thresholds:
+        solaris_irrigation_below_pct: 16
+        solaris_irrigation_for_min: 10
+        solaris_fever_above_c: 39.5
+        solaris_fever_for_min: 20
+        solaris_an_link_down_min: 10
+        solaris_health_min_delivery_pct: 95
+        solaris_health_max_p95_s: 60
+    actions:
+      - repeat:
+          for_each: "{{ kinds }}"
+          sequence:
+            - action: input_number.set_value
+              target: { entity_id: "input_number.solaris_interval_{{ repeat.item.key }}_min" }
+              data: { value: "{{ repeat.item.interval }}" }
+      - repeat:
+          for_each: "{{ thresholds | list }}"
+          sequence:
+            - action: input_number.set_value
+              target: { entity_id: "input_number.{{ repeat.item }}" }
+              data: { value: "{{ thresholds[repeat.item] }}" }
+      - action: input_boolean.turn_on
+        target: { entity_id: input_boolean.solaris_defaults_seeded_v2 }
 
   # Ingest every v0.1 message: validate, register, evaluate battery, clear offline (D4, D7, D8).
   - id: solaris_ingest
@@ -212,6 +489,7 @@ automation:
       - trigger: mqtt
         topic: "solaris/nodes/+/location"
     variables:
+      kinds: *solaris_kinds
       device_id: "{{ trigger.topic.split('/')[2] }}"
       mtype: "{{ trigger.topic.split('/')[3] }}"
       p: "{{ trigger.payload_json if trigger.payload_json is defined and trigger.payload_json is mapping else {} }}"
@@ -246,55 +524,30 @@ automation:
           rec: "{{ (state_attr('sensor.solaris_node_registry', 'nodes') or {}).get(device_id) }}"
           is_new: "{{ rec is none }}"
           rx: "{{ now().isoformat() }}"
-      # --- New node: publish the 5 discovery configs (data-model.md Discovery Entity) --------
+          # specs/005 R1: the ONLY prefix lookup. Stored in the registry (NodeRecord.kind) on the
+          # first message; nodes registered before specs/005 get it (and new discovery) once.
+          needs_kind: "{{ is_new or rec.kind is not defined }}"
+          kind: >-
+            {%- if not needs_kind -%}{{ rec.kind }}
+            {%- else -%}
+              {%- set ns = namespace(k='unknown') -%}
+              {%- for row in kinds if row.prefix and ns.k == 'unknown' and device_id.startswith(row.prefix) -%}
+                {%- set ns.k = row.key -%}
+              {%- endfor -%}{{ ns.k }}
+            {%- endif -%}
+      # --- New node (or first message after specs/005): register via the one discovery script ----
+      - if:
+          - condition: template
+            value_template: "{{ needs_kind }}"
+        then:
+          - action: script.solaris_publish_discovery
+            data:
+              device_id: "{{ device_id }}"
+              kind: "{{ kind }}"
       - if:
           - condition: template
             value_template: "{{ is_new }}"
         then:
-          - repeat:
-              for_each: >-
-                {%- set dev = {'identifiers': ['solaris_' ~ device_id], 'name': 'Solaris ' ~ device_id,
-                               'manufacturer': 'Solaris Net', 'model': 'node (contract v0.1)'} -%}
-                {%- set org = {'name': 'Solaris Net HA package'} -%}
-                {#- Value templates are evaluated later by MQTT discovery, so keep them literal. -#}
-                {%- set vt_voltage -%}{% raw %}{{ value_json.voltage }}{% endraw %}{%- endset -%}
-                {%- set vt_percentage -%}{% raw %}{{ value_json.percentage }}{% endraw %}{%- endset -%}
-                {%- set vt_timestamp -%}{% raw %}{{ value_json.timestamp }}{% endraw %}{%- endset -%}
-                {%- set vt_location -%}{% raw %}{{ {"latitude": value_json.lat, "longitude": value_json.lon, "gps_accuracy": 0} | tojson }}{% endraw %}{%- endset -%}
-                {%- set base = 'solaris/nodes/' ~ device_id -%}
-                {{ [
-                  {'component': 'sensor', 'object': 'battery_voltage', 'config': {
-                    'name': 'Battery voltage', 'unique_id': 'solaris_' ~ device_id ~ '_battery_voltage',
-                    'state_topic': base ~ '/battery', 'value_template': vt_voltage,
-                    'device_class': 'voltage', 'unit_of_measurement': 'V', 'state_class': 'measurement',
-                    'device': dev, 'origin': org}},
-                  {'component': 'sensor', 'object': 'battery_percentage', 'config': {
-                    'name': 'Battery', 'unique_id': 'solaris_' ~ device_id ~ '_battery_percentage',
-                    'state_topic': base ~ '/battery', 'value_template': vt_percentage,
-                    'device_class': 'battery', 'unit_of_measurement': '%', 'state_class': 'measurement',
-                    'device': dev, 'origin': org}},
-                  {'component': 'sensor', 'object': 'last_seen', 'config': {
-                    'name': 'Last seen', 'unique_id': 'solaris_' ~ device_id ~ '_last_seen',
-                    'state_topic': base ~ '/heartbeat', 'value_template': vt_timestamp,
-                    'device_class': 'timestamp', 'device': dev, 'origin': org}},
-                  {'component': 'device_tracker', 'object': 'location', 'config': {
-                    'name': 'Location', 'unique_id': 'solaris_' ~ device_id ~ '_location',
-                    'json_attributes_topic': base ~ '/location',
-                    'json_attributes_template': vt_location,
-                    'source_type': 'gps', 'device': dev, 'origin': org}},
-                  {'component': 'binary_sensor', 'object': 'online', 'config': {
-                    'name': 'Online', 'unique_id': 'solaris_' ~ device_id ~ '_online',
-                    'state_topic': 'solaris/ha/nodes/' ~ device_id ~ '/online',
-                    'payload_on': 'online', 'payload_off': 'offline', 'device_class': 'connectivity',
-                    'device': dev, 'origin': org}}
-                ] }}
-              sequence:
-                - action: mqtt.publish
-                  data:
-                    topic: "homeassistant/{{ repeat.item.component }}/{{ device_id }}/{{ repeat.item.object }}/config"
-                    payload: "{{ repeat.item.config | to_json }}"
-                    retain: true
-                    qos: 1
           - action: mqtt.publish
             data:
               topic: "solaris/ha/nodes/{{ device_id }}/online"
@@ -307,25 +560,23 @@ automation:
           - condition: template
             value_template: "{{ rec is not none and rec.offline }}"
         then:
-          - action: persistent_notification.dismiss
-            data:
-              notification_id: "solaris_offline_{{ device_id }}"
           - action: mqtt.publish
             data:
               topic: "solaris/ha/nodes/{{ device_id }}/online"
               payload: "online"
               retain: true
               qos: 1
-          - event: solaris_alert
-            event_data:
+          - action: script.solaris_notify   # specs/005 R9: dismiss + push + solaris_alert (cleared)
+            data:
               alert_id: "solaris_offline_{{ device_id }}"
               type: offline
               severity: warning
               device_id: "{{ device_id }}"
-              value: "{{ rec.last_rx }}"
-              raised_at: null
-              cleared_at: "{{ rx }}"
+              key: offline_cleared
               state: cleared
+              values:
+                device_id: "{{ device_id }}"
+                value: "{{ rec.last_rx }}"
 
       # --- Battery evaluation (D7) + registry update (single writer) -------------------------
       - if:
@@ -343,12 +594,14 @@ automation:
             event_data:
               device_id: "{{ device_id }}"
               rx: "{{ rx }}"
+              kind: "{{ kind }}"
               battery_severity: "{{ battery.severity }}"
         else:
           - event: solaris_node_seen
             event_data:
               device_id: "{{ device_id }}"
               rx: "{{ rx }}"
+              kind: "{{ kind }}"
 
       # Wait until the registry shows this message, so the next queued message reads fresh
       # state (no duplicate discovery, no stale battery severity).
@@ -356,6 +609,55 @@ automation:
           {{ ((state_attr('sensor.solaris_node_registry', 'nodes') or {}).get(device_id) or {}).get('last_rx') == rx }}
         timeout: "00:00:05"
         continue_on_timeout: true
+
+  # A kind's interval (or the missed-reports count) changed: republish the discovery configs of the
+  # affected nodes, so their staleness window (expire_after) follows (specs/005 US2-AS2, research R3).
+  # The offline sweep reads the helpers directly and needs nothing.
+  - id: solaris_interval_changed
+    alias: "Solaris: interval changed"
+    mode: queued
+    max: 20
+    triggers:
+      - trigger: state
+        entity_id:
+          - input_number.solaris_interval_sm_min
+          - input_number.solaris_interval_wx_min
+          - input_number.solaris_interval_tr_min
+          - input_number.solaris_interval_lw_min
+          - input_number.solaris_interval_wl_min
+          - input_number.solaris_interval_cow_min
+          - input_number.solaris_interval_atv_min
+          - input_number.solaris_interval_trk_min
+          - input_number.solaris_interval_r_min
+          - input_number.solaris_interval_an_min
+          - input_number.solaris_interval_tg_min
+          - input_number.solaris_interval_unknown_min
+          - input_number.solaris_offline_missed_reports
+    conditions:
+      - condition: template
+        value_template: >-
+          {{ trigger.from_state is not none and trigger.to_state is not none
+             and trigger.to_state.state | is_number and trigger.from_state.state != trigger.to_state.state }}
+    variables:
+      # '*' = every kind (the missed-reports count applies to all)
+      changed: >-
+        {{ trigger.entity_id | regex_replace('^input_number\\.solaris_interval_(.+)_min$', '\\1')
+           if trigger.entity_id.startswith('input_number.solaris_interval_') else '*' }}
+      targets: >-
+        {%- set ns = namespace(out=[]) -%}
+        {%- for k, v in (state_attr('sensor.solaris_node_registry', 'nodes') or {}).items() -%}
+          {%- if changed == '*' or (v.kind | default('unknown')) == changed -%}
+            {%- set ns.out = ns.out + [{'device_id': k, 'kind': v.kind | default('unknown')}] -%}
+          {%- endif -%}
+        {%- endfor -%}{{ ns.out }}
+    actions:
+      - repeat:
+          for_each: "{{ targets }}"
+          sequence:
+            - action: script.solaris_publish_discovery
+              data:
+                device_id: "{{ repeat.item.device_id }}"
+                kind: "{{ repeat.item.kind }}"
 
   # Offline sweep every minute (D8).
   - id: solaris_offline_sweep
@@ -366,12 +668,12 @@ automation:
         minutes: "/1"
     variables:
       missed: "{{ states('input_number.solaris_offline_missed_reports') | float(3) }}"
-      interval_min: "{{ states('input_number.solaris_report_interval_min') | float(15) }}"
-      timeout_s: "{{ missed * interval_min * 60 }}"
+      # specs/005 FR-011/FR-012: timeout per node = missed reports x its kind's interval.
       newly_offline: >-
         {%- set ns = namespace(ids=[]) -%}
         {%- for k, v in (state_attr('sensor.solaris_node_registry', 'nodes') or {}).items() -%}
-          {%- if not v.offline and v.last_rx and (now() - as_datetime(v.last_rx)).total_seconds() > timeout_s -%}
+          {%- set iv = states('input_number.solaris_interval_' ~ (v.kind or 'unknown') ~ '_min') | float(15) -%}
+          {%- if not v.offline and v.last_rx and (now() - as_datetime(v.last_rx)).total_seconds() > missed * iv * 60 -%}
             {%- set ns.ids = ns.ids + [k] -%}
           {%- endif -%}
         {%- endfor -%}
@@ -385,38 +687,173 @@ automation:
           sequence:
             - variables:
                 last_rx: "{{ state_attr('sensor.solaris_node_registry', 'nodes')[repeat.item].last_rx }}"
-            - action: persistent_notification.create
-              data:
-                notification_id: "solaris_offline_{{ repeat.item }}"
-                title: "Solaris: node {{ repeat.item }} offline"
-                message: >-
-                  No message from **{{ repeat.item }}** since
-                  {{ as_timestamp(last_rx) | timestamp_custom('%Y-%m-%d %H:%M:%S') }}
-                  (timeout {{ missed | int }} × {{ interval_min | int }} min).
+                interval_min: >-
+                  {{ states('input_number.solaris_interval_' ~ (state_attr('sensor.solaris_node_registry', 'nodes')[repeat.item].kind or 'unknown') ~ '_min') | float(15) }}
             - action: mqtt.publish
               data:
                 topic: "solaris/ha/nodes/{{ repeat.item }}/online"
                 payload: "offline"
                 retain: true
                 qos: 1
-            - event: solaris_alert
-              event_data:
+            - action: script.solaris_notify   # specs/005 R9: notification + push + solaris_alert (active)
+              data:
                 alert_id: "solaris_offline_{{ repeat.item }}"
                 type: offline
                 severity: warning
                 device_id: "{{ repeat.item }}"
-                value: "{{ last_rx }}"
-                raised_at: "{{ now().isoformat() }}"
-                cleared_at: null
+                key: offline
                 state: active
+                values:
+                  device_id: "{{ repeat.item }}"
+                  value: "{{ as_timestamp(last_rx) | timestamp_custom('%Y-%m-%d %H:%M:%S') }}"
+                  timeout: "{{ missed | int }} × {{ interval_min | int }} min"
       - event: solaris_alert_state
         event_data:
           device_ids: "{{ newly_offline }}"
+
+  # Register each new BLE tag as one device_tracker (specs/005 US0, FR-046). The tracker reads
+  # solaris/tags/<tag_id>/location itself; this automation only publishes its discovery config once.
+  # Ids cannot clash with nodes: config topic object `tag` (no node object is called that), unique id
+  # solaris_tag_<tag_id> (node unique ids end in _<object>), device identifier solaris_tag:<tag_id>
+  # (':' is not allowed in a device_id).
+  - id: solaris_tag_ingest
+    alias: "Solaris: register tags"
+    mode: queued
+    max: 500
+    triggers:
+      - trigger: mqtt
+        topic: "solaris/tags/+/location"
+    variables:
+      tag_id: "{{ trigger.topic.split('/')[2] }}"
+      p: "{{ trigger.payload_json if trigger.payload_json is defined and trigger.payload_json is mapping else {} }}"
+      # Contract checks (contracts/mqtt-v0.1.md section 3.5). Invalid messages are ignored (section 3.4).
+      valid: >-
+        {%- set la = p.get('lat') -%}{%- set lo = p.get('lon') -%}{%- set acc = p.get('accuracy_m') -%}
+        {{ p is mapping
+           and tag_id is match('^[0-9a-f]{8}$') and p.get('tag_id') == tag_id
+           and p.get('type') == 'location'
+           and p.get('timestamp') is string
+           and p.get('timestamp') is match('^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{1,3})?Z$')
+           and la is number and la is not boolean and -90 <= la <= 90
+           and lo is number and lo is not boolean and -180 <= lo <= 180
+           and acc is number and acc is not boolean and acc >= 0
+           and p.get('heard_by') is string and p.get('heard_by') is match('^[a-z0-9][a-z0-9_-]{0,31}$') }}
+    conditions:
+      - condition: template
+        value_template: "{{ valid }}"
+    actions:
+      # Read the registry here, not in the trigger-time variables (same rule as solaris_ingest).
+      - variables:
+          is_new: "{{ tag_id not in (state_attr('sensor.solaris_tag_registry', 'tags') or {}) }}"
+          rx: "{{ now().isoformat() }}"
+      - if:
+          - condition: template
+            value_template: "{{ is_new }}"
+        then:
+          - variables:
+              config: >-
+                {%- set vt -%}{% raw %}{{ {"latitude": value_json.lat, "longitude": value_json.lon,
+                    "gps_accuracy": value_json.accuracy_m, "heard_by": value_json.heard_by,
+                    "rssi": value_json.rssi, "timestamp": value_json.timestamp,
+                    "hops": value_json.get("hops"), "path": value_json.via | join(" › ")} | tojson }}{% endraw %}{%- endset -%}
+                {{ {'name': none, 'unique_id': 'solaris_tag_' ~ tag_id,
+                    'json_attributes_topic': 'solaris/tags/' ~ tag_id ~ '/location',
+                    'json_attributes_template': vt, 'source_type': 'gps', 'icon': 'mdi:tag',
+                    'device': {'identifiers': ['solaris_tag:' ~ tag_id], 'name': 'Tag ' ~ tag_id,
+                               'manufacturer': 'Solaris Net', 'model': 'BLE tag (contract v0.1 section 3.5)'},
+                    'origin': {'name': 'Solaris Net HA package'}} }}
+          - action: mqtt.publish
+            data:
+              topic: "homeassistant/device_tracker/solaris_tag_{{ tag_id }}/tag/config"
+              payload: "{{ config | to_json }}"
+              retain: true
+              qos: 1
+          - event: solaris_tag_seen
+            event_data:
+              tag_id: "{{ tag_id }}"
+              rx: "{{ rx }}"
+          - wait_template: "{{ tag_id in (state_attr('sensor.solaris_tag_registry', 'tags') or {}) }}"
+            timeout: "00:00:05"
+            continue_on_timeout: true
 
 # ----------------------------------------------------------------------------------------------
 # Scripts
 # ----------------------------------------------------------------------------------------------
 script:
+  # The ONLY place node discovery configs are built (specs/005 research R4). Called for a new node,
+  # once for nodes registered before specs/005, and when a kind's interval changes (US2).
+  solaris_publish_discovery:
+    alias: "Solaris: publish node discovery"
+    mode: queued
+    max: 200
+    fields:
+      device_id: { description: "Node id", required: true }
+      kind: { description: "Kind key (data-model section 1); default: from the registry", required: false }
+    variables:
+      kinds: *solaris_kinds
+      # component/object of every config this script publishes; solaris_remove_node clears the same list.
+      objects: &solaris_discovery_objects
+        - sensor/battery_voltage
+        - sensor/battery_percentage
+        - sensor/last_seen
+        - device_tracker/location
+        - binary_sensor/online
+    sequence:
+      - variables:
+          k: >-
+            {{ kind if kind is defined and kind else
+               (((state_attr('sensor.solaris_node_registry', 'nodes') or {}).get(device_id) or {}).get('kind') or 'unknown') }}
+          row: "{{ (kinds | selectattr('key', 'eq', k) | list + kinds | selectattr('key', 'eq', 'unknown') | list) | first }}"
+          timeout_s: >-
+            {{ ((states('input_number.solaris_offline_missed_reports') | float(3))
+                * (states('input_number.solaris_interval_' ~ row.key ~ '_min') | float(row.interval)) * 60) | int }}
+          configs: >-
+            {%- set dev = {'identifiers': ['solaris_' ~ device_id], 'name': 'Solaris ' ~ device_id,
+                           'manufacturer': 'Solaris Net', 'model': 'node (contract v0.1)',
+                           'suggested_area': row.area} -%}
+            {%- set org = {'name': 'Solaris Net HA package'} -%}
+            {#- Value templates are evaluated later by MQTT discovery, so keep them literal. -#}
+            {%- set vt_voltage -%}{% raw %}{{ value_json.voltage }}{% endraw %}{%- endset -%}
+            {%- set vt_percentage -%}{% raw %}{{ value_json.percentage }}{% endraw %}{%- endset -%}
+            {%- set vt_timestamp -%}{% raw %}{{ value_json.timestamp }}{% endraw %}{%- endset -%}
+            {%- set vt_location -%}{% raw %}{{ {"latitude": value_json.lat, "longitude": value_json.lon, "gps_accuracy": 0} | tojson }}{% endraw %}{%- endset -%}
+            {%- set base = 'solaris/nodes/' ~ device_id -%}
+            {{ {
+              'sensor/battery_voltage': {
+                'name': 'Battery voltage', 'unique_id': 'solaris_' ~ device_id ~ '_battery_voltage',
+                'state_topic': base ~ '/battery', 'value_template': vt_voltage,
+                'device_class': 'voltage', 'unit_of_measurement': 'V', 'state_class': 'measurement',
+                'entity_category': 'diagnostic', 'expire_after': timeout_s, 'device': dev, 'origin': org},
+              'sensor/battery_percentage': {
+                'name': 'Battery', 'unique_id': 'solaris_' ~ device_id ~ '_battery_percentage',
+                'state_topic': base ~ '/battery', 'value_template': vt_percentage,
+                'device_class': 'battery', 'unit_of_measurement': '%', 'state_class': 'measurement',
+                'entity_category': 'diagnostic', 'expire_after': timeout_s, 'device': dev, 'origin': org},
+              'sensor/last_seen': {
+                'name': 'Last seen', 'unique_id': 'solaris_' ~ device_id ~ '_last_seen',
+                'state_topic': base ~ '/heartbeat', 'value_template': vt_timestamp,
+                'device_class': 'timestamp', 'entity_category': 'diagnostic', 'expire_after': timeout_s,
+                'device': dev, 'origin': org},
+              'device_tracker/location': {
+                'name': 'Location', 'unique_id': 'solaris_' ~ device_id ~ '_location',
+                'json_attributes_topic': base ~ '/location', 'json_attributes_template': vt_location,
+                'source_type': 'gps', 'icon': 'mdi:access-point', 'device': dev, 'origin': org},
+              'binary_sensor/online': {
+                'name': 'Online', 'unique_id': 'solaris_' ~ device_id ~ '_online',
+                'state_topic': 'solaris/ha/nodes/' ~ device_id ~ '/online',
+                'payload_on': 'online', 'payload_off': 'offline', 'device_class': 'connectivity',
+                'device': dev, 'origin': org}
+            } }}
+      - repeat:
+          for_each: "{{ objects }}"
+          sequence:
+            - action: mqtt.publish
+              data:
+                topic: "homeassistant/{{ repeat.item.split('/')[0] }}/{{ device_id }}/{{ repeat.item.split('/')[1] }}/config"
+                payload: "{{ configs[repeat.item] | to_json }}"
+                retain: true
+                qos: 1
+
   # Battery severity with hysteresis (D7). Returns {"severity": "none"|"warning"|"critical"}.
   solaris_evaluate_battery:
     alias: "Solaris: evaluate battery"
@@ -478,42 +915,35 @@ script:
               - condition: template
                 value_template: "{{ prev != 'none' }}"
             then:
-              - action: persistent_notification.dismiss
+              - action: script.solaris_notify   # specs/005 R9: dismiss + push + solaris_alert (cleared)
                 data:
-                  notification_id: "{{ alert_id }}"
-              - event: solaris_alert
-                event_data:
                   alert_id: "{{ alert_id }}"
                   type: low_battery
                   severity: "{{ prev }}"
                   device_id: "{{ device_id }}"
-                  value: "{{ value }}"
-                  raised_at: null
-                  cleared_at: "{{ now().isoformat() }}"
+                  key: low_battery_cleared
                   state: cleared
+                  values:
+                    device_id: "{{ device_id }}"
+                    value: "{{ value }}"
         else:
-          - action: persistent_notification.create
+          # announce only on a severity change: push + solaris_alert once per episode/escalation;
+          # otherwise only the persistent notification is refreshed with the latest reading.
+          - action: script.solaris_notify
             data:
-              notification_id: "{{ alert_id }}"
-              title: "Solaris: low battery ({{ new }}) on {{ device_id }}"
-              message: >-
-                Node **{{ device_id }}** reports {{ value }}
-                ({{ new }} below {{ crit_pct if new == 'critical' else warn_pct }} % or
-                {{ crit_v if new == 'critical' else warn_v }} V).
-          - if:
-              - condition: template
-                value_template: "{{ new != prev }}"
-            then:
-              - event: solaris_alert
-                event_data:
-                  alert_id: "{{ alert_id }}"
-                  type: low_battery
-                  severity: "{{ new }}"
-                  device_id: "{{ device_id }}"
-                  value: "{{ value }}"
-                  raised_at: "{{ now().isoformat() }}"
-                  cleared_at: null
-                  state: active
+              alert_id: "{{ alert_id }}"
+              type: low_battery
+              severity: "{{ new }}"
+              device_id: "{{ device_id }}"
+              key: low_battery
+              state: active
+              announce: "{{ new != prev }}"
+              values:
+                device_id: "{{ device_id }}"
+                value: "{{ value }}"
+                severity: "{{ new }}"
+                threshold: >-
+                  {{ crit_pct if new == 'critical' else warn_pct }} % / {{ crit_v if new == 'critical' else warn_v }} V
       - variables:
           result: { severity: "{{ new }}" }
       - stop: "done"
@@ -531,17 +961,14 @@ script:
           text:
             type: text
     sequence:
+      - variables:
+          objects: *solaris_discovery_objects
       - repeat:
-          for_each:
-            - "sensor/{{ device_id }}/battery_voltage"
-            - "sensor/{{ device_id }}/battery_percentage"
-            - "sensor/{{ device_id }}/last_seen"
-            - "device_tracker/{{ device_id }}/location"
-            - "binary_sensor/{{ device_id }}/online"
+          for_each: "{{ objects }}"
           sequence:
             - action: mqtt.publish
               data:
-                topic: "homeassistant/{{ repeat.item }}/config"
+                topic: "homeassistant/{{ repeat.item.split('/')[0] }}/{{ device_id }}/{{ repeat.item.split('/')[1] }}/config"
                 payload: ""
                 retain: true
                 qos: 1
@@ -560,3 +987,53 @@ script:
       - event: solaris_node_removed
         event_data:
           device_id: "{{ device_id }}"
+
+  # Remove a tag: clear its discovery config and registry entry. The publisher owns
+  # solaris/tags/<tag_id>/location; the next message there registers the tag again.
+  solaris_remove_tag:
+    alias: "Solaris: remove tag"
+    mode: queued
+    fields:
+      tag_id:
+        description: "Tag id to remove (8 hex digits, e.g. 0000a1b2)"
+        required: true
+        selector:
+          text:
+            type: text
+    sequence:
+      - action: mqtt.publish
+        data:
+          topic: "homeassistant/device_tracker/solaris_tag_{{ tag_id }}/tag/config"
+          payload: ""
+          retain: true
+          qos: 1
+      - event: solaris_tag_removed
+        event_data:
+          tag_id: "{{ tag_id }}"
+
+# ----------------------------------------------------------------------------------------------
+# Field Console (specs/005 User Story 9, FR-050, FR-051, research R16). The files are served from
+# ha/www/solaris (mounted read-only at /config/www/solaris by docker/docker-compose.yml); the
+# simulator from docs/design/ at /config/www/solaris_design/. Both pages are open to non-admins.
+# HA serves /local/ with a 31-day browser cache: raise ?v= whenever a module or data file changes
+# (field-console.js passes it on to the modules it loads).
+# `config` picks the data source (data-model §11): source ha = live from HA (this panel); source
+# sim = the simulation (scenario: console/scenarios/*.json). area = the site file. Nothing in the
+# code names a site or a node; the standalone page /local/solaris/console.html runs the simulation.
+# ----------------------------------------------------------------------------------------------
+panel_custom:
+  - name: solaris-field-console
+    sidebar_title: "Field Console"
+    sidebar_icon: mdi:access-point-network
+    url_path: field-console
+    module_url: /local/solaris/field-console.js?v=5
+    require_admin: false
+    config:
+      source: ha
+      area: area.json
+  - name: solaris-network-design
+    sidebar_title: "Network design (simulated)"
+    sidebar_icon: mdi:graph-outline
+    url_path: network-design
+    module_url: /local/solaris/network-design.js?v=1
+    require_admin: false

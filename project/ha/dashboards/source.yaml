@@ -1,0 +1,94 @@
+# Solaris dashboard source (specs/005 FR-001, FR-026, research R10). ONE definition for both
+# languages: `ha/dashboards/build.py` turns every `!t key` into the text of i18n/<lang>.yaml and
+# writes generated/solaris_en.yaml and generated/solaris_he.yaml. Never edit the generated files.
+#
+# Built-in cards only (FR-002). Sections list devices by HA area (one area per device kind,
+# research R2: `strategy: entities` sections), never by entity id, so new devices appear without
+# editing this file (FR-003). No card exposes a setting or the remove scripts (FR-025).
+# This is the frame (task T031); later tasks add the data cards.
+
+title: !t dashboard.title
+views:
+  - title: !t view.overview
+    path: overview
+    icon: mdi:view-dashboard
+    type: sections
+    max_columns: 3
+    sections:
+      - type: grid
+        cards:
+          - type: heading
+            heading: !t section.network_health
+      - type: grid
+        cards:
+          - type: heading
+            heading: !t section.backbone
+      - type: grid
+        cards:
+          - type: heading
+            heading: !t section.field_map
+
+  - title: !t view.fields
+    path: fields
+    icon: mdi:sprout
+    type: sections
+    max_columns: 4
+    sections:
+      - type: grid
+        cards:
+          - type: heading
+            heading: !t section.soil
+      - type: grid
+        cards:
+          - type: heading
+            heading: !t section.weather
+      - type: grid
+        cards:
+          - type: heading
+            heading: !t section.crop_protection
+      - type: grid
+        cards:
+          - type: heading
+            heading: !t section.water
+
+  - title: !t view.livestock
+    path: livestock
+    icon: mdi:cow
+    type: sections
+    max_columns: 3
+    sections:
+      - type: grid
+        cards:
+          - type: heading
+            heading: !t section.herd
+      - type: grid
+        cards:
+          - type: heading
+            heading: !t section.vehicles
+      - type: grid
+        cards:
+          - type: heading
+            heading: !t section.livestock_map
+
+  - title: !t view.devices
+    path: devices
+    icon: mdi:access-point-network
+    type: sections
+    max_columns: 3
+    sections:
+      - type: grid
+        cards:
+          - type: heading
+            heading: !t section.needs_attention
+      - type: grid
+        cards:
+          - type: heading
+            heading: !t section.signal_battery
+      - type: grid
+        cards:
+          - type: heading
+            heading: !t section.alert_log
+      - type: grid
+        cards:
+          - type: heading
+            heading: !t section.kind_unknown
