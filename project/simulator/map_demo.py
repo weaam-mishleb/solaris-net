@@ -11,8 +11,8 @@ node "hears" some tags and reports them in one TAG_REPORT-like frame, published 
 as a circle (`device_tracker.tag_<tag_id>`); the data service stores every message in
 `tag_sightings` (`python -m ingestor.report tags`). --walk-tag moves one tag from map-01 to map-02;
 its `heard_by` switches at the midpoint. Like the real Gateway, it publishes a tag only with a newer
-timestamp than the last one it published for that tag. Tag topics need the tags contract (or the
-dev ACL `acl.proposed` before it is merged).
+timestamp than the last one it published for that tag. Tag topics are in the default
+broker ACL since the tags contract (#24) was merged.
 
 Examples (from project/, stack up):
     .venv/Scripts/python simulator/map_demo.py                  # 6 nodes around Ariel

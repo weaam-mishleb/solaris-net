@@ -53,8 +53,8 @@ python simulator/map_demo.py --nodes 3 --tags 20 --walk-tag 20 --clear
 Plays the Gateway for spec 004: each node reports the tags it "hears" in one frame, published as
 one `solaris/tags/<tag_id>/location` message per tag with that frame's `seq_num`, and only when the
 tag's timestamp is newer than the last one published (contract §3.5). Tag ids `a1b20001`…, the
-walker `a1b2ffff`. Every message passes the contract validator first. Before the tags contract PR
-is merged, the broker needs `MOSQUITTO_ACL=acl.proposed` (`docker/README.md`).
+walker `a1b2ffff`. Every message passes the contract validator first. The tag topic is in the
+default broker ACL since the tags contract (#24) was merged (`docker/README.md`).
 
 ## Area files for the Field Console (`tools/fetch_area.py`)
 
