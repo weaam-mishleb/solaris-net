@@ -24,11 +24,13 @@ thresholds, send through the mesh, RX window, deep sleep). In the RX window the 
 CONFIG_UPDATE and runs COMMAND (REPORT_NOW, IDENTIFY, REBOOT, FACTORY_RESET) and replies ERROR to
 what it rejects; over the air this waits for the security layer's auth tag. Diagnostics: an ERROR
 when a sensor or hardware fault appears (once, until it clears), and NETWORK_STATUS with each
-battery report. How to flash and test it: `../firmware/README.md`.
+battery report. For the field test (spec 004): LOCATION from the GPS and TAG_REPORT from a BLE scan
+for beacons on every wake-up. How to flash and test it: `../firmware/README.md`.
 
 | Path | What |
 |---|---|
 | [`docs/hardware.md`](docs/hardware.md) | Reference board, first sensor (BME280), battery, power circuit, firmware framework |
+| [`docs/field-test.md`](docs/field-test.md) | Field test (spec 004): GPS and BLE tags on the node, `tag_id` from beacons (Q2), wake-up interval (Q5), build flags, bench check |
 | [`docs/energy-budget.md`](docs/energy-budget.md) | Battery-life target, energy budget in mWh/day, and what it requires from the firmware |
 | `tools/energy_budget.py` | The model behind the energy budget tables |
 

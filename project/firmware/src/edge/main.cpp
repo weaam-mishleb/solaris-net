@@ -4,6 +4,9 @@
 //   Wake        setup(): PMU, unused rails off, radio rail on, MeshCore up
 //   Health      battery from the AXP2101, low-battery mode
 //   Read        BME280 through the Sensor Manager (rail on only while reading)
+//   Locate      GPS fix and a BLE scan for tags, at the same time (spec 004):
+//               LOCATION once there is a fix, TAG_REPORT(s) with the tags heard
+//               (location.h, tags.h)
 //   Thresholds  planWake(): alert on a crossing, battery/device status when due
 //   Diagnostics checkFaults(): ERROR when a sensor or hardware fault appears;
 //               NETWORK_STATUS with BATTERY_STATUS (diagnostics.h)
@@ -18,7 +21,8 @@
 // What survives what:
 //   RTC memory (deep sleep): wake count, low-battery mode, epoch, seq, which
 //     thresholds were out of range, the last command gw_seq, which faults were
-//     reported, and the link to the Gateway.
+//     reported, the link to the Gateway, the last GPS fix, and the "mono" clock
+//     (milliseconds since the cold boot, sleep included).
 //   NVS (power cut, reset): the node configuration, the MeshCore identity (the
 //     device_id comes from its public key), the boot counter (epoch) and the
 //     last command gw_seq.
@@ -42,7 +46,16 @@
 //   cmd <name> [gw_seq]  run a COMMAND as if it came by radio (no ERROR is sent):
 //                     report_now, reboot, identify, factory_reset, ota_begin, or
 //                     a code in hex. gw_seq defaults to the last one + 1
-//   status            Mesh Comm API counters
+//   status            Mesh Comm API counters, faults, link, GPS
+//
+// Field test build flags (spec 004), all optional:
+//   EDGE_GPS=0                 no GPS (no LOCATION; tags go out without a position)
+//   EDGE_GPS_REFRESH_S=n       0 (default): GPS always on, for nodes that move.
+//                              n: on until a fix, then off until it is n s old
+//   EDGE_BLE_SCAN_MS=n         BLE scan per wake-up, default 3000; 0 = no scan
+//   EDGE_TAG_UUID="..."        only iBeacons with this UUID (default: any)
+//   EDGE_TAG_NAMESPACE="..."   only Eddystone-UIDs with this namespace (default: any)
+//   SOLARIS_MAX_TAGS_PER_FRAME 22 (12 at 917-920 MHz), from solaris_config.h
 #include <Arduino.h>
 #include <Mesh.h>
 #include <Preferences.h>
@@ -53,17 +66,21 @@
 #include <helpers/StaticPoolPacketManager.h>
 #include <target.h>
 
+#include "ble_scanner.h"
 #include "bme280_sensor.h"
 #include "board_power.h"
 #include "config_store.h"
+#include "gps_reader.h"
 #include "solaris/device_setup.h"
 #include "solaris/edge/config_update.h"
 #include "solaris/edge/diagnostics.h"
 #include "solaris/edge/downlink.h"
 #include "solaris/edge/duty_cycle.h"
+#include "solaris/edge/location.h"
 #include "solaris/edge/node_config.h"
 #include "solaris/edge/power_policy.h"
 #include "solaris/edge/sensor_manager.h"
+#include "solaris/edge/tags.h"
 #include "solaris/edge/version.h"
 #include "solaris/frame_json.h"
 #include "solaris/meshcore_comm.h"
@@ -71,6 +88,21 @@
 
 #ifndef EDGE_SLEEP_ON_USB
 #define EDGE_SLEEP_ON_USB 0
+#endif
+#ifndef EDGE_GPS
+#define EDGE_GPS 1
+#endif
+#ifndef EDGE_GPS_REFRESH_S
+#define EDGE_GPS_REFRESH_S 0
+#endif
+#ifndef EDGE_BLE_SCAN_MS
+#define EDGE_BLE_SCAN_MS 3000
+#endif
+#ifndef EDGE_TAG_UUID
+#define EDGE_TAG_UUID ""
+#endif
+#ifndef EDGE_TAG_NAMESPACE
+#define EDGE_TAG_NAMESPACE ""
 #endif
 
 using namespace solaris;
@@ -84,7 +116,11 @@ static const uint32_t kAckWaitMs = 25000;
 static const uint32_t kMaxRadioMs = 40000;
 // IDENTIFY keeps the node awake, blinking, this long.
 static const uint32_t kIdentifyMs = 10000;
-static const uint32_t kRtcMagic = 0x534F4C35;  // "SOL5": RTC memory holds this layout
+static const uint32_t kRtcMagic = 0x534F4C36;  // "SOL6": RTC memory holds this layout
+// Without a BLE scan, how long to read the GPS for a fix (NMEA comes once a second).
+static const uint32_t kGpsListenMs = 1500;
+// The longest a wake-up waits for the scan to end, past its planned length.
+static const uint32_t kScanGraceMs = 1500;
 static const uint32_t kNeighborWindowMs = SOLARIS_NEIGHBOR_WINDOW_S * 1000UL;
 
 // Survives deep sleep (not a power cut, a reset or a flash).
@@ -99,6 +135,9 @@ struct RtcState {
   uint32_t last_gw_seq;   // last COMMAND accepted (copy of NVS, see downlink.h)
   FaultMemory faults;     // faults already reported (diagnostics.h)
   LinkMemory link;        // link to the Gateway, for NETWORK_STATUS
+  LocationMemory where;   // last GPS fix (location.h)
+  uint64_t mono_base_ms;  // mono clock at this boot's millis() = 0
+  bool gps_on;            // GPS rail as last set
 };
 RTC_DATA_ATTR static RtcState rtc;
 
@@ -107,7 +146,9 @@ RTC_DATA_ATTR static RtcState rtc;
 static StdRNG fast_rng;
 static SimpleMeshTables tables;
 static ArduinoMillis ms_clock;
-static StaticPoolPacketManager packet_pool(8);
+// 16 packets: a wake-up can queue SENSOR_DATA, statuses, ERRORs, LOCATION and
+// up to kMaxTagFrames TAG_REPORTs before the first one leaves.
+static StaticPoolPacketManager packet_pool(16);
 static MeshCoreComm* comm = NULL;
 
 static Preferences prefs;
@@ -124,6 +165,8 @@ static uint32_t delivered = 0, delivery_failed = 0;
 // Mesh counters already added to rtc.link. In bench mode the mesh keeps running
 // between wake-ups, so each wake-up adds only what is new.
 static uint32_t counted_retries = 0, counted_failures = 0;
+static TagTable tags;
+static TagFilter tag_filter;
 
 // Downlinks arrive inside comm->loop(); they are handled right after it, outside
 // the Mesh Comm API's receive path. The Gateway sends at most one per ACK.
@@ -141,6 +184,9 @@ static char line[200];
 static size_t line_len = 0;
 
 static void storeEpoch(uint16_t epoch) { saveEpoch(prefs, epoch); }
+
+// Milliseconds since the cold boot, deep sleep included (location.h).
+static uint64_t monoMs() { return rtc.mono_base_ms + millis(); }
 
 static void onDelivery(uint32_t, uint16_t, bool ok) { ok ? delivered++ : delivery_failed++; }
 
@@ -172,14 +218,19 @@ static void printStatus() {
       "\"retries\":%lu,\"tx_errors\":%lu,\"acks_received\":%lu,\"delivered\":%lu,"
       "\"delivery_failures\":%lu,\"rx\":%lu,\"rx_auth_fail\":%lu,\"rssi\":%.1f,\"snr\":%.1f,"
       "\"faults\":{\"hw\":%u,\"sensors\":%u},\"link\":{\"gateway_heard\":%s,\"hops\":%u,\"rssi\":%d,"
-      "\"snr_q4\":%d,\"neighbors\":%u,\"tx_retries\":%lu,\"tx_drops\":%lu}}\n",
+      "\"snr_q4\":%d,\"neighbors\":%u,\"tx_retries\":%lu,\"tx_drops\":%lu},"
+      "\"gps\":{\"on\":%s,\"sentences\":%lu,\"fix\":%s,\"lat_e7\":%ld,\"lon_e7\":%ld,"
+      "\"satellites\":%u,\"fix_age_s\":%u}}\n",
       (unsigned long)device_id, comm->epoch(), comm->nextSeq(), (unsigned long)s.tx_frames,
       (unsigned long)s.tx_retries, (unsigned long)s.tx_errors, (unsigned long)s.acks_received,
       (unsigned long)s.delivered, (unsigned long)s.delivery_failures, (unsigned long)s.rx_frames,
       (unsigned long)s.rx_auth_fail, s.last_rssi_dbm, s.last_snr_db, rtc.faults.hw_active,
       rtc.faults.sensor_active, rtc.link.gateway_heard ? "true" : "false", rtc.link.hops, rtc.link.rssi,
       rtc.link.snr_q4, rtc.link.neighbor_count, (unsigned long)rtc.link.tx_retries,
-      (unsigned long)rtc.link.tx_drops);
+      (unsigned long)rtc.link.tx_drops, rtc.gps_on ? "true" : "false",
+      (unsigned long)edge_gps::sentenceCount(), rtc.where.have_fix ? "true" : "false",
+      (long)rtc.where.lat_e7, (long)rtc.where.lon_e7, rtc.where.satellites,
+      fixAgeS(rtc.where, monoMs()));
 }
 
 // ---- sensors -----------------------------------------------------------------------
@@ -211,6 +262,72 @@ static ResetKind resetKind() {
     case ESP_RST_WDT: return RESET_CRASH;
     default: return RESET_NORMAL;
   }
+}
+
+// ---- location and tags (spec 004) ----------------------------------------------
+
+struct LocateResult {
+  bool gps_on;
+  bool fix_now;        // a fresh fix during this wake-up
+  uint32_t sentences;  // NMEA sentences so far (0: the GPS is not answering)
+  bool scanned;
+  uint32_t scan_ms;
+  uint32_t adverts;    // BLE advertisements seen, beacons or not
+};
+
+static void setGps(bool on) {
+  if (on == rtc.gps_on) return;
+  edge_board::setGpsPower(on);
+  rtc.gps_on = on;
+}
+
+// The GPS gives the node's clock its time when nothing else has (the Gateway's
+// ACKs set it too), so frames carry a real timestamp.
+static void takeGpsTime(uint32_t unix_time) {
+  if (unix_time == 0) return;
+  uint32_t now = rtc_clock.getCurrentTime();
+  if (now < 1700000000UL || (now > unix_time ? now - unix_time : unix_time - now) > 2) {
+    rtc_clock.setCurrentTime(unix_time);
+  }
+}
+
+// GPS and BLE scan at the same time: the scan runs in the Bluetooth task while
+// this one reads NMEA. Then the GPS is switched off if it is not wanted.
+static LocateResult locate() {
+  LocateResult r;
+  memset(&r, 0, sizeof(r));
+  uint32_t start = millis();
+
+  bool gps = EDGE_GPS && gpsWanted(rtc.where, monoMs(), EDGE_GPS_REFRESH_S);
+  if (EDGE_GPS) setGps(gps);
+  if (gps) edge_gps::begin();
+  r.gps_on = gps;
+
+  if (EDGE_BLE_SCAN_MS > 0) r.scanned = edge_ble::startScan(EDGE_BLE_SCAN_MS, tag_filter, tags);
+  uint32_t wait_ms = r.scanned ? EDGE_BLE_SCAN_MS + kScanGraceMs : (gps ? kGpsListenMs : 0);
+  while (millis() - start < wait_ms) {
+    if (gps) edge_gps::poll();
+    if (r.scanned && edge_ble::scanDone() && !(gps && millis() - start < kGpsListenMs)) break;
+    delay(5);
+  }
+  r.scan_ms = r.scanned ? millis() - start : 0;
+  if (r.scanned) {
+    edge_ble::scanDone();  // frees the stack's list of devices
+    r.adverts = edge_ble::advertisementsSeen();
+  } else {
+    tags.clear();
+  }
+
+  if (gps) {
+    edge_gps::Reading g = edge_gps::take();
+    r.sentences = g.sentences;
+    if (g.fix_now && recordFix(rtc.where, g.fix, monoMs())) {
+      r.fix_now = true;
+      takeGpsTime(g.unix_time);
+    }
+    if (EDGE_GPS_REFRESH_S > 0 && !gpsWanted(rtc.where, monoMs(), EDGE_GPS_REFRESH_S)) setGps(false);
+  }
+  return r;
 }
 
 // ---- radio -----------------------------------------------------------------------
@@ -387,7 +504,8 @@ static uint32_t runRxWindow() {
 
 static void printReading(const SensorReport& r, const BatteryReading& b, const WakePlan& plan,
                          const SendResult& sent, size_t sensors_found, uint32_t radio_ms,
-                         uint32_t awake_ms, const FaultReport& faults, bool network_sent) {
+                         uint32_t awake_ms, const FaultReport& faults, bool network_sent,
+                         const LocateResult& loc, bool location_sent, const TagSendResult& tag_sent) {
   proto::Frame f;
   proto::initFrame(f, proto::MSG_SENSOR_DATA);
   f.header.device_id = device_id;
@@ -401,7 +519,10 @@ static void printReading(const SensorReport& r, const BatteryReading& b, const W
       "\"mv\":%u,\"percent\":%u,\"charging\":%s,\"low\":%s},\"sensors_found\":%u,\"failed\":%u,"
       "\"out_of_range\":%u,\"sent\":{\"sensor_data\":%s,\"alert\":%s,\"battery\":%s,"
       "\"device\":%s,\"heartbeat\":%s,\"network\":%s,\"errors\":%u,\"ok\":%u,\"refused\":%u},"
-      "\"delivered\":%lu,\"delivery_failed\":%lu,\"downlinks\":%lu,\"reading\":%s}\n",
+      "\"delivered\":%lu,\"delivery_failed\":%lu,\"downlinks\":%lu,"
+      "\"gps\":{\"on\":%s,\"sentences\":%lu,\"fix_now\":%s,\"fix_age_s\":%u,\"satellites\":%u},"
+      "\"ble\":{\"scan_ms\":%lu,\"adverts\":%lu,\"tags\":%u,\"dropped\":%lu},"
+      "\"location\":%s,\"tag_frames\":%u,\"tags_sent\":%u,\"reading\":%s}\n",
       (unsigned long)rtc.wake_count, (unsigned long)awake_ms, (unsigned long)radio_ms,
       b.present ? "true" : "false", b.mv, b.percent, b.charging ? "true" : "false",
       rtc.low_battery ? "true" : "false", (unsigned)sensors_found, r.failed, r.out_of_range,
@@ -409,7 +530,11 @@ static void printReading(const SensorReport& r, const BatteryReading& b, const W
       plan.battery_status ? "true" : "false", plan.device_status ? "true" : "false",
       plan.heartbeat ? "true" : "false", network_sent ? "true" : "false", faults.count, sent.sent,
       sent.refused, (unsigned long)delivered,
-      (unsigned long)delivery_failed, (unsigned long)downlinks, json[0] ? json : "null");
+      (unsigned long)delivery_failed, (unsigned long)downlinks, loc.gps_on ? "true" : "false",
+      (unsigned long)loc.sentences, loc.fix_now ? "true" : "false", fixAgeS(rtc.where, monoMs()),
+      rtc.where.satellites, (unsigned long)loc.scan_ms, (unsigned long)loc.adverts, tags.count(),
+      (unsigned long)tags.dropped(), location_sent ? "true" : "false", tag_sent.frames, tag_sent.tags,
+      json[0] ? json : "null");
 }
 
 // One wake-up. Returns how long to sleep.
@@ -437,12 +562,17 @@ static uint64_t wakeCycle() {
   WakePlan plan = planWake(config, report, ctx);
   rtc.outside_mask = plan.outside_mask;
 
+  // Locate: GPS fix and BLE tags (spec 004)
+  LocateResult loc = locate();
+
   // TX (with diagnostics) and RX window. Faults are checked only when they can
   // be sent, so none is marked "reported" without going out.
   SendResult sent = {0, 0};
   FaultReport faults;
   memset(&faults, 0, sizeof(faults));
   bool network_sent = false;
+  bool location_sent = false;
+  TagSendResult tag_sent = {0, 0, 0};
   uint32_t radio_ms = 0;
   if (radio_ok) {
     HealthInput health;
@@ -461,12 +591,19 @@ static uint64_t wakeCycle() {
     uint8_t errors_sent = sendFaultErrors(*comm, faults);
     sent.sent += errors_sent;
     sent.refused += (uint8_t)(faults.count - errors_sent);
+    LocationSend l = sendLocation(*comm, rtc.where, monoMs());
+    location_sent = l == LOCATION_SENT;
+    if (l != LOCATION_NO_FIX) location_sent ? sent.sent++ : sent.refused++;
+    tag_sent = sendTagReports(*comm, tags, rtc.where, monoMs(), millis(), SOLARIS_MAX_TAGS_PER_FRAME);
+    sent.sent += tag_sent.frames;
+    sent.refused += tag_sent.refused;
     wait_for_ack = plan.alert || errors_sent > 0;
     radio_ms = runRxWindow();
   }
 
   uint32_t awake_ms = millis() - started;
-  printReading(report, battery, plan, sent, found, radio_ms, awake_ms, faults, network_sent);
+  printReading(report, battery, plan, sent, found, radio_ms, awake_ms, faults, network_sent, loc,
+               location_sent, tag_sent);
   return sleepTimeUs(config, rtc.low_battery, awake_ms);
 }
 
@@ -600,6 +737,7 @@ static void sleepOrStayOnBench(uint64_t sleep_us) {
   if (EDGE_SLEEP_ON_USB || !edge_board::usbPowered()) {
     Serial.printf("{\"event\":\"sleep\",\"sleep_s\":%lu}\n", sleep_s);
     prefs.end();
+    rtc.mono_base_ms += millis() + sleep_us / 1000;  // the next boot's millis() starts at 0
     edge_board::deepSleep(sleep_us);  // radio and sensor rails off; does not return
   }
   Serial.printf("{\"event\":\"bench\",\"would_sleep_s\":%lu,\"next_in_s\":%lu}\n", sleep_s,
@@ -622,6 +760,9 @@ void setup() {
   config = edge_store::loadConfig(prefs, config_from_nvs);
 
   pmu_ok = edge_board::beginPower();
+  if (cold_boot) edge_board::setGpsPower(false);  // a known state; locate() turns it on
+  tag_filter = anyTag();
+  bool filter_ok = setUuidFilter(tag_filter, EDGE_TAG_UUID) && setNamespaceFilter(tag_filter, EDGE_TAG_NAMESPACE);
   radio_ok = startRadio();
   if (!radio_ok) device_id = deriveDeviceId();  // interim ID, so the log still names the board
   sensor_mgr.add(&bme280);
@@ -630,10 +771,15 @@ void setup() {
     delay(1500);  // give USB serial time to connect, so the boot line is not lost
     Serial.printf(
         "{\"event\":\"boot\",\"role\":\"edge\",\"fw\":\"%u.%u.%u\",\"device_id\":\"%08lx\","
-        "\"epoch\":%u,\"reset_reason\":%d,\"pmu\":%s,\"radio\":%s,\"freq_mhz\":%.3f,\"usb\":%s}\n",
+        "\"epoch\":%u,\"reset_reason\":%d,\"pmu\":%s,\"radio\":%s,\"freq_mhz\":%.3f,\"usb\":%s,"
+        "\"gps\":%s,\"gps_refresh_s\":%u,\"ble_scan_ms\":%u,\"tag_filter\":%s,\"max_tags_per_frame\":%u}\n",
         kFwMajor, kFwMinor, kFwPatch, (unsigned long)device_id, rtc.epoch, (int)esp_reset_reason(),
         pmu_ok ? "true" : "false", radio_ok ? "true" : "false", (double)LORA_FREQ,
-        edge_board::usbPowered() ? "true" : "false");
+        edge_board::usbPowered() ? "true" : "false", EDGE_GPS ? "true" : "false",
+        (unsigned)EDGE_GPS_REFRESH_S, (unsigned)EDGE_BLE_SCAN_MS,
+        filter_ok ? ((tag_filter.match_uuid || tag_filter.match_namespace) ? "\"on\"" : "\"any\"")
+                  : "\"invalid, any\"",
+        (unsigned)SOLARIS_MAX_TAGS_PER_FRAME);
     printConfig("config");
   }
 
@@ -648,6 +794,7 @@ void loop() {
   uint32_t until = millis() + kBenchIntervalMs;
   while ((int32_t)(millis() - until) < 0) {
     if (comm != NULL) comm->loop();
+    if (rtc.gps_on) edge_gps::poll();
     pollSerial();
     serviceDownlinks();
     if (comm == NULL || radioIdle()) restartIfAsked();

@@ -15,8 +15,9 @@
 namespace edge_board {
 
 // Starts the PMU on its own I2C bus (Wire1, GPIO 42/41) and its battery
-// measurements, and turns off every rail an Edge node does not use (GPS,
-// magnetometer, SD card, header pins). false = PMU not found.
+// measurements, and turns off every rail an Edge node does not use
+// (magnetometer, SD card, header pins). The GPS rail is left as it is:
+// setGpsPower() decides, and it stays so through deep sleep. false = PMU not found.
 bool beginPower();
 
 // ALDO1, 3.3 V: the BME280 (and the OLED, which the Edge firmware leaves off).
@@ -24,6 +25,11 @@ void setSensorRail(bool on);
 
 // ALDO3, 3.3 V: the SX1262. Off until the duty cycle sends through the mesh.
 void setRadioRail(bool on);
+
+// ALDO4, 3.3 V, and the GPS enable pin (GPIO 7), both kept through deep sleep:
+// while on, the receiver keeps tracking while the ESP32 sleeps, so a wake-up
+// finds a fresh fix instead of a cold start (lib/solaris_edge location.h).
+void setGpsPower(bool on);
 
 solaris::edge::BatteryReading readBattery();
 
