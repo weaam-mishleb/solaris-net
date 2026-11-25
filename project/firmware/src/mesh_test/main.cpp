@@ -195,11 +195,16 @@ static void onFrame(const Frame& f, const RxInfo& info) {
   Serial.printf("{\"event\":\"rx\",\"rssi\":%.1f,\"snr\":%.2f,\"hops\":%u,\"rx_ms\":%lu,\"rx_unix\":%lu,\"frame\":%s}\n",
                 (double)info.rssi_dbm, (double)info.snr_db, (unsigned)info.hops, (unsigned long)info.rx_millis,
                 (unsigned long)info.rx_unix, json);
+  // Push the whole line out now. The ESP32-S3 USB serial otherwise keeps the last partial
+  // 64-byte packet until the next print (tens of seconds later), and the Gateway's reader
+  // sees half a line: a TAG_REPORT line was cut this way on the 25.11 bench test.
+  Serial.flush();
 }
 
 static void onDelivery(uint32_t device_id, uint16_t msg_id, bool ok) {
   Serial.printf("{\"event\":\"delivery\",\"device_id\":\"%08lx\",\"msg_id\":%u,\"ok\":%s}\n",
                 (unsigned long)device_id, (unsigned)msg_id, ok ? "true" : "false");
+  Serial.flush();
 }
 
 static void printId() {
