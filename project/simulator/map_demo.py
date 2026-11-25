@@ -59,8 +59,15 @@ EDGE_DEMO = [
     (27, "temperature", "°C", 29.8, 0.1), (30, "magnetic_field", "µT", 21.4, 0.3), (31, "magnetic_field", "µT", -3.9, 0.3),
     (32, "magnetic_field", "µT", -38.2, 0.3), (33, "heading", "deg", 79.6, 0.5),
 ]
-TAG_BASE = 0xA1B20000       # simulated tag ids: a1b20001, a1b20002, ... (8 hex digits)
-WALKER_TAG = "a1b2ffff"     # the tag that walks with --walk-tag
+DEFAULT_TAG_MAJOR = 0xA1B2   # default iBeacon major -> tag_ids a1b20001.. (--tag-major 0 -> 00000001..)
+WALKER_MINOR = 0xFFFF        # minor of the tag that walks with --walk-tag
+
+
+def ibeacon_tag_id(major: int, minor: int) -> str:
+    """Derive 8-hex-digit tag_id from iBeacon major/minor: major << 16 | minor (SCRUM-21, edge/docs/field-test.md)."""
+    if not (0 <= major <= 0xFFFF and 0 <= minor <= 0xFFFF):
+        raise ValueError(f"iBeacon major/minor must be 0..65535, got {major:#x}/{minor:#x}")
+    return f"{(major << 16) | minor:08x}"
 
 
 def credentials() -> tuple[str, str]:
@@ -90,8 +97,8 @@ def accuracy_from_rssi(rssi: int) -> int:
     return int(min(60, max(5, 5 * 10 ** ((-55 - rssi) / 25))))
 
 
-def tag_ids(n: int) -> list[str]:
-    return [f"{TAG_BASE + i:08x}" for i in range(1, n + 1)]
+def tag_ids(n: int, major: int = DEFAULT_TAG_MAJOR) -> list[str]:
+    return [ibeacon_tag_id(major, i) for i in range(1, n + 1)]
 
 
 def offset(lat: float, lon: float, north_m: float, east_m: float) -> tuple[float, float]:
@@ -122,27 +129,35 @@ class Publisher:
         self._publish(TOPIC_TEMPLATE.format(device_id=device, type=msg_type), payload)
         self.seq[device] = seq + 1
 
-    def send_tag_frame(self, node: str, node_pos: tuple[float, float], tags: list[tuple[str, int, int]]) -> None:
-        """One TAG_REPORT frame of ``node``: per tag (tag_id, rssi, age_s) one message, one shared seq_num."""
+    def send_tag_frame(self, node: str, node_pos: tuple[float, float], tags: list[tuple[str, int, int]],
+                       timestamp_source: str = "node") -> None:
+        """One TAG_REPORT frame of ``node``: per tag (tag_id, rssi, age_s) one message, one shared seq_num.
+
+        Newest sightings are published with retain=True (so the retained message on the broker is
+        always the newest sighting, contract section 3.5); an older sighting (e.g. a second node
+        that heard the tag earlier) is published with retain=False so the ingestor records all
+        sightings without overwriting the retained newest one.
+        """
         seq = self.seq.get(node, 0)
         now = datetime.now(timezone.utc)
         for tag_id, rssi, age_s in tags:
             heard = now - timedelta(seconds=age_s)
-            if heard <= self.tag_last.get(tag_id, datetime.min.replace(tzinfo=timezone.utc)):
-                continue  # publisher rule (contract section 3.5): only a newer sighting
-            self.tag_last[tag_id] = heard
+            is_newer = heard > self.tag_last.get(tag_id, datetime.min.replace(tzinfo=timezone.utc))
+            if is_newer:
+                self.tag_last[tag_id] = heard
             payload = {"tag_id": tag_id, "type": "location", "timestamp": iso(heard),
+                       "timestamp_source": timestamp_source,
                        "lat": node_pos[0], "lon": node_pos[1], "accuracy_m": accuracy_from_rssi(rssi),
                        "heard_by": node, "rssi": rssi, "via": [f"tag:{tag_id}", node, "gateway"],
                        "hops": 1, "seq_num": seq, "gw_received_at": iso(now)}
-            self._publish(TAG_TOPIC_TEMPLATE.format(tag_id=tag_id, type="location"), payload)
+            self._publish(TAG_TOPIC_TEMPLATE.format(tag_id=tag_id, type="location"), payload, retain=is_newer)
         self.seq[node] = seq + 1
 
-    def _publish(self, topic: str, payload: dict) -> None:
+    def _publish(self, topic: str, payload: dict, retain: bool = True) -> None:
         errors = validate_message(topic, payload, True, self.schema)
         if errors:  # a mock must never send what the contract forbids
             sys.exit(f"refusing to publish invalid message on {topic}: {errors}")
-        info = self.client.publish(topic, json.dumps(payload, separators=(",", ":")), qos=1, retain=True)
+        info = self.client.publish(topic, json.dumps(payload, separators=(",", ":")), qos=1, retain=retain)
         info.wait_for_publish(timeout=10)
 
 
@@ -170,6 +185,8 @@ def main() -> int:
     ap.add_argument("--seed", type=int, default=1, help="layout seed (same seed = same map)")
     ap.add_argument("--tags", type=int, default=0, metavar="N",
                     help="also report N BLE tags, spread over the nodes (field test, contract section 3.5)")
+    ap.add_argument("--tag-major", type=lambda x: int(x, 0), default=DEFAULT_TAG_MAJOR, metavar="MAJOR",
+                    help="iBeacon major (0..65535, hex ok) for tag_id = major<<16|minor (default 0xa1b2; 0 -> 00000001..)")
     ap.add_argument("--walk-tag", type=int, default=0, metavar="STEPS",
                     help="afterwards, walk one tag from map-01 to map-02 in this many steps (needs --nodes >= 2)")
     ap.add_argument("--sensors", type=int, default=0, metavar="ROUNDS",
@@ -183,10 +200,13 @@ def main() -> int:
         ap.error("--nodes must be 1..99")
     if not 0 <= args.tags <= 500:
         ap.error("--tags must be 0..500")
+    if not 0 <= args.tag_major <= 0xFFFF:
+        ap.error("--tag-major must be 0..65535")
     if args.walk_tag and args.nodes < 2:
         ap.error("--walk-tag needs --nodes >= 2")
 
     devices = [f"map-{i:02d}" for i in range(1, args.nodes + 1)]
+    walker_tag = ibeacon_tag_id(args.tag_major, WALKER_MINOR)
     client = connect(args.host, args.port)
     try:
         if args.clear:
@@ -194,7 +214,7 @@ def main() -> int:
                 for t in TYPES:  # an empty retained publish clears the topic
                     client.publish(TOPIC_TEMPLATE.format(device_id=d, type=t), b"", qos=1, retain=True) \
                           .wait_for_publish(timeout=10)
-            for tag in tag_ids(args.tags) + ([WALKER_TAG] if args.walk_tag else []):
+            for tag in tag_ids(args.tags, args.tag_major) + ([walker_tag] if args.walk_tag else []):
                 client.publish(TAG_TOPIC_TEMPLATE.format(tag_id=tag, type="location"), b"", qos=1, retain=True) \
                       .wait_for_publish(timeout=10)
             if args.tags or args.walk_tag:
@@ -217,7 +237,7 @@ def main() -> int:
 
         if args.tags:
             frames: dict[str, list[tuple[str, int, int]]] = {d: [] for d in devices}
-            for i, tag in enumerate(tag_ids(args.tags)):  # round-robin: each node hears some tags
+            for i, tag in enumerate(tag_ids(args.tags, args.tag_major)):  # round-robin: each node hears some tags
                 frames[devices[i % len(devices)]].append((tag, rng.randint(-95, -50), rng.randint(0, 20)))
             for d, pos in zip(devices, points):
                 if frames[d]:
@@ -226,11 +246,11 @@ def main() -> int:
                   "Tag circles are named 'Tag <id>'.")
 
         if args.walk_tag:
-            print(f"\nwalking tag {WALKER_TAG} from map-01 to map-02 in {args.walk_tag} steps ...")
+            print(f"\nwalking tag {walker_tag} from map-01 to map-02 in {args.walk_tag} steps ...")
             for step in range(args.walk_tag + 1):
                 node = devices[0] if step <= args.walk_tag // 2 else devices[1]
                 rssi = -55 - int(30 * min(step, args.walk_tag - step) / max(1, args.walk_tag // 2))
-                pub.send_tag_frame(node, points[devices.index(node)], [(WALKER_TAG, rssi, 0)])
+                pub.send_tag_frame(node, points[devices.index(node)], [(walker_tag, rssi, 0)])
                 print(f"  step {step:3}: heard by {node} at {rssi} dBm", end="\r")
                 time.sleep(args.interval)
             print()

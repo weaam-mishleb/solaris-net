@@ -100,6 +100,7 @@ class TagSighting:
     seq_num: int
     hops: int | None = None
     gw_received_at: datetime | None = None
+    timestamp_source: str | None = None
     frame_repeat: bool = False
     """True when the frame's seq_num was already counted for ``heard_by`` (another tag of it)."""
     extra_data: dict = field(default_factory=dict)

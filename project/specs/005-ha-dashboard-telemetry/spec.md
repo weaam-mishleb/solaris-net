@@ -609,12 +609,14 @@ stored once and marked with their transport, and the KPIs show each transport se
   equal the last topic level), `timestamp` (when the node heard the tag: node time − `age_s` of the
   TAG_REPORT record), `lat`, `lon`, `accuracy_m`, `heard_by` (the node's `device_id`), `rssi` (the
   tag's BLE signal at that node, dBm), `via` (array, the path), `hops`, `seq_num` (the TAG_REPORT
-  frame's, shared by every tag of that frame) and `gw_received_at` (contract §5.5 clock rule from
-  PR #21: only when the receiving device's clock is synced). Schema entry, valid and invalid
+  frame's, shared by every tag of that frame), `gw_received_at` (contract §5.5 clock rule from
+  PR #21: only when the receiving device's clock is synced) and optional `timestamp_source`
+  (`"node"` or `"gateway"`, PR #24 review; absent means `"node"`). Schema entry, valid and invalid
   examples, validator support.
-- **FR-041**: Publisher rule in the contract: a publisher MUST publish a tag only if its
-  `timestamp` is newer than the last one it published for that tag, so the retained message is
-  always the newest sighting.
+- **FR-041**: Publisher rule in the contract: the retained message on `solaris/tags/<tag_id>/location`
+  is always the newest sighting; any older sighting arriving live (e.g. `retain=false`) is still
+  stored by the ingestor and ignored by HA's live tracker template so the map pin never moves
+  backward.
 - **FR-042**: Broker ACL: `publisher` may publish `solaris/tags/+/location`; `homeassistant` and
   `observer` may subscribe to it.
 - **FR-043**: The ingestor MUST subscribe to `solaris/tags/+/location`, validate each message with

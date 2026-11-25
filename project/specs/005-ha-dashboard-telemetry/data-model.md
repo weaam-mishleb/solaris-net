@@ -200,9 +200,10 @@ the tags PR):
 | `seq_num` | integer | yes | 0…2³²−1, the TAG_REPORT frame's (shared by its tags) |
 | `hops` | integer | no | ≥ 0, mesh hops of the frame |
 | `gw_received_at` | timestamp | no | contract §5.5 / PR #21 clock rule |
+| `timestamp_source` | `"node"` \| `"gateway"` | no | contract §3.5 / PR #24 review: which clock set `timestamp` (absent means `"node"`); tracks `heard_by`'s clock state |
 
-**Database** (`tag_sightings`, migration `0002_tag_sightings`): `id`, `tag_id` (CHECK pattern),
-`timestamp`, `received_at`, `gw_received_at`, `heard_by`, `lat`, `lon`, `accuracy_m`, `rssi`,
+**Database** (`tag_sightings`, migrations `0002_tag_sightings`, `0005_tag_timestamp_source`): `id`, `tag_id` (CHECK pattern),
+`timestamp`, `received_at`, `gw_received_at`, `timestamp_source`, `heard_by`, `lat`, `lon`, `accuracy_m`, `rssi`,
 `hops`, `via` (jsonb), `seq_num` (CHECK range), `frame_repeat` (bool, true when `classify_seq`
 said `duplicate`), `extra_data` (jsonb, unknown fields). Unique replay index on
 `(tag_id, heard_by, timestamp, seq_num)`. Append-only like the other tables.

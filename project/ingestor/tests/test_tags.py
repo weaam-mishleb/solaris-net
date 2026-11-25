@@ -82,6 +82,16 @@ def test_tag_with_bad_id_refused(repo, device_id):
     assert repo.tag_sightings(heard_by=device_id) == []
 
 
+def test_tag_timestamp_source_and_bad_source(repo, device_id):
+    a, b = tag_id(), tag_id()
+    repo.save(IngestResult(tag=sighting(a, device_id, seq=1, timestamp_source="gateway")))
+    repo.save(IngestResult(tag=sighting(b, device_id, seq=2, timestamp_source="node")))
+    got = {t.tag_id: t.timestamp_source for t in repo.tag_sightings(heard_by=device_id)}
+    assert got == {a: "gateway", b: "node"}
+    with pytest.raises(StorageError):
+        repo.save(IngestResult(tag=sighting(tag_id(), device_id, seq=3, timestamp_source="ntp")))
+
+
 # =================================================================================================
 # Pipeline
 # =================================================================================================
@@ -178,6 +188,34 @@ def test_unknown_tag_fields_kept(handler, memory_repo, device_id):
     send(handler, tag_msg(tag_id(), device_id, battery_pct=80))
     [row] = memory_repo.tag_sightings(heard_by=device_id)
     assert row.extra_data == {"battery_pct": 80}
+
+
+def test_tag_timestamp_source_audits_hearing_node_clock(handler, memory_repo, device_id):
+    """Contract #24 review: timestamp_source on tags tracks the hearing node's clock state."""
+    send(handler, tag_msg(tag_id(), device_id, sec=0, seq=1, timestamp_source="gateway"))
+    send(handler, tag_msg(tag_id(), device_id, sec=30, seq=2, timestamp_source="gateway"))
+    send(handler, tag_msg(tag_id(), device_id, sec=60, seq=3))  # absent means "node"
+    rows = memory_repo.tag_sightings(heard_by=device_id)
+    assert [r.timestamp_source for r in rows] == ["gateway", "gateway", None]
+    assert all("timestamp_source" not in r.extra_data for r in rows)
+    events = [a.event_type for a in memory_repo.audit_entries(device_id=device_id)]
+    assert events == [AuditEvent.NODE_ONBOARDED, AuditEvent.CLOCK_UNSYNCHRONIZED, AuditEvent.CLOCK_RESYNCHRONIZED]
+
+
+def test_older_sighting_arriving_later_stored_but_latest_keeps_newest(handler, memory_repo, device_id, capsys):
+    """Older sighting arriving later (published with retain=false): stored in history, --latest keeps newest."""
+    tid = "00000001"  # iBeacon major 0 << 16 | minor 1
+    other = device_id + "b"
+    send(handler, tag_msg(tid, device_id, sec=30, seq=10), sec=31)      # newer sighting arrives first
+    send(handler, tag_msg(tid, other, sec=10, seq=20), sec=35)          # older sighting arrives later (retain=false)
+    all_rows = memory_repo.tag_sightings(tag_id=tid)
+    assert [r.heard_by for r in all_rows] == [device_id, other]
+    [latest] = memory_repo.tag_sightings(tag_id=tid, latest=True)
+    assert latest.heard_by == device_id and latest.timestamp == at(30)
+    code = report.main(["tags", "--since", "2026-11-23T09:00Z", "--until", "2026-11-23T11:00Z",
+                        "--tag", tid, "--latest", "--format", "csv"], repo=memory_repo)
+    lines = capsys.readouterr().out.splitlines()
+    assert code == 0 and len(lines) == 2 and lines[1].split(",")[3] == device_id
 
 
 # =================================================================================================

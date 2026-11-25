@@ -164,14 +164,14 @@ def cmd_audit(repo: TelemetryRepository, a) -> str:
 
 
 TAG_HEADER = ["received_at", "timestamp", "tag_id", "heard_by", "lat", "lon", "accuracy_m", "rssi", "hops",
-              "path", "seq_num", "gw_received_at", "frame_repeat"]
+              "path", "seq_num", "gw_received_at", "frame_repeat", "timestamp_source"]
 
 
 def cmd_tags(repo: TelemetryRepository, a) -> str:
     """Tag detection and placement KPIs (spec 004): --device filters on the hearing node."""
     rows = [[iso(t.received_at), iso(t.timestamp), t.tag_id, t.heard_by, t.lat, t.lon, t.accuracy_m, t.rssi,
              t.hops, t.path, t.seq_num, iso(t.gw_received_at) if t.gw_received_at else None,
-             "true" if t.frame_repeat else "false"]
+             "true" if t.frame_repeat else "false", t.timestamp_source]
             for t in repo.tag_sightings(a.since, a.until, tag_id=a.tag, heard_by=a.device, latest=a.latest)]
     return render(TAG_HEADER, rows, a.format, numeric_from=99)
 

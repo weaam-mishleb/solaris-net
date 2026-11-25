@@ -769,6 +769,8 @@ automation:
       # Contract checks (contracts/mqtt-v0.1.md section 3.5). Invalid messages are ignored (section 3.4).
       valid: >-
         {%- set la = p.get('lat') -%}{%- set lo = p.get('lon') -%}{%- set acc = p.get('accuracy_m') -%}
+        {%- set rs = p.get('rssi') -%}{%- set sq = p.get('seq_num') -%}{%- set via = p.get('via') -%}
+        {%- set hp = p.get('hops') -%}{%- set ts_src = p.get('timestamp_source') -%}
         {{ p is mapping
            and tag_id is match('^[0-9a-f]{8}$') and p.get('tag_id') == tag_id
            and p.get('type') == 'location'
@@ -777,7 +779,12 @@ automation:
            and la is number and la is not boolean and -90 <= la <= 90
            and lo is number and lo is not boolean and -180 <= lo <= 180
            and acc is number and acc is not boolean and acc >= 0
-           and p.get('heard_by') is string and p.get('heard_by') is match('^[a-z0-9][a-z0-9_-]{0,31}$') }}
+           and p.get('heard_by') is string and p.get('heard_by') is match('^[a-z0-9][a-z0-9_-]{0,31}$')
+           and rs is integer and rs is not boolean and -127 <= rs <= 0
+           and sq is integer and sq is not boolean and 0 <= sq <= 4294967295
+           and via is list and 1 <= via | count <= 8
+           and ('hops' not in p or (hp is integer and hp is not boolean and hp >= 0))
+           and ('timestamp_source' not in p or ts_src in ['node', 'gateway']) }}
     conditions:
       - condition: template
         value_template: "{{ valid }}"
@@ -792,10 +799,19 @@ automation:
         then:
           - variables:
               config: >-
-                {%- set vt -%}{% raw %}{{ {"latitude": value_json.lat, "longitude": value_json.lon,
+                {%- set vt -%}{% raw %}{%- set fresh = {"latitude": value_json.lat, "longitude": value_json.lon,
                     "gps_accuracy": value_json.accuracy_m, "heard_by": value_json.heard_by,
                     "rssi": value_json.rssi, "timestamp": value_json.timestamp,
-                    "hops": value_json.get("hops"), "path": value_json.via | join(" › ")} | tojson }}{% endraw %}{%- endset -%}
+                    "timestamp_source": value_json.get("timestamp_source", "node"),
+                    "hops": value_json.get("hops"), "path": value_json.via | join(" › ")} -%}
+                {%- if this is defined and this.attributes is mapping and this.attributes.get("timestamp")
+                      and as_datetime(value_json.timestamp) < as_datetime(this.attributes.get("timestamp")) -%}
+                {{ {"latitude": this.attributes.latitude, "longitude": this.attributes.longitude,
+                    "gps_accuracy": this.attributes.gps_accuracy, "heard_by": this.attributes.heard_by,
+                    "rssi": this.attributes.rssi, "timestamp": this.attributes.timestamp,
+                    "timestamp_source": this.attributes.get("timestamp_source", "node"),
+                    "hops": this.attributes.get("hops"), "path": this.attributes.get("path")} | tojson }}
+                {%- else -%}{{ fresh | tojson }}{%- endif -%}{% endraw %}{%- endset -%}
                 {{ {'name': none, 'unique_id': 'solaris_tag_' ~ tag_id,
                     'json_attributes_topic': 'solaris/tags/' ~ tag_id ~ '/location',
                     'json_attributes_template': vt, 'source_type': 'gps', 'icon': 'mdi:tag',
@@ -1145,7 +1161,7 @@ panel_custom:
     sidebar_title: "Field Console"
     sidebar_icon: mdi:access-point-network
     url_path: field-console
-    module_url: /local/solaris/field-console.js?v=12
+    module_url: /local/solaris/field-console.js?v=13
     require_admin: false
     config:
       source: ha

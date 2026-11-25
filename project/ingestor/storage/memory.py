@@ -77,6 +77,8 @@ def _check_record(r: TelemetryRow) -> None:
 def _check_tag(t: TagSighting) -> None:
     if not TAG_ID_RE.match(t.tag_id or ""):
         raise StorageError(f"bad tag_id {t.tag_id!r}")
+    if t.timestamp_source not in TIME_SOURCES:
+        raise StorageError(f"bad timestamp_source {t.timestamp_source!r}")
     _seq_ok(t.seq_num, "seq_num")
     if t.seq_num is None:
         raise StorageError("tag seq_num is required")

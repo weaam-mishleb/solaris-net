@@ -109,6 +109,7 @@ tag_sightings = sa.Table(
     sa.Column("timestamp", TZ, nullable=False),
     sa.Column("received_at", TZ, nullable=False),
     sa.Column("gw_received_at", TZ),
+    sa.Column("timestamp_source", sa.Text),
     sa.Column("heard_by", sa.Text, nullable=False),
     sa.Column("lat", sa.Double, nullable=False),
     sa.Column("lon", sa.Double, nullable=False),
@@ -159,8 +160,8 @@ def _row_to_tag(m) -> TagSighting:
         tag_id=m["tag_id"], timestamp=_utc(m["timestamp"]), received_at=_utc(m["received_at"]),
         heard_by=m["heard_by"], lat=m["lat"], lon=m["lon"], accuracy_m=m["accuracy_m"], rssi=m["rssi"],
         via=tuple(m["via"] or ()), seq_num=m["seq_num"], hops=m["hops"],
-        gw_received_at=_utc(m["gw_received_at"]), frame_repeat=m["frame_repeat"],
-        extra_data=m["extra_data"] or {})
+        gw_received_at=_utc(m["gw_received_at"]), timestamp_source=m["timestamp_source"],
+        frame_repeat=m["frame_repeat"], extra_data=m["extra_data"] or {})
 
 
 def _row_to_audit(m) -> AuditEntry:

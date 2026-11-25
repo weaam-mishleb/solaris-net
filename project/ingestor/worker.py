@@ -176,15 +176,7 @@ class Handler:
             state = replace(state, first_seen=received_at)
 
         # Clock source (FR-012): audit only when it changes; absent means "node".
-        source = msg.timestamp_source or "node"
-        previous_source = state.last_time_source
-        if source == "gateway" and previous_source != "gateway":
-            audits.append(AuditEntry(AuditEvent.CLOCK_UNSYNCHRONIZED, msg.device_id, received_at, Severity.WARNING,
-                                     {"previous": previous_source, "seq_num": msg.seq_num}))
-        elif source == "node" and previous_source == "gateway":
-            audits.append(AuditEntry(AuditEvent.CLOCK_RESYNCHRONIZED, msg.device_id, received_at, Severity.INFO,
-                                     {"seq_num": msg.seq_num}))
-        state = replace(state, last_time_source=source)
+        state = self._clock_source(msg.device_id, state, msg.timestamp_source, msg.seq_num, received_at, audits)
 
         seq, state, missing = self._sequence(msg.device_id, state, msg.seq_num, received_at, audits)
         if seq.kind == "duplicate":
@@ -216,6 +208,19 @@ class Handler:
         for metric, value in values.items():
             self.windows.append(msg.device_id, metric, value)
         return result
+
+    def _clock_source(self, device_id: str, state: NodeState, timestamp_source: str | None,
+                      seq_num: int | None, received_at: datetime, audits: list[AuditEntry]) -> NodeState:
+        """Track clock-source transitions on ``device_id`` (absent means ``'node'``, FR-012)."""
+        source = timestamp_source or "node"
+        previous_source = state.last_time_source
+        if source == "gateway" and previous_source != "gateway":
+            audits.append(AuditEntry(AuditEvent.CLOCK_UNSYNCHRONIZED, device_id, received_at, Severity.WARNING,
+                                     {"previous": previous_source, "seq_num": seq_num}))
+        elif source == "node" and previous_source == "gateway":
+            audits.append(AuditEntry(AuditEvent.CLOCK_RESYNCHRONIZED, device_id, received_at, Severity.INFO,
+                                     {"seq_num": seq_num}))
+        return replace(state, last_time_source=source)
 
     def _sequence(self, device_id: str, state: NodeState, seq_num: int | None, received_at: datetime,
                   audits: list[AuditEntry]) -> tuple[SeqResult, NodeState, MissingDataEvent | None]:
@@ -262,13 +267,14 @@ class Handler:
             return self._reject(topic, body, received_at, exc.errors)
 
         known = {"tag_id", "type", "timestamp", "lat", "lon", "accuracy_m", "heard_by", "rssi", "via",
-                 "seq_num", "hops", "gw_received_at"}
+                 "seq_num", "hops", "gw_received_at", "timestamp_source"}
         sighting = TagSighting(
             tag_id=payload["tag_id"], timestamp=_utc_time(payload["timestamp"]), received_at=received_at,
             heard_by=payload["heard_by"], lat=float(payload["lat"]), lon=float(payload["lon"]),
             accuracy_m=float(payload["accuracy_m"]), rssi=int(payload["rssi"]), via=tuple(payload["via"]),
             seq_num=int(payload["seq_num"]), hops=payload.get("hops"),
             gw_received_at=_utc_time(payload["gw_received_at"]) if payload.get("gw_received_at") else None,
+            timestamp_source=payload.get("timestamp_source"),
             extra_data={k: v for k, v in payload.items() if k not in known})
         if self.repo.is_tag_replay(TagReplayKey(sighting.tag_id, sighting.heard_by, sighting.timestamp,
                                                 sighting.seq_num)):
@@ -282,6 +288,7 @@ class Handler:
             audits.append(AuditEntry(AuditEvent.NODE_ONBOARDED, node, received_at, Severity.INFO,
                                      {"msg_type": "tag_location", "seq_num": sighting.seq_num}))
             state = replace(state, first_seen=received_at)
+        state = self._clock_source(node, state, sighting.timestamp_source, sighting.seq_num, received_at, audits)
         seq, state, missing = self._sequence(node, state, sighting.seq_num, received_at, audits)
         sighting = replace(sighting, frame_repeat=seq.kind == "duplicate")
         result = IngestResult(tag=sighting, audits=audits, missing=missing,
