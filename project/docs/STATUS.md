@@ -7,7 +7,7 @@ links. Paths are relative to `project/` unless they start with `../`.
 
 | | |
 |---|---|
-| Git | `main` = `babd6d5` (PR #21 merged 2026-11-25, after #17, #18, #19, #25). Branch **`005-ha-dashboard-telemetry`**: 13 local commits on `babd6d5`, **not pushed**, no PR yet |
+| Git | `main` = `babd6d5` (PR #21 merged 2026-11-25, after #17, #18, #19, #25). Branch **`005-ha-dashboard-telemetry`**: 13 local commits on `babd6d5`, **not pushed**, no PR yet; the device-map work (T095–T102) is uncommitted |
 | Constitution | v2.0.2 (`.specify/memory/constitution.md`): `ingestor/` is Ron's folder |
 | Spec Kit feature | **`specs/005-ha-dashboard-telemetry/`** (`.specify/feature.json` points at it). US0 (field test) first, deadline Thu 2026-11-26; US9 Field Console and the operator view done early (T074–T093) |
 | Field test (spec 004, Yair, PR #23) | Contracts merged Wed 25, layers done against mocks Thu 26, bench test Fri 27, field test Sat/Sun, results Mon 30 |
@@ -31,7 +31,23 @@ Local-only: `docs/pr/`; `docker/.env` has `MOSQUITTO_ACL=acl.proposed` until #24
 - Tag KPIs on the day: `python simulator/tag_kpis.py --truth truth.csv --latest latest.csv`.
 - HA is empty and tidy (`simulator/ha_tidy.py`): Field Console is the default page, operator sidebar.
 - Next: PR #24 rebased and merged; copy the 2 tag lines from `acl.proposed` into `acl` (T073);
-  regenerate `area.json` for the real site (`fetch_osm_area.py --gateway`); open the 005 PR.
+  make the area file for the real site (`simulator/tools/fetch_area.py --from-ha` or `--lat/--lon`,
+  with `--gateway`); open the 005 PR.
+
+## Feature 005 US9: map driven by device locations (2026-11-25 afternoon, **uncommitted**)
+
+- T095–T102 done (spec FR-066 to FR-069, SC-018; quickstart V29, V30): the console frames the
+  devices (`console/fit.js`: median centre, > 20 km outliers named, stale / no-fix left out,
+  auto-fit until the operator moves the map, *Fit to devices*); area files in
+  `ha/www/solaris/areas/` + `index.json` (moved from `area.json` and `console/areas/`), picked by
+  the devices' centre; `simulator/tools/fetch_area.py` (`--from-ha`, `--lat/--lon`, `--from-area`,
+  `--reindex`); the simulation runs around `center=gateway|home|lat,lon`. Panel `?v=8`.
+- T103 (review): Map layer on CARTO by theme (never `tile.openstreetmap.org`), Referer on every
+  tile request, placeholder probe (CARTO without a key serves "API KEY REQUIRED" for every tile,
+  so Map is hidden for now; **decision open**: key or another provider), Esri Satellite works;
+  profiles `dev` / `field-test` via `SOLARIS_CONSOLE_PROFILE` (set `field-test` before the field).
+- Record: `docs/validation/2026-11-25-console-device-map.md` (3 offline screenshots, 201 KB).
+  Tests: see the record. Not committed yet.
 
 ## Feature 005 after US0: Setup, Foundational and US2 done (2026-11-24, uncommitted)
 

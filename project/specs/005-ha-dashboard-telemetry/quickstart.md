@@ -39,6 +39,34 @@ appears as `notify.mobile_app_<name>`. For each phone, copy
 phone files the group holds only that no-op member, HA still starts and alerts still create
 persistent notifications.
 
+## Before going to the field (US9, FR-068)
+
+With internet, once the nodes are placed (or with the site's centre), make the area file the
+console draws under them, and keep it with the repository:
+
+```bash
+# from where the devices are in HA (median of the solaris_ trackers; > 20 km away is left out)
+python simulator/tools/fetch_area.py --from-ha --name "<site>" --gateway <GW_LAT>,<GW_LON>
+# or from the planned centre
+python simulator/tools/fetch_area.py --lat <LAT> --lon <LON> --radius-km 3 --name "<site>" --gateway <GW_LAT>,<GW_LON>
+```
+
+It writes `ha/www/solaris/areas/<site>.json` and updates `areas/index.json`; raise `?v=` of the
+panel's `module_url` so browsers reload. The console needs no internet afterwards.
+
+**Run `fetch_area.py` for the test site before leaving** (spec 004 Q4: the site and its lat/lon are
+not chosen yet; fill them in here when they are):
+
+```bash
+# test site: <SITE NAME>, centre <LAT>, <LON>; Gateway / HQ laptop <GW_LAT>, <GW_LON>
+python simulator/tools/fetch_area.py --lat <LAT> --lon <LON> --radius-km 2 --name "<SITE NAME>" --gateway <GW_LAT>,<GW_LON>
+```
+
+Then switch the Field Console to the field-test profile, which never goes online (no tile
+requests even where no area file matches): set `SOLARIS_CONSOLE_PROFILE=field-test` in
+`docker/.env` and restart HA (`docker compose -f docker/docker-compose.yml restart homeassistant`).
+Development keeps `dev` (the default): online tiles as the fallback where no area file matches.
+
 ## User Story 0: field test (do these first; deadline Thu 2026-11-26)
 
 Until the tags contract PR is merged, start Mosquitto with `MOSQUITTO_ACL=acl.proposed` (Q0b).
@@ -86,8 +114,11 @@ After the merge the default `acl` has the tag lines. Fields: [data-model.md §10
 | V24 | Field Console language and roles **(US9)** | Log in as the non-admin farm operator with HA language Hebrew, then English | both panels in the sidebar; Hebrew labels and RTL layout (map not mirrored), then English | FR-059, SC-015 |
 | V25 | Network design page **(US9)** | Open *Network design (simulated)* | the unchanged simulator (same sha256 as `docs/design/`), marked as simulated | FR-051 |
 | V26 | Simulation, full design **(US9)** | Open `/local/solaris/console.html` (or any static server on `ha/www/solaris/`); run the walkthrough | the simulated network on the default site, marked as a simulation; every step reaches "seen"; 0 requests outside the host | FR-061, FR-062, SC-016 |
-| V27 | Simulation, field test on another site **(US9)** | `console.html?scenario=console/scenarios/field-test.json&area=console/areas/field-test-demo.json&lang=he` | 3 nodes, Gateway, 3 tags; 433 MHz and USB lines; Hebrew RTL; every step reaches "seen"; no code change | FR-060 to FR-063, SC-016 |
+| V27 | Simulation, field test on another site **(US9)** | `console.html?scenario=console/scenarios/field-test.json&area=areas/field-test-demo.json&lang=he` | 3 nodes, Gateway, 3 tags; 433 MHz and USB lines; Hebrew RTL; every step reaches "seen"; no code change | FR-060 to FR-063, SC-016 |
 | V28 | Operator view **(FR-064, FR-065)** | `python simulator/ha_tidy.py` (dry run), then `--apply --nodes '*' --tags '*'`; restart HA | no test node, tag or retained topic left after the restart; Field Console is the first page; sidebar = Field Console, Solaris EN/HE, Map, Activity, Settings | SC-017 |
+| V29 | Map follows the devices **(US9)** | Empty HA (`ha_tidy.py --apply --nodes '*' --tags '*'`); open *Field Console*; `map_demo.py --nodes 3 --tags 20` (Ariel); publish one node ~100 km away; zoom with the mouse; publish one more node nearby; press *Fit to devices* | centred on HA's home with no device; all nodes and tags framed when they appear; the far node named in a note and left out; after the zoom auto-fit is off and the new node does not move the view; the button frames all again | FR-066, SC-018 |
+| V30 | Area file for where the devices are **(US9)** | After V29, `python simulator/tools/fetch_area.py --from-ha --name "<site>"`; reload; then `console.html?scenario=console/scenarios/field-test.json&center=<lat>,<lon>` and a centre with no area file plus `online_fallback=false` | the new area's fields and roads under the devices, 0 requests outside the host; the simulation generated around that centre on the same area; with no area file a plain background and the note naming `fetch_area.py` | FR-067 to FR-069, SC-018 |
+| V31 | Tile layers **(US9)** | In HA (light and dark): pick Map, then Satellite; block the tile hosts (or go offline) and pick them again; open with `profile=field-test` at a centre with no area file | Map and Satellite load and carry their attribution, or the layer is hidden after one check when it answers with a placeholder (CARTO without a key); refused tiles → Fields and the short note, no error tiles; never a request to `tile.openstreetmap.org`; with no area file the console opens on the first working online layer (Map, then Satellite), else a plain background; with no device, HA's home at zoom 13 and the "no devices yet" hint; field-test profile: only Fields, 0 requests outside the host | FR-058, FR-067 |
 | V20 | Live demo | `python simulator/test_ha_dashboard_demo.py` | PASS for every v0.1 case (and the after-contract cases on a Q0b broker) | all |
 
 Record results in `docs/validation/<date>-feature-005.md` (method, setup, raw output), as for

@@ -200,30 +200,49 @@ reports itself as a node; BLE tags heard by nodes are not nodes.
 
 ## 11. Field Console (User Story 9)
 
-**Site file** `ha/www/solaris/area.json` (format of the simulator's `MESH_AREA`; made by
-`simulator/fetch_osm_area.py`):
+**Area file** `ha/www/solaris/areas/<name>.json` (format of the simulator's `MESH_AREA`; made by
+`simulator/tools/fetch_area.py`, which shares `simulator/fetch_osm_area.py`'s queries; FR-067):
 
 | Field | Type | Rule |
 |---|---|---|
 | `name` | string | shown in the map header |
 | `center` | `[lat, lon]` | WGS-84; origin of every `x`/`y` below |
-| `radius_m` | integer | 2 000–25 000, the dashed area ring |
+| `radius_m` | integer | 2 000–25 000; the area's circle, used to pick the file (the dashed ring is the devices' extent, FR-066) |
 | `fields` | list of `{c, p, n?}` | `c` ∈ `crop`, `orchard`, `vineyard`, `pasture`, `greenhouse`, `yard`; `p` polygon of `[x, y]` metres (x east, y south); `n` optional name |
 | `roads` | list of `{c, p}` | `c` ∈ `major`, `minor`, `track`; `p` polyline |
 | `water` | list of polygons | `[x, y]` metres |
 | `places` | list of `{n, k, x, y}` | village names |
 | `attribution` | string | OSM ODbL notice, shown on the map |
-| `gateway` | `{lat, lon, label?}` | optional; the Gateway and HQ laptop position (spec 004: recorded on the day). Missing → the Gateway is drawn at `center`. |
+| `gateway` | `{lat, lon, label?}` | optional; the Gateway and HQ laptop position (spec 004: recorded on the day). Used only while this area is the one shown; else the panel's `config.gateway`; else no Gateway is drawn. |
+
+**Area index** `ha/www/solaris/areas/index.json`, rewritten by `fetch_area.py` (`--reindex` after
+hand edits): `{default, areas: [{file, name, center, radius_m, gateway?}]}`. The console shows the
+area whose circle contains the devices' centre, the smallest if several; none → plain background
+(plus online tiles if `online_fallback` is not `false` and they load). `default` is the simulation's
+area when no centre is configured.
+
+**Framing** (`console/fit.js`, FR-066). Input: every node and tag with a position (`id`, `lat`,
+`lon`, `stale`). Positions at 0,0 have no fix and are skipped (the contract has no satellites field); stale ones
+are skipped while a fresh one exists. Centre = median latitude and median longitude; a position more
+than 20 km from it is an outlier (named in the map note and the browser log); two groups far apart:
+the group of the point nearest the median. Ring = farthest framed position + max(150 m, 15 %),
+at least 300 m. One position: centred at zoom 16. No position: the Gateway, else HA's home
+(`hass.config`), else the simulation's centre. The map refits while auto-fit is on and a position
+not framed before appears; a pan or zoom by the operator turns auto-fit off; *Fit to devices* turns
+it on and refits. `stale`: HaSource = node status not ok, tag older than 2.5 × 15 min; SimSource =
+node stale by the simulator's rule.
 
 **Data sources** (FR-061). The view (`field-console.js`) draws whatever its source returns; the
 source is picked by configuration: panel_custom `config` in `ha/packages/solaris.yaml`
-(`source: ha`, `area: area.json`) or the URL of the standalone page `console.html`
-(`source`, `area`, `scenario`, `lang`, `theme`, `hq_label`; default `source=sim`).
+(`source: ha`, `areas: areas/index.json`) or the URL of the standalone page `console.html`
+(`source`, `areas`, `area` (pin one file), `center` (`gateway` | `home` | `lat,lon`; the
+simulation's centre, FR-069), `gateway`, `scenario`, `online_fallback`, `lang`, `theme`,
+`hq_label`; default `source=sim`).
 
 | Method / event | HaSource (`console/ha-source.js`) | SimSource (`console/sim-source.js`) |
 |---|---|---|
-| `start(ctx)` | ctx = labels, language, catalog, site file, config | + scenario |
-| `devices()` | nodes from `hass` (view model below) + the Gateway at the site's `gateway` | simulated devices (catalog kinds), incl. sinks, relays, mules |
+| `start(ctx)` | ctx = labels, language, catalog, config; the view hands over the shown area with `setArea()` | + scenario, centre, the area containing the centre (re-projected onto the centre) |
+| `devices()` | nodes from `hass` (view model below) + the Gateway (config or shown area) | simulated devices (catalog kinds), incl. sinks, relays, mules |
 | `tags()` | tag trackers (§10) | tags near nodes, carried, or walking between nodes |
 | `kpis()` | §6 entities and FR-008 (tiles below) | the simulator's six tiles: sensors reporting, delivered, latency, store & forward, peak duty cycle, HQ uplinks |
 | `links()` / `coverage()` / `uplinks()` | node → AN or Gateway (433 MHz); none; Gateway USB → HQ | backbone links (relay → sink, sink ↔ sink, node → sink when access band = backbone band); access-band range of repeaters; sink → HQ by LTE (while uploading) or USB |
@@ -234,7 +253,7 @@ source is picked by configuration: panel_custom `config` in `ha/packages/solaris
 
 Every item the view gets has: `id`, `kind`, `shape`, `lat`/`lon`, `ring` (`ok`/`warn`/`crit`/`off`),
 `chip` (status text and class), `route` (ids, `HQ` last), and optional `battery`, `rssi`,
-`lastRx`, `queue`, `delivered`, `tagsHeard`, `badge`. Tags add `key` (`tag:<id>`), `acc`, `heardBy`.
+`lastRx`, `queue`, `delivered`, `tagsHeard`, `badge`, `stale`. Tags add `key` (`tag:<id>`), `acc`, `heardBy`.
 
 **Catalog** `ha/www/solaris/console/catalog.json`: generated by `ha/dashboards/build.py` from
 `ha/dashboards/console.yaml` and the DeviceKind table of §1 (`interval_min`, `name_key`), so

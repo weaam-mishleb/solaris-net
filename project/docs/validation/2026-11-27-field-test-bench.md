@@ -13,8 +13,8 @@ Gateway (USB to the HQ laptop), BLE tags · **Spec**: 004 (PR #23) "Fri 27 bench
 | Tags contract | PR #24 rebased on main (§7 keeps Q2–Q5 and Q6) and merged; then the default `acl` gets the tag lines (T073-style). Until then: `MOSQUITTO_ACL=acl.proposed` in `docker/.env` | ☐ |
 | Stack | `docker compose -f docker/docker-compose.yml up -d --build`; all 4 services `healthy` | ☐ |
 | Clean HA | `python simulator/ha_tidy.py --apply --nodes '*' --tags '*'` → 0 Solaris devices | ☐ |
-| Site file | spec 004 Q4 site: `python simulator/fetch_osm_area.py --lat … --lon … --radius-km 2 --gateway LAT,LON --name "…" --out ha/www/solaris/area.json` (bench: the building's position is enough); raise `?v=` of the panel | ☐ |
-| Field Console | opens as the first page; Map/Satellite fall back to Fields offline | ☐ |
+| Area file | spec 004 Q4 site: `python simulator/tools/fetch_area.py --lat … --lon … --radius-km 2 --gateway LAT,LON --name "…"` (bench: the building's position is enough); on the day, once the nodes report, `--from-ha` makes it from where they are; raise `?v=` of the panel | ☐ |
+| Field Console | opens as the first page; frames the nodes and tags; the area file under them; Map/Satellite fall back to Fields offline | ☐ |
 
 ## During (record the clock times, UTC)
 

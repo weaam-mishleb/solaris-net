@@ -126,6 +126,12 @@ message payload. It does not change how they are measured.
   the two Solaris dashboards, Map, Activity (logbook) and Settings; HA's other panels are hidden,
   not deleted. Test leftovers (nodes, tags, retained messages, scratch dashboards, orphaned helpers)
   are removed by a repeatable script, so a used stack and a fresh clone look the same.
+- Q: What decides where the console map looks? → A: The devices. The view frames all current node
+  and tag positions (median centre, so one bad GPS fix does not drag it; positions more than 20 km
+  from the median, without a fix or stale are left out of the framing). The site map is picked from
+  a set of area files by the devices' centre; with no matching file the map is a plain background,
+  with online tiles if they load. The simulation is generated around a chosen centre (Gateway, HA
+  home or a position) instead of one fixed site.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -420,6 +426,13 @@ disconnect the laptop from the internet and reload: the page, map and fonts stil
    walkthrough; no code change is needed to switch scenario or site.
 10. **Given** an operator opens HA, **Then** the Field Console is the first page and the sidebar
     shows only Field Console, the Solaris dashboards, Map, Activity and Settings.
+11. **Given** nodes and tags reporting anywhere (e.g. around Ariel), **Then** the console map frames
+    all of them with a margin, refits when a new device appears, stops refitting once the operator
+    pans or zooms, and frames them again on *Fit to devices*; one position more than 20 km away is
+    left out of the framing and named in a note; stale positions are drawn faded.
+12. **Given** an area file whose circle contains the devices' centre, **Then** its fields, roads,
+    water and places are the base map; **given** none, the map is a plain background (online tiles
+    if they load) and the console names the tool that makes the area file.
 
 ---
 
@@ -654,8 +667,13 @@ reviewers' agreement, constitution I; who exactly is settled in task T067 of fea
 - **FR-058**: The console MUST work offline: Leaflet 1.9.4 (BSD-2-Clause) and the IBM Plex fonts
   (OFL-1.1) are vendored with exact versions, checksums and licences under `ha/www/solaris/vendor/`,
   and nothing is loaded from a CDN or Google Fonts at run time. The base map is the "Fields" vector
-  layer from `ha/www/solaris/area.json`, generated before the test for the test site with the
-  simulator's OpenStreetMap tool; online tiles are an optional layer that falls back to Fields.
+  layer from an area file in `ha/www/solaris/areas/` (FR-067), generated before the test for the
+  test site with `simulator/tools/fetch_area.py`; online tiles are optional layers that fall back
+  to Fields: Map = CARTO basemaps by theme (never `tile.openstreetmap.org`, which blocks apps),
+  Satellite = Esri World Imagery; every tile request sends the page origin as Referer
+  (`strict-origin-when-cross-origin`); a layer that answers with a placeholder for every tile
+  (CARTO without an API key) is hidden after one check; after 4 errors with no tile the console
+  shows Fields and a short note, never error tiles.
 - **FR-059**: Labels MUST come from the shared translation table (FR-026, keys `console.*`) in
   English and Hebrew, picked from the user's HA language; the layout reads right-to-left in Hebrew
   and the map is never mirrored.
@@ -683,6 +701,32 @@ reviewers' agreement, constitution I; who exactly is settled in task T067 of fea
   path (clear the retained data topics, then `script.solaris_remove_node` / `solaris_remove_tag`):
   test nodes and tags, scratch dashboards and orphaned `solaris_*` registry entries; it runs as a
   dry run unless asked to apply, and never touches stored history.
+- **FR-066**: The console map MUST be framed by the device positions, not by a site file: it fits
+  all current node and tag positions with a margin (one device: centred at a fixed zoom), refits
+  when a new device appears, stops refitting once the operator pans or zooms and fits again on a
+  *Fit to devices* button. The centre is the median latitude and longitude of the positions; a
+  position more than 20 km from the median is left out of the framing and named (note and browser
+  log); positions without a fix (0,0) and stale ones (by report age) are left out too (stale ones
+  are used only when nothing fresh exists) and stale positions are drawn faded. With no position the
+  map centres on the Gateway if known, else on HA's home location. The dashed ring is the devices'
+  extent plus a margin.
+- **FR-067**: Site maps MUST be area files (`ha/www/solaris/areas/<name>.json`, listed in
+  `areas/index.json`, `data-model.md §11`). The console loads the area file whose circle contains
+  the devices' centre (the smallest if several) and opens on Fields; with none, the first online
+  layer whose check passes (Map, then Satellite), else a plain background; only layers whose check
+  failed are hidden. With no device yet the map shows HA's home location (or the Gateway) at about
+  zoom 13 with a short "no devices yet" hint. Profiles (`console/profiles/`): `dev` (default)
+  allows that online fallback, `field-test` never requests a tile (online layers hidden); HA picks the profile from
+  `SOLARIS_CONSOLE_PROFILE`. The Gateway position of an area file is used only when that area is
+  the one shown.
+- **FR-068**: `simulator/tools/fetch_area.py` MUST make an area file from either a centre and radius
+  or the current `solaris_` device-tracker positions in HA (`--from-ha`, token in
+  `docker/.ha-token`), with the same OpenStreetMap queries and simplification as the design
+  simulator, and update the index. It is run for the test site before going to the field.
+- **FR-069**: The simulation MUST be generated around a chosen centre (configuration `center`:
+  `gateway`, `home` or `lat,lon`; default the Gateway, else the centre, of the index's default
+  area) using the area file containing that centre (none: the fixed layout runs on a plain
+  background), not one fixed site.
 
 ### Key Entities
 
@@ -700,9 +744,9 @@ reviewers' agreement, constitution I; who exactly is settled in task T067 of fea
   position and accuracy, BLE signal, path, hops, the frame's `seq_num`, and the receiving time.
   Stored as one row each; HA keeps only the newest per tag (one tracker).
 - **Setting**: an operator-adjustable threshold, duration or interval with a placeholder default.
-- **Site file** (US9): the test site's map data (fields, roads, water, place names from
-  OpenStreetMap, its centre and radius) and the Gateway/HQ position, generated before the test and
-  served with the console.
+- **Area file** (US9, formerly "site file"): one site's map data (fields, roads, water, place names
+  from OpenStreetMap, its centre and radius) and optionally the Gateway/HQ position, generated
+  before the test and served with the console; an index lists every area file with its circle.
 - **Console catalog** (US9): per device kind its capabilities (map shape, mobile, infrastructure,
   role node/relay/mule/sink, uplink LTE/USB, failover, sensors) and per sensor its unit, decimals,
   frame size and simulation model; report intervals come from the DeviceKind table.
@@ -758,6 +802,9 @@ reviewers' agreement, constitution I; who exactly is settled in task T067 of fea
 - **SC-017**: After the tidy-up command on a used stack, HA has no test node, tag, retained test
   message or scratch dashboard, also after a restart; the default page is the Field Console and the
   sidebar shows only the operator set (FR-064).
+- **SC-018** (US9): Fake nodes and tags around a location with no area file (Ariel) are all framed
+  on opening; after `fetch_area.py --from-ha` the same console shows that site's fields under them;
+  the framing rules (empty, one device, outlier, stale) and the area choice pass their unit tests.
 
 ## Assumptions
 

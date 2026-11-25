@@ -355,6 +355,28 @@ site- or demo-specific into data files (spec FR-052, FR-053, FR-060 to FR-063, `
 
 **Checkpoint**: V26–V28 pass; `pytest ha/tests` and `build.py --check` pass.
 
+### Phase 10d: User Story 9 – a map driven by device locations (2026-11-25, Ron)
+
+**Goal**: the map follows the devices, not a fixed demo site; site maps are area files picked by
+the devices' centre; the simulation runs around any centre (spec FR-066 to FR-069, SC-018).
+
+**Independent Test**: quickstart V29–V30.
+
+- [X] T095 [P] [US9] **Done 2026-11-25**: 9 Node-run tests. Create `ha/www/solaris/console/fit.js` (pure, no imports): `fitPoints(items, {fallback})` (median centre, positions > 20 km from the median → outliers, 0,0 (no fix) / stale left out, stale used only when nothing fresh, ring = extent + margin, one device → single) and `pickArea(index, center)` (smallest area circle containing the centre), `data-model.md §11` "framing" (FR-066, FR-067).
+- [X] T096 [P] [US9] **Done 2026-11-25**: `git mv`; index written by `fetch_area.py --reindex`, default `western-negev.json`. Move site maps into `ha/www/solaris/areas/` (`western-negev.json` from `area.json`, `field-test-demo.json` from `console/areas/`) with `areas/index.json` (name, file, centre, radius, gateway); panel config `areas: areas/index.json`, `?v=6`; standalone page parameters `center`, `gateway`, `areas` (FR-067).
+- [X] T097 [US9] **Done 2026-11-25**: 4 new `console.*` keys, `console.no_area` and `console.sim.too_few_fields` reworded. View (`field-console.js`): auto-fit on all current positions with padding, refit on a new device, stop on a user pan/zoom, *Fit to devices* button; ring from the fit; outliers in the map note and `console.warn`; stale markers and tags faded; area chosen from the fit centre (reloaded when the centre leaves it), else plain background and the optional online tiles; Gateway of the shown area only. New `console.*` keys in `en.yaml`/`he.yaml`, regenerate (FR-066, FR-067).
+- [X] T098 [US9] **Done 2026-11-25**. HaSource: `stale` on nodes (status not ok) and tags (older than 2.5 × the tag kind's interval), HA home as fallback, Gateway from config or the shown area (FR-066).
+- [X] T099 [US9] **Done 2026-11-25**: design default unchanged (51 devices on the Western Negev). SimSource: generated around the chosen centre (`center: gateway | home | lat,lon`), the area re-projected to that centre; the fixed layout needs no area; `stale` on stale devices (FR-069).
+- [X] T100 [P] [US9] **Done 2026-11-25**: `ariel-map-demo.json` made with `--from-ha` (5 fields, 108 roads). Create `simulator/tools/fetch_area.py`: `--lat/--lon/--radius-km` or `--from-ha` (median of the `solaris_` device trackers, outliers > 20 km dropped, radius = extent + 1 km, at least 2 km), the same Overpass queries and simplification (`fetch_osm_area.py`), writes `ha/www/solaris/areas/<name>.json` and updates the index; `--from-area` crops offline (FR-068).
+- [X] T101 [US9] **Done 2026-11-25**: `ha/tests` 54 pass; all 217 passed, 33 skipped. Tests: `ha/tests/test_console_fit.py` runs `fit.js` under Node (skipped without it): empty, one device, outlier, stale, no fix, ring, area choice; `ha/tests/test_fetch_area.py`: centre from HA states, radius, slug, index update; existing tests moved to `areas/` (SC-018).
+- [X] T102 [US9] **Done 2026-11-25**: V29, V30 pass, `docs/validation/2026-11-25-console-device-map.md` (screenshots reduced in T103). Validation: fake nodes and tags around Ariel (`map_demo.py`) in HA, screenshots before and after `fetch_area.py --from-ha`, the fit button, a user zoom, an outlier and the sim around Ariel; record in `docs/validation/2026-11-25-console-device-map.md`; quickstart V29–V30 and "before the field" step; runbook site-file row (SC-018).
+
+- [X] T103 [US9] **Done 2026-11-25** (Ron's review): Map layer off `tile.openstreetmap.org` (403 "Access blocked" without a Referer) to CARTO `light_all`/`dark_all` by theme (subdomains `abcd`, max zoom 20, "© OpenStreetMap contributors © CARTO"), `referrerPolicy: 'strict-origin-when-cross-origin'` on every tile layer, failed tiles hidden, the 4-error fallback to Fields kept, Fields the default where an area matches (Map only as the automatic fallback, which returns to Fields once an area matches). **Finding**: CARTO now answers every keyless tile with an "API KEY REQUIRED" placeholder (HTTP 200), so a one-time two-tile probe hides a layer that serves placeholders; Esri Satellite loads and stays. Satellites check removed (0,0 = no fix). Profiles `console/profiles/dev.json` (`online_fallback: true`) and `field-test.json` (`false`), panel `profile: !env_var SOLARIS_CONSOLE_PROFILE dev`, `docker/.env.example`; quickstart "before leaving" step and V31; `?v=8`. Screenshots cut to 3 offline views (201 KB). Tests in `ha/tests/test_console.py`.
+
+- [X] T104 [US9] **Done 2026-11-26** (Ron's report: Map hidden, plain background at 100 km): CARTO diagnosed as global, not local (keyless basemaps get an "API KEY REQUIRED" placeholder since late August 2026; same bytes and CARTO ETag on the host, through Avast's HTTPS scanning, with or without Referer or `@2x`). Fallback where no area matches: Map → Satellite → plain background, hiding only bases whose check failed (Esri passes here, so it opens on Satellite). No device: HA home at zoom 13 with a "no devices yet" hint (`console.no_devices_*`); a fit skipped while the map has no size is retried (the likely cause of the 100 km view). `online_fallback: false` hides Map and Satellite (no tile request at all). `?v=9`. Re-tested no devices / devices without an area file / Ariel, light and dark (validation record V31).
+
+**Checkpoint**: V29–V31 pass; `pytest ha/tests` and `build.py --check` pass.
+
 ---
 
 ## Phase 11: Polish & cross-cutting
@@ -408,6 +430,8 @@ site- or demo-specific into data files (spec FR-052, FR-053, FR-060 to FR-063, `
   once T050 exists; until then they show "–".
 - **US9 generalized (T084–T090)**: after T078. T084 → T085; T086, T087, T088 in parallel with T085;
   T089 after T086–T088; T090 last. Built early with T074–T083 (Ron, 2026-11-24/25).
+- **US9 device map (T095–T104)**: after T090. T095, T096, T100 in parallel → T097 → T098, T099 →
+  T101 → T102 → T103 → T104.
 - **Operator view (T091–T093)**: after T080 (the Field Console panel it makes the default page).
 - **Polish**: T069 to T072 after the stories in scope. T073 only after the contracts PR merges.
 
