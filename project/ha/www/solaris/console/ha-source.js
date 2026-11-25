@@ -39,7 +39,7 @@ export class HaSource {
   async start(ctx) {
     this.ctx = ctx;
     this.cfgGw = parseLatLon(ctx.config && ctx.config.gateway);
-    // profile report interval in seconds (field-test.json: 60): nodes and tags stale after 2.5 of them
+    // profile report interval in seconds (field-test.json: 30): nodes and tags stale after 2.5 of them
     const iv = num(ctx.config && ctx.config.report_interval_s);
     this.ivMin = iv && iv > 0 ? iv / 60 : null;
     this.gw = this.cfgGw;
@@ -165,7 +165,8 @@ export class HaSource {
       const seen = (time || updated) ? (time || updated).getTime() : null;
       tags.push({ id: it.id, key: `tag:${it.id}`, lat: num(a.latitude), lon: num(a.longitude), acc: num(a.gps_accuracy), heardBy,
         stale: seen === null || now - seen > (this.ivMin ? STALE_INTERVALS * this.ivMin * 60e3 : TAG_STALE_MS),
-        rssi: num(a.rssi), hops: num(a.hops), time: time ? time.getTime() : null, updated: updated ? updated.getTime() : null, route,
+        rssi: num(a.rssi), hops: num(a.hops), timeSource: a.timestamp_source || 'node',
+        time: time ? time.getTime() : null, updated: updated ? updated.getTime() : null, route,
         chip: { cls: 'relay', text: heardBy ? t('console.status.heard', { node: heardBy }) : t('console.kind.tag') } });
     }
     nodes.sort((a, b) => a.id.localeCompare(b.id)); tags.sort((a, b) => a.id.localeCompare(b.id));

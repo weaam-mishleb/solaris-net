@@ -106,6 +106,7 @@ services:
       DATABASE_URL: postgresql+psycopg://solaris:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in docker/.env}@postgres:5432/solaris
       # Throwaway database for the repository contract tests (quickstart B12). Never the real one.
       TEST_DATABASE_URL: postgresql+psycopg://solaris:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in docker/.env}@postgres:5432/solaris_test
+      LOCATION_INTERVAL_S: ${LOCATION_INTERVAL_S:-30}
       LOG_LEVEL: ${INGESTOR_LOG_LEVEL:-INFO}
     networks: [solaris-net]
     depends_on:
