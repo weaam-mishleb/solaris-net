@@ -89,6 +89,9 @@ jobs:
       - name: Binary protocol, Python codec against the golden frames
         run: python tools/tests/test_proto_vectors.py
 
+      - name: Link report (range and delivery KPIs from the Gateway's USB log)
+        run: python tools/tests/test_link_report.py
+
       - name: MQTT v0.1 contract examples
         run: python contracts/validate_examples.py
 
