@@ -1,0 +1,893 @@
+// Solaris Field Console: the view (layout, styles, map, panels) with the look of the Mesh Field
+// Console simulator (docs/design/mesh-field-console.html). specs/005 User Story 9, FR-050 to FR-062,
+// research R16, data-model §11.
+//
+// One web component, no build step, no npm, no HACS. The data comes from a data source chosen by
+// configuration, never from this file:
+//   source: ha   HaSource (console/ha-source.js): live, from the `hass` object HA gives every panel
+//   source: sim  SimSource (console/sim-source.js): the design simulator's engine, on a scenario
+// Configuration: the panel_custom `config` (ha/packages/solaris.yaml), or URL parameters on the
+// standalone page console.html. Keys: source, area (site file), scenario (sim), hq_label, lang,
+// theme. Site- and demo-specific data lives in data files: the site map (area.json), device kinds
+// and sensors (console/catalog.json), scenarios (console/scenarios/*.json), labels (i18n.json).
+// Leaflet and the fonts are vendored, so the page works without internet. Nothing here is
+// configured per node or per tag (constitution VII).
+
+// HA serves /local/ with a 31-day browser cache: the ?v= of this module's URL (panel_custom
+// module_url) is passed on to every module and data file it loads.
+const VER = new URL(import.meta.url).search;
+const { esc, iso, hms, getJson } = await import(`./console/util.js${VER}`);
+
+const BASE = new URL('.', import.meta.url).href;
+const LEAFLET = 'vendor/leaflet-1.9.4/';
+const DEFAULTS = { source: null, area: 'area.json', scenario: 'console/scenarios/design.json' };
+// Optional online layers (FR-058): used only when the operator picks them and the tiles load.
+const TILES = {
+  osm: { url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', opts: { maxZoom: 19, attribution: 'Map tiles © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' } },
+  sat: { url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', opts: { maxZoom: 18, attribution: 'Imagery © Esri, Maxar, Earthstar Geographics, and the GIS User Community' } },
+};
+const reduceMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// ---------- fonts: @font-face must live in the document, not in a shadow root ----------
+function installFonts() {
+  if (document.getElementById('solaris-console-fonts')) return;
+  const f = (family, file, weight, range) => `@font-face{font-family:'${family}';font-style:normal;font-display:swap;font-weight:${weight};src:url(${BASE}vendor/fonts/${file}) format('woff2')${range ? `;unicode-range:${range}` : ''}}`;
+  const he = 'U+0307-0308,U+0590-05FF,U+200C-2010,U+20AA,U+25CC,U+FB1D-FB4F';
+  const css = [
+    f('IBM Plex Sans', 'ibm-plex-sans-latin-400-normal.woff2', 400), f('IBM Plex Sans', 'ibm-plex-sans-latin-500-normal.woff2', 500), f('IBM Plex Sans', 'ibm-plex-sans-latin-600-normal.woff2', 600),
+    f('IBM Plex Sans Condensed', 'ibm-plex-sans-condensed-latin-500-normal.woff2', 500), f('IBM Plex Sans Condensed', 'ibm-plex-sans-condensed-latin-600-normal.woff2', 600),
+    f('IBM Plex Mono', 'ibm-plex-mono-latin-400-normal.woff2', 400), f('IBM Plex Mono', 'ibm-plex-mono-latin-500-normal.woff2', 500),
+    f('IBM Plex Sans Hebrew', 'ibm-plex-sans-hebrew-hebrew-400-normal.woff2', 400, he), f('IBM Plex Sans Hebrew', 'ibm-plex-sans-hebrew-hebrew-500-normal.woff2', 500, he), f('IBM Plex Sans Hebrew', 'ibm-plex-sans-hebrew-hebrew-600-normal.woff2', 600, he),
+  ].join('\n');
+  const s = document.createElement('style');
+  s.id = 'solaris-console-fonts';
+  s.textContent = css;
+  document.head.appendChild(s);
+}
+
+let leafletPromise = null;
+function loadLeaflet() {
+  if (window.L && window.L.version) return Promise.resolve(window.L);
+  if (!leafletPromise) {
+    leafletPromise = new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = BASE + LEAFLET + 'leaflet.js';
+      s.onload = () => resolve(window.L);
+      s.onerror = () => reject(new Error('leaflet.js could not be loaded'));
+      document.head.appendChild(s);
+    });
+  }
+  return leafletPromise;
+}
+
+// ---------- styles: the simulator's variables, palettes and layout, scoped to the panel ----------
+const LIGHT = `--bg: #EDF0EB; --panel: #FFFFFF; --panel-2: #F4F6F2; --ink: #17211D; --muted: #5C6962; --line: #D3DAD2;
+  --map-bg: #E9EDE4; --field: #CFE0BE; --field-2: #E8DCB8; --field-3: #D7E6DE; --yard: #DDD6CC; --water: #BFD7E6; --grid: #A9BAA2;
+  --road: #C9C0AE; --road-major: #B3A68C; --c915: #0D7686; --c433: #6646C2; --lte: #A0640E;
+  --ok: #2A8656; --warn: #B0740A; --crit: #BE3F28; --on-strong: #FFFFFF; --sat-line: rgba(255, 255, 255, .85); color-scheme: light;`;
+const DARK = `--bg: #0D1311; --panel: #141C19; --panel-2: #19231F; --ink: #DAE4DE; --muted: #8D9B94; --line: #28342F;
+  --map-bg: #111916; --field: #1E3326; --field-2: #33301F; --field-3: #1A2E2B; --yard: #2A2722; --water: #1B3140; --grid: #3A4C42;
+  --road: #3A3830; --road-major: #55503F; --c915: #3CB3C4; --c433: #A28AF2; --lte: #E3A24C;
+  --ok: #4BC289; --warn: #E7B044; --crit: #EE7356; --on-strong: #0D1311; --sat-line: rgba(255, 255, 255, .85); color-scheme: dark;`;
+const CSS = `
+:host { ${LIGHT}
+  --font-ui: "IBM Plex Sans", "IBM Plex Sans Hebrew", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-head: "IBM Plex Sans Condensed", "IBM Plex Sans", "IBM Plex Sans Hebrew", system-ui, sans-serif;
+  --font-data: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  display: block; height: 100%; overflow: auto; background: var(--bg); color: var(--ink);
+  font-family: var(--font-ui); font-size: 14px; line-height: 1.4; -webkit-font-smoothing: antialiased; }
+:host([data-theme="dark"]) { ${DARK} }
+* { box-sizing: border-box; }
+.wrap { padding-block: 14px 32px; padding-inline: max(16px, env(safe-area-inset-left, 0px)) max(16px, env(safe-area-inset-right, 0px)); }
+.app { max-width: 1680px; margin: 0 auto; display: grid; gap: 12px; }
+.bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; }
+.brand { display: flex; align-items: center; gap: 8px; }
+.brand h1 { font-family: var(--font-head); font-weight: 600; font-size: 24px; margin: 0; letter-spacing: .01em; text-wrap: balance; }
+.brand h1 .chip { vertical-align: middle; margin-inline-start: 8px; font-size: 11.5px; }
+.brand p { margin: 2px 0 0; color: var(--muted); font-size: 12.5px; }
+.controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.clock { font-family: var(--font-data); font-size: 15px; font-variant-numeric: tabular-nums; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); min-width: 128px; text-align: center; }
+button { font: inherit; font-size: 13px; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; cursor: pointer; }
+button:hover { border-color: var(--muted); }
+button:focus-visible, tr:focus-visible { outline: 2px solid var(--c915); outline-offset: 1px; }
+button[aria-pressed="true"] { background: var(--ink); color: var(--panel); border-color: var(--ink); }
+button[disabled] { opacity: .45; cursor: default; }
+button.primary { background: var(--c915); border-color: var(--c915); color: var(--on-strong); }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.seg button { border: 0; border-radius: 0; border-inline-end: 1px solid var(--line); font-size: 12px; }
+.seg button:last-child { border-inline-end: 0; }
+.seg.mono button { font-family: var(--font-data); }
+.row2 { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; justify-content: flex-end; }
+.faults { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.lbl { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+button.fault[aria-pressed="true"] { background: var(--crit); border-color: var(--crit); color: var(--on-strong); }
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); gap: 8px; }
+.kpi { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; display: grid; gap: 2px; min-width: 0; }
+.kpi .k { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+.kpi .v { font-family: var(--font-data); font-size: 22px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.kpi .s { font-size: 12px; color: var(--muted); }
+.kpi[data-state="warn"] .v { color: var(--warn); } .kpi[data-state="crit"] .v { color: var(--crit); } .kpi[data-state="ok"] .v { color: var(--ok); }
+.main { display: grid; grid-template-columns: minmax(0, 1.8fr) minmax(320px, 1fr); gap: 12px; align-items: start; }
+@media (max-width: 1040px) { .main { grid-template-columns: minmax(0, 1fr); } }
+.side { display: grid; gap: 12px; min-width: 0; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; min-width: 0; }
+.panel > header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+.panel h2 { font-family: var(--font-head); font-size: 13.5px; font-weight: 600; margin: 0; letter-spacing: .06em; text-transform: uppercase; }
+.panel .hint { font-size: 12px; color: var(--muted); }
+#map { height: clamp(420px, 66vh, 760px); width: 100%; background: var(--map-bg); font-family: var(--font-ui); }
+.map-note { font-size: 12px; padding: 6px 12px; border-bottom: 1px solid var(--line); color: var(--warn); }
+.fld { stroke: var(--grid); stroke-width: 1; fill-opacity: .9; }
+.fld-crop { fill: var(--field); } .fld-orchard, .fld-vineyard { fill: var(--field-2); }
+.fld-pasture { fill: var(--field-3); } .fld-greenhouse, .fld-yard { fill: var(--yard); }
+.wtr { fill: var(--water); stroke: none; fill-opacity: 1; }
+.rd { fill: none; stroke: var(--road); stroke-width: 1.2; } .rd-major { stroke: var(--road-major); stroke-width: 2.2; } .rd-track { stroke-dasharray: 3 3; }
+.area-ring { fill: none; stroke: var(--ink); stroke-opacity: .5; stroke-width: 1.5; stroke-dasharray: 8 6; }
+.tiles .fld { fill-opacity: .25; } .tiles .wtr, .tiles .rd { opacity: 0; }
+.sat .fld { fill-opacity: 0; stroke: var(--sat-line); stroke-width: 1.3; } .sat .area-ring { stroke: var(--sat-line); stroke-opacity: .9; }
+.cov915 { fill: var(--c915); fill-opacity: .05; stroke: var(--c915); stroke-opacity: .5; stroke-width: 1; stroke-dasharray: 5 4; }
+.sat .cov915 { fill-opacity: .08; stroke-opacity: .9; }
+.bb { fill: none; stroke: var(--c433); stroke-width: 2.5; stroke-opacity: .75; stroke-dasharray: 9 6; }
+.bb.off { stroke: var(--muted); stroke-opacity: .45; }
+.lteline { fill: none; stroke: var(--lte); stroke-width: 2.5; stroke-dasharray: 6 6; }
+.usbline { fill: none; stroke: var(--ink); stroke-width: 2; stroke-opacity: .6; }
+.pathhl { fill: none; stroke: var(--ink); stroke-width: 3.5; stroke-opacity: .7; stroke-linejoin: round; stroke-linecap: round; }
+.sat .pathhl { stroke: #FFFFFF; }
+.pkt915 { fill: var(--c915); stroke: var(--panel); stroke-width: 1; fill-opacity: 1; }
+.pkt433 { fill: var(--c433); stroke: var(--panel); stroke-width: 1; fill-opacity: 1; }
+.pktlte { fill: var(--lte); stroke: var(--panel); stroke-width: 1; fill-opacity: 1; }
+.pktusb { fill: var(--ink); stroke: var(--panel); stroke-width: 1; fill-opacity: 1; }
+.pkttag { fill: var(--muted); stroke: var(--panel); stroke-width: 1; fill-opacity: 1; }
+.tagcirc { fill: var(--muted); fill-opacity: .08; stroke: var(--muted); stroke-opacity: .55; stroke-width: 1; stroke-dasharray: 3 3; }
+.tagcirc.sel { fill: var(--c915); fill-opacity: .14; stroke: var(--c915); stroke-opacity: .9; stroke-dasharray: none; }
+.dev-icon { background: none; border: 0; }
+.dev-icon svg { position: absolute; left: -18px; top: -18px; overflow: visible; }
+.dev-icon .body { fill: var(--panel); stroke: var(--ink); stroke-width: 2; }
+.dev-icon.rep .body { fill: var(--ink); stroke: var(--panel); stroke-width: 1.5; }
+.dev-icon.mule .body { fill: var(--c915); stroke: var(--panel); }
+.dev-icon .ring { fill: none; stroke-width: 2.5; }
+.dev-icon .ring.ok { stroke: var(--ok); } .dev-icon .ring.warn { stroke: var(--warn); } .dev-icon .ring.crit { stroke: var(--crit); stroke-dasharray: 4 3; } .dev-icon .ring.off { stroke: var(--muted); stroke-dasharray: 2 3; }
+.dev-icon .halo { fill: var(--c915); fill-opacity: .2; stroke: var(--c915); stroke-width: 2; }
+.dev-icon .dl { position: absolute; left: 14px; top: -6px; font: 500 11px/1 var(--font-data); color: var(--ink); white-space: nowrap; text-shadow: 0 0 3px var(--panel), 0 0 3px var(--panel), 0 0 3px var(--panel); pointer-events: none; }
+.dev-icon .dl.below { left: 0; top: 14px; transform: translateX(-50%); }
+.dev-icon .db { position: absolute; left: 2px; top: -26px; min-width: 18px; padding: 1px 4px; border-radius: 9px; background: var(--warn); color: var(--on-strong); font: 600 10px/1.3 var(--font-data); text-align: center; }
+.tag-icon { background: var(--muted); border: 1px solid var(--panel); border-radius: 2px; }
+.tag-icon.sel { background: var(--c915); outline: 2px solid var(--c915); outline-offset: 2px; }
+.place-icon { background: none; border: 0; font: 500 11.5px/1 var(--font-head); color: var(--muted); white-space: nowrap; text-transform: uppercase; letter-spacing: .06em; text-shadow: 0 0 3px var(--panel), 0 0 3px var(--panel); }
+.sat .place-icon, .sat .dev-icon .dl { color: #FFFFFF; text-shadow: 0 0 3px #000, 0 0 3px #000; }
+.hqbox { background: var(--panel); border: 2px solid var(--ink); border-radius: 8px; padding: 6px 10px; font-family: var(--font-ui); color: var(--ink); box-shadow: 0 1px 4px rgba(0, 0, 0, .25); }
+.hqbox.lte { border-color: var(--lte); }
+.hqbox b { font-family: var(--font-head); font-size: 13px; display: block; }
+.hqbox span { font-family: var(--font-data); font-size: 11px; color: var(--muted); }
+.hqbox.flash { background: var(--ink); color: var(--panel); } .hqbox.flash span { color: var(--panel); }
+.hqbox.lte.flash { background: var(--lte); color: var(--on-strong); } .hqbox.lte.flash span { color: var(--on-strong); }
+.leaflet-container .leaflet-control-attribution { background: var(--panel); color: var(--muted); }
+.leaflet-container .leaflet-control-attribution a { color: var(--c915); }
+.leaflet-control-scale-line { background: var(--panel); color: var(--ink); border-color: var(--muted); text-shadow: none; }
+.leaflet-bar a { background: var(--panel); color: var(--ink); border-color: var(--line); }
+.leaflet-bar a:hover, .leaflet-bar a:focus { background: var(--panel-2); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 8px 12px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.sw { width: 18px; height: 0; border-top: 3px solid; display: inline-block; } .sw.d { border-top-style: dashed; }
+.chip { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; line-height: 1; padding: 3px 8px; border-radius: 999px; border: 1px solid currentColor; white-space: nowrap; font-family: var(--font-ui); }
+.chip::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.ok { color: var(--ok); } .warn { color: var(--warn); } .crit { color: var(--crit); } .relay { color: var(--c433); } .mute { color: var(--muted); }
+.detail { padding: 12px; display: grid; gap: 12px; }
+.dtitle { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 10px; }
+.dtitle b { font-family: var(--font-data); font-size: 18px; font-weight: 500; }
+.dtitle small { color: var(--muted); font-size: 12.5px; }
+.sensors { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.sensor { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; display: grid; gap: 2px; background: var(--panel-2); min-width: 0; }
+.sensor .n { font-size: 10.5px; color: var(--muted); text-transform: uppercase; letter-spacing: .07em; }
+.sensor .val { font-family: var(--font-data); font-size: 18px; font-variant-numeric: tabular-nums; }
+.sensor .val small { font-size: 12px; color: var(--muted); margin-inline-start: 3px; }
+.sensor svg { width: 100%; height: 30px; display: block; }
+.spark-line { fill: none; stroke: var(--c915); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.spark-area { fill: var(--c915); fill-opacity: .12; }
+.spark-dot { fill: var(--c915); }
+.facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 5px 14px; font-size: 12.5px; margin: 0; }
+.facts dt { color: var(--muted); }
+.facts dd { margin: 0; font-family: var(--font-data); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.ltr { direction: ltr; unicode-bidi: isolate; }
+.empty { color: var(--muted); font-size: 13px; padding: 12px; }
+.log { max-height: 330px; overflow: auto; font-family: var(--font-data); font-size: 12px; }
+.logrow { display: grid; grid-template-columns: 62px 46px minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 5px 12px; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+.logrow .t { color: var(--muted); }
+.logrow .p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); direction: ltr; text-align: start; }
+.logrow .p b { color: var(--ink); font-weight: 500; }
+.logrow .r { display: flex; gap: 6px; align-items: center; justify-content: end; }
+.sf { font-family: var(--font-ui); font-size: 10.5px; padding: 1px 6px; border-radius: 4px; background: var(--warn); color: var(--on-strong); font-weight: 600; letter-spacing: .03em; }
+.al { background: var(--crit); } .okb { background: var(--ok); }
+.tablewrap { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 12.5px; min-width: 880px; }
+th { text-align: start; font-weight: 500; font-size: 11px; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); padding: 8px 12px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+td { padding: 7px 12px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+td.num, td.mono { font-family: var(--font-data); font-variant-numeric: tabular-nums; }
+td.num, th.num { text-align: end; }
+tbody tr { cursor: pointer; }
+tbody tr:hover { background: var(--panel-2); }
+tbody tr.sel { background: var(--panel-2); } tbody tr.sel td:first-child { box-shadow: inset 2px 0 0 var(--c915); }
+:host([dir="rtl"]) tbody tr.sel td:first-child { box-shadow: inset -2px 0 0 var(--c915); }
+.bat { display: inline-block; width: 34px; height: 8px; border: 1px solid var(--muted); border-radius: 2px; position: relative; vertical-align: middle; margin-inline-end: 6px; }
+.bat i { position: absolute; inset-block: 1px; inset-inline-start: 1px; background: var(--ok); border-radius: 1px; }
+.bat.low i { background: var(--crit); }
+.filters { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+.note { font-size: 12px; color: var(--muted); margin: 0; }
+.err { color: var(--crit); padding: 16px; }
+.tour-dots { display: flex; gap: 6px; }
+.tour-dots i { width: 22px; height: 4px; border-radius: 2px; background: var(--line); }
+.tour-dots i.done { background: var(--muted); } .tour-dots i.now { background: var(--c915); }
+.tour-body { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(260px, 1fr); gap: 12px 20px; padding: 12px; }
+@media (max-width: 800px) { .tour-body { grid-template-columns: minmax(0, 1fr); } }
+.tour-text { min-width: 0; max-width: 72ch; }
+.tour-text h3 { font-family: var(--font-head); font-size: 17px; font-weight: 600; margin: 0 0 4px; text-wrap: balance; }
+.tour-text p { margin: 0 0 6px; }
+.tour-text ul { margin: 0; padding-inline-start: 18px; color: var(--muted); display: grid; gap: 2px; }
+.tour-text b { color: var(--ink); font-weight: 500; }
+.tour-watch { display: grid; gap: 8px; align-content: start; justify-items: start; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel-2); min-width: 0; }
+.tour-live { font-family: var(--font-data); font-size: 13px; font-variant-numeric: tabular-nums; display: grid; gap: 2px; min-height: 2.8em; overflow-wrap: anywhere; }
+.tour-nav { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 2px; }
+@media (prefers-reduced-motion: reduce) { .leaflet-zoom-anim .leaflet-zoom-animated { transition: none; } }
+`;
+
+const SH = (inner) => `<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">${inner}</svg>`;
+// legend entries: key -> [icon html, label key]
+const LEGEND = {
+  node: [SH('<circle cx="7" cy="7" r="5" fill="none" stroke="currentColor" stroke-width="2"/>'), 'console.legend.node'],
+  mobile: [SH('<path d="M7 1 13 13H1z" fill="none" stroke="currentColor" stroke-width="2"/>'), 'console.legend.mobile'],
+  gateway: [SH('<rect x="2" y="2" width="10" height="10" fill="currentColor"/>'), 'console.legend.gateway'],
+  an: [SH('<rect x="2" y="2" width="10" height="10" fill="currentColor"/>'), 'console.legend.an'],
+  relay: [SH('<path d="M7 1 13 7 7 13 1 7z" fill="currentColor"/>'), 'console.legend.relay'],
+  tag: [SH('<rect x="3" y="3" width="8" height="8" fill="currentColor"/>'), 'console.legend.tag'],
+  link433: ['<span class="sw d" style="border-color:var(--c433)"></span>', 'console.legend.link433'],
+  hop915: ['<span class="sw" style="border-color:var(--c915)"></span>', 'console.legend.hop915'],
+  backbone433: ['<span class="sw d" style="border-color:var(--c433)"></span>', 'console.legend.backbone433'],
+  lte: ['<span class="sw d" style="border-color:var(--lte)"></span>', 'console.legend.lte'],
+  usb: ['<span class="sw" style="border-color:var(--ink);opacity:.6"></span>', 'console.legend.usb'],
+};
+
+function spark(arr) {
+  if (!arr || arr.length < 2) return '';
+  const lo = Math.min(...arr), hi = Math.max(...arr), r = hi - lo || 1;
+  const pts = arr.map((v, i) => [i / (arr.length - 1) * 98 + 1, 27 - (v - lo) / r * 24]);
+  const line = pts.map(p => p.map(n => n.toFixed(1)).join(',')).join(' ');
+  const [ex, ey] = pts[pts.length - 1];
+  return `<svg viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true"><polygon class="spark-area" points="1,29 ${line} 99,29"/><polyline class="spark-line" points="${line}"/><circle class="spark-dot" cx="${ex.toFixed(1)}" cy="${ey.toFixed(1)}" r="1.8"/></svg>`;
+}
+
+class SolarisFieldConsole extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: 'open' });
+    this.S = { selected: null, filter: 'all', base: 'fields', fitted: false };
+    this._markers = {}; this._tagLayers = {}; this._links = {}; this._cov = {}; this._up = {}; this._pkts = [];
+  }
+
+  // ----- HA panel API (also used by the standalone page console.html) -----
+  set hass(h) {
+    this._hass = h;
+    if (h) {
+      this._applyTheme();
+      if (this._menu) this._menu.hass = h;
+      if (this.source && this.source.kind === 'ha') this.source.setHass(h);
+    }
+    this._start();
+  }
+  set narrow(v) { this._narrow = v; if (this._menu) { this._menu.narrow = v; this._menu.hidden = !v; } }
+  set panel(p) { this._panel = p; if (this.isConnected && this._explicit()) this._start(); }
+
+  connectedCallback() {
+    // HA may create the element before this module finished loading (it awaits its imports):
+    // properties set before the upgrade sit on the instance and hide the setters; replay them.
+    for (const k of ['panel', 'narrow', 'hass']) {
+      if (Object.prototype.hasOwnProperty.call(this, k)) { const v = this[k]; delete this[k]; this[k] = v; }
+    }
+    // In HA the page starts when `hass` arrives (it may come after the element is attached). The
+    // standalone page has no hass: it starts from its explicit config (console.html).
+    if (this._explicit()) setTimeout(() => this._start(), 0);
+    if (this._ready) { this._loop(); setTimeout(() => this.map && this.map.invalidateSize(), 50); }
+  }
+  disconnectedCallback() {
+    clearInterval(this._timer); this._timer = null;
+    clearInterval(this._clockTimer); this._clockTimer = null;
+    if (this._raf) { cancelAnimationFrame(this._raf); this._raf = null; }
+  }
+
+  // a source chosen by configuration, not inferred (the standalone page sets source: sim)
+  _explicit() { const c = (this._panel && this._panel.config) || {}; return !!(c.source || (c.config && c.config.source)); }
+
+  config() {
+    const c = (this._panel && this._panel.config) || {};
+    const out = { ...DEFAULTS, ...c, ...(c.config || {}) };
+    delete out._panel_custom; delete out.config;
+    if (!out.source) out.source = this._hass ? 'ha' : 'sim';
+    return out;
+  }
+
+  _applyTheme() {
+    const c = this.config(), h = this._hass;
+    const dark = c.theme ? c.theme === 'dark' : h && h.themes ? !!h.themes.darkMode : matchMedia('(prefers-color-scheme: dark)').matches;
+    this.setAttribute('data-theme', dark ? 'dark' : 'light');
+    const raw = c.lang || (h && ((h.locale && h.locale.language) || h.language)) || navigator.language || 'en';
+    const lang = String(raw).toLowerCase().startsWith('he') ? 'he' : 'en';
+    if (lang !== this.lang) { this.lang = lang; this.setAttribute('dir', lang === 'he' ? 'rtl' : 'ltr'); if (this._ready) this._applyStatic(); }
+  }
+
+  t(key, vals) {
+    const table = (this.I18N && (this.I18N[this.lang] || this.I18N.en)) || {};
+    let s = table[key] ?? (this.I18N && this.I18N.en && this.I18N.en[key]) ?? key;
+    if (vals) for (const [k, v] of Object.entries(vals)) s = s.split(`{${k}}`).join(String(v));
+    return s;
+  }
+  $(id) { return this.shadowRoot.getElementById(id); }
+
+  // ----- start-up: config, assets and data files, the source, then the page -----
+  _start() {
+    if (this._startP) return this._startP;
+    this._startP = this._init();
+    return this._startP;
+  }
+  async _init() {
+    const view = this;
+    installFonts();
+    this._applyTheme();
+    matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => this._applyTheme());
+    this.shadowRoot.innerHTML = `<link rel="stylesheet" href="${BASE}${LEAFLET}leaflet.css"><style>${CSS}</style><div class="wrap"><p class="note">…</p></div>`;
+    const c = this.cfg = this.config();
+    const fail = msg => { this.shadowRoot.querySelector('.wrap').innerHTML = `<p class="err">Field Console: ${esc(msg)}</p>`; };
+    let Source;
+    try {
+      const [L, i18n, catalog, area, mod] = await Promise.all([
+        loadLeaflet(), getJson(BASE, 'i18n.json'), getJson(BASE, 'console/catalog.json'), c.area ? getJson(BASE, c.area) : null,
+        c.source === 'sim' ? import(`./console/sim-source.js${VER}`) : c.source === 'ha' ? import(`./console/ha-source.js${VER}`) : null,
+      ]);
+      this.L = L; this.I18N = i18n || { en: {}, he: {} }; this.AREA = area && area.center ? area : null;
+      if (!mod) return fail(this.t('console.no_source', { source: c.source }));
+      if (!catalog) return fail('console/catalog.json could not be loaded');
+      Source = mod.SimSource || mod.HaSource;
+      const scenario = c.source === 'sim' ? await getJson(BASE, c.scenario) : null;
+      if (c.source === 'sim' && !scenario) return fail(`scenario ${c.scenario} could not be loaded`);
+      this.source = new Source();
+      await this.source.start({ t: (k, v) => this.t(k, v), get lang() { return view.lang; }, catalog, area: this.AREA, scenario, config: c });
+    } catch (e) {
+      return fail(e.message);
+    }
+    this.source.on(ev => this._onSource(ev));
+    if (this.source.kind === 'ha' && this._hass) this.source.setHass(this._hass);
+    this._build();
+    this._ready = true;
+    if (this.source.initialSelection) this.S.selected = this.source.initialSelection();
+    this._render();
+    this._loop();
+  }
+
+  _onSource(ev) {
+    if (ev.type === 'packet') this._packet(ev);
+    else if (ev.type === 'reset') { this._clearMap(); this.S.selected = this.source.initialSelection ? this.source.initialSelection() : null; this._sigReset(); this._applyStatic(); }
+    else if (ev.type === 'change') this._schedule();
+  }
+
+  _sigReset() { this._sig = { table: '', detail: '', log: -1, kpi: '', tour: '' }; }
+
+  _build() {
+    const wrap = this.shadowRoot.querySelector('.wrap'), src = this.source, C = src.controls;
+    wrap.innerHTML = `
+<div class="app">
+  <div class="bar">
+    <div class="brand"><span id="menu"></span><div><h1><span id="title"></span>${src.kind === 'sim' ? '<span class="chip warn" id="simbadge"></span>' : ''}</h1><p id="subtitle"></p></div></div>
+    <div class="controls"><div class="clock" id="clock" aria-live="off">--:--:--</div>
+      ${C ? `<button id="play" type="button" aria-pressed="false"></button>
+      <div class="seg mono" role="group" id="speeds">${C.speeds.map(v => `<button type="button" data-speed="${v}">${v}×</button>`).join('')}</div>
+      <button id="cov" type="button" aria-pressed="${C.coverage}"></button>` : ''}
+    </div>
+  </div>
+  ${C ? `<div class="row2"><div class="faults" id="faults"></div></div>
+  <section class="panel tour" id="tour" hidden><header><h2 id="tour-step"></h2><div class="tour-dots" id="tour-dots" aria-hidden="true"></div></header>
+    <div class="tour-body"><div class="tour-text"><h3 id="tour-title"></h3><p id="tour-desc"></p><ul id="tour-points"></ul></div>
+      <div class="tour-watch"><span class="lbl" id="tour-watch"></span><div class="tour-live" id="tour-live" aria-live="polite"></div><span class="chip mute" id="tour-chip"></span>
+        <div class="tour-nav"><button type="button" id="tour-back"></button><button type="button" id="tour-next" class="primary"></button><button type="button" id="tour-end" hidden></button></div></div></div>
+  </section>` : ''}
+  <section class="kpis" id="kpis"></section>
+  <div class="main">
+    <section class="panel">
+      <header><h2 id="h-map"></h2>
+        <div class="seg" role="group" id="bases">${['fields', 'osm', 'sat'].map(b => `<button type="button" data-base="${b}" aria-pressed="${b === 'fields'}"></button>`).join('')}</div>
+      </header>
+      <div class="map-note" id="map-note" hidden></div>
+      <div id="map" dir="ltr" role="application"></div>
+      <div class="legend" id="legend"></div>
+    </section>
+    <div class="side">
+      <section class="panel"><header><h2 id="h-device"></h2><span class="hint" id="d-hint"></span></header><div class="detail" id="detail"></div></section>
+      <section class="panel"><header><h2 id="h-log"></h2><span class="hint" id="log-count"></span></header><div class="log" id="log" aria-live="off"></div></section>
+    </div>
+  </div>
+  <section class="panel">
+    <header><h2 id="h-devices"></h2>
+      <div class="filters" role="group" id="filters">${src.filters.map(f => `<button type="button" data-filter="${f}" aria-pressed="${f === 'all'}"></button>`).join('')}</div>
+    </header>
+    <div class="tablewrap"><table><thead><tr id="thead"></tr></thead><tbody id="rows"></tbody></table></div>
+  </section>
+  <p class="note" id="footnote"></p>
+</div>`;
+    // menu button for narrow screens (HA's own element, present in every HA frontend)
+    if (customElements.get('ha-menu-button')) {
+      this._menu = document.createElement('ha-menu-button');
+      this._menu.hass = this._hass; this._menu.narrow = this._narrow; this._menu.hidden = !this._narrow;
+      this.$('menu').appendChild(this._menu);
+    }
+    this.$('bases').addEventListener('click', e => { const b = e.target.closest('[data-base]'); if (b) this._setBase(b.dataset.base); });
+    this.$('filters').addEventListener('click', e => {
+      const b = e.target.closest('[data-filter]'); if (!b) return;
+      this.S.filter = b.dataset.filter;
+      this.shadowRoot.querySelectorAll('[data-filter]').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+      this._sig.table = ''; this._render();
+    });
+    this.$('rows').addEventListener('click', e => { const tr = e.target.closest('tr[data-id]'); if (tr) this._select(tr.dataset.id, true); });
+    this.$('rows').addEventListener('keydown', e => { const tr = e.target.closest('tr[data-id]'); if (tr && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); this._select(tr.dataset.id, true); } });
+    if (C) {
+      this.$('play').addEventListener('click', () => { C.toggle(); this._applyControls(); });
+      this.$('speeds').addEventListener('click', e => { const b = e.target.closest('[data-speed]'); if (b) { C.setSpeed(+b.dataset.speed); this._applyControls(); } });
+      this.$('cov').addEventListener('click', () => { C.setCoverage(!C.coverage); this._applyControls(); this._renderMap(); });
+      this.$('faults').addEventListener('click', e => {
+        const b = e.target.closest('button'); if (!b || b.disabled) return;
+        if (b.dataset.fault) C.setFault(b.dataset.fault, b.getAttribute('aria-pressed') !== 'true');
+        else if (b.id === 'f-reset') { C.reset(); }
+        this._applyControls(); this._renderMap();
+      });
+      const go = i => { const sel = C.tourGo(i); if (sel) this._select(sel, true, true); this._applyControls(); this._sig.tour = ''; this._renderTour(true); };
+      this.$('tour-next').addEventListener('click', () => go('next'));
+      this.$('tour-back').addEventListener('click', () => go('back'));
+      this.$('tour-end').addEventListener('click', () => go('end'));
+    }
+    this._sigReset();
+    this._buildMap();
+    this._applyStatic();
+    new ResizeObserver(() => this.map && this.map.invalidateSize()).observe(this.$('map'));
+  }
+
+  _applyStatic() {
+    const t = k => this.t(k), src = this.source;
+    this.$('title').textContent = t('console.title');
+    if (this.$('simbadge')) this.$('simbadge').textContent = t('console.sim.badge');
+    this.$('subtitle').textContent = src.subtitle();
+    this.$('h-map').textContent = t('console.map');
+    this.$('h-device').textContent = t('console.device');
+    this.$('h-log').textContent = t('console.log');
+    this.$('h-devices').textContent = t('console.devices');
+    this.$('footnote').textContent = src.footnote();
+    this.shadowRoot.querySelectorAll('[data-base]').forEach(b => { b.textContent = t(`console.base.${b.dataset.base}`); });
+    this.shadowRoot.querySelectorAll('[data-filter]').forEach(b => { b.textContent = t(`console.filter.${b.dataset.filter}`); });
+    this.$('thead').innerHTML = src.columns.map(c => `<th${['rssi', 'tags', 'queue', 'delivered'].includes(c) ? ' class="num"' : ''}>${esc(t(`console.col.${c}`))}</th>`).join('');
+    this._legendKey = '';
+    this._renderLegend();
+    if (this._hqCtl) this._hqCtl.getContainer().querySelector('b').textContent = this._hqLabel();
+    if (!this.AREA) { this.$('map-note').textContent = t('console.no_area'); this.$('map-note').hidden = false; }
+    if (src.controls) {
+      this.$('cov').textContent = t('console.sim.coverage');
+      this.$('speeds').setAttribute('aria-label', t('console.sim.speed'));
+      this.$('tour-watch').textContent = t('console.sim.tour_watch');
+      this.$('tour-back').textContent = t('console.sim.tour_back');
+      this.$('tour-end').textContent = t('console.sim.tour_end');
+      this._applyControls();
+    }
+    this._sigReset();
+    if (this._ready) this._render();
+  }
+  _hqLabel() { return (this.source.hqLabel && this.source.hqLabel()) || this.cfg.hq_label || this.t('console.hq'); }
+
+  _applyControls() {
+    const C = this.source.controls; if (!C) return;
+    this.$('play').textContent = this.t(C.running ? 'console.sim.pause' : 'console.sim.play');
+    this.$('play').setAttribute('aria-pressed', String(!C.running));
+    this.shadowRoot.querySelectorAll('[data-speed]').forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.speed === C.speed)));
+    this.$('cov').setAttribute('aria-pressed', String(C.coverage));
+    this.$('faults').innerHTML = `<span class="lbl">${esc(this.t('console.sim.faults'))}</span>`
+      + C.faults().map(f => `<button class="fault" type="button" data-fault="${esc(f.id)}" aria-pressed="${f.active}"${f.disabled ? ' disabled' : ''}>${esc(f.label)}</button>`).join('')
+      + `<button type="button" id="f-reset">${esc(this.t('console.sim.reset'))}</button>`;
+  }
+
+  _renderLegend() {
+    const keys = this.source.legend(), key = this.lang + keys.join(',');
+    if (key === this._legendKey) return;
+    this._legendKey = key;
+    this.$('legend').innerHTML = keys.map(k => {
+      if (k.startsWith('chip:')) { const [, cls, name] = k.split(':'); return `<span><span class="chip ${cls}">${esc(this.t(`console.legend.${name}`))}</span></span>`; }
+      const [icon, label] = LEGEND[k] || ['', k];
+      return `<span>${icon}${esc(this.t(label))}</span>`;
+    }).join('');
+    this._hqCtl && this._hqCtl.getContainer().classList.toggle('lte', this.source.uplinks().some(u => u.type === 'lte'));
+  }
+
+  // ----- map -----
+  _buildMap() {
+    const L = this.L;
+    // maxZoom: with only vector layers Leaflet would allow unlimited zoom
+    const map = this.map = L.map(this.$('map'), { zoomSnap: 0.25, zoomControl: true, attributionControl: true, maxZoom: 19 });
+    map.attributionControl.setPrefix(false);
+    L.control.scale({ metric: true, imperial: false }).addTo(map);
+    const self = this;
+    const HQ = L.Control.extend({ onAdd() { const d = L.DomUtil.create('div', 'hqbox'); d.innerHTML = `<b>${esc(self._hqLabel())}</b><span id="hq-count">–</span>`; return d; } });
+    this._hqCtl = new HQ({ position: 'topright' }).addTo(map);
+    this.gArea = L.layerGroup().addTo(map);
+    this.gCov = L.layerGroup().addTo(map);
+    this.gLinks = L.layerGroup().addTo(map);
+    this.gUp = L.layerGroup().addTo(map);
+    this.pathLine = L.polyline([], { className: 'pathhl', interactive: false }).addTo(map);
+    this.gTags = L.layerGroup().addTo(map);
+    this.gDevs = L.layerGroup().addTo(map);
+    this.gPkt = L.layerGroup().addTo(map);
+    const A = this.AREA;
+    if (A) {
+      const [lat0, lon0] = A.center, cosl = Math.cos(lat0 * Math.PI / 180);
+      const ll = (x, y) => [lat0 - y / 111320, lon0 + x / (111320 * cosl)];
+      map.setView(A.center, 13, { animate: false });
+      for (const w of A.water || []) L.polygon(w.map(([x, y]) => ll(x, y)), { className: 'wtr', interactive: false }).addTo(this.gArea);
+      for (const f of A.fields || []) L.polygon(f.p.map(([x, y]) => ll(x, y)), { className: `fld fld-${f.c}`, interactive: false }).addTo(this.gArea);
+      for (const r of A.roads || []) L.polyline(r.p.map(([x, y]) => ll(x, y)), { className: `rd rd-${r.c}`, interactive: false }).addTo(this.gArea);
+      this._ring = L.circle(A.center, { radius: A.radius_m, className: 'area-ring', interactive: false }).addTo(this.gArea);
+      for (const p of A.places || []) L.marker(ll(p.x, p.y), { icon: L.divIcon({ className: 'place-icon', html: esc(p.n), iconSize: null }), interactive: false, keyboard: false }).addTo(this.gArea);
+      if (A.attribution) map.attributionControl.addAttribution(esc(A.attribution));
+      map.fitBounds(this._ring.getBounds(), { padding: [10, 10] });
+      this.S.fitted = true;
+    } else {
+      map.setView([31.5, 34.9], 8, { animate: false });
+    }
+    map.on('moveend zoomend resize', () => { this._drawUplinks(); this._drawPath(); });
+  }
+
+  _clearMap() {
+    for (const g of [this.gCov, this.gLinks, this.gUp, this.gTags, this.gDevs, this.gPkt]) g.clearLayers();
+    this._markers = {}; this._tagLayers = {}; this._links = {}; this._cov = {}; this._up = {}; this._pkts = [];
+  }
+
+  _setBase(name) {
+    const L = this.L;
+    if (this._tile) { this.map.removeLayer(this._tile); this._tile = null; }
+    this.S.base = name;
+    const c = this.map.getContainer();
+    c.classList.toggle('tiles', name !== 'fields');
+    c.classList.toggle('sat', name === 'sat');
+    this.shadowRoot.querySelectorAll('[data-base]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.base === name)));
+    if (name === 'fields') { if (this.AREA) this.$('map-note').hidden = true; return; }
+    const def = TILES[name];
+    let ok = 0, err = 0;
+    this._tile = L.tileLayer(def.url, def.opts);
+    this._tile.on('tileload', () => { ok++; this.$('map-note').hidden = true; });
+    this._tile.on('tileerror', () => {
+      err++;
+      if (err >= 4 && ok === 0 && this.S.base === name) {
+        this._setBase('fields');   // first: switching to Fields hides the note
+        this.$('map-note').textContent = this.t('console.tiles_unavailable') + (this.AREA ? '' : ' ' + this.t('console.no_area'));
+        this.$('map-note').hidden = false;
+      }
+    });
+    this._tile.addTo(this.map); this._tile.bringToBack();
+  }
+
+  _hqLatLng() {
+    const el = this._hqCtl.getContainer(), mr = this.map.getContainer().getBoundingClientRect(), r = el.getBoundingClientRect();
+    return this.map.containerPointToLatLng([r.left - mr.left + r.width / 2, r.bottom - mr.top]);
+  }
+
+  _icon({ id, shape, ring, sel, label, badge }) {
+    let body;
+    if (shape === 'an' || shape === 'gw') body = '<rect class="body" x="-7" y="-7" width="14" height="14"/>';
+    else if (shape === 'r') body = '<path class="body" d="M0 -8 L8 0 L0 8 L-8 0Z"/>';
+    else if (shape === 'mule') body = '<path class="body" d="M0 -9 L8 6 L-8 6Z"/>';
+    else if (shape === 'mobile') body = '<path class="body" d="M0 -7 L6 5 L-6 5Z"/>';
+    else body = '<circle class="body" r="5"/>';
+    const b = badge > 0 ? `<span class="db">${badge > 99 ? '99+' : badge}</span>` : '';
+    const html = `<svg width="36" height="36" viewBox="-18 -18 36 36">${sel ? '<circle class="halo" r="16"/>' : ''}<circle class="ring ${ring}" r="10.5"/>${body}</svg><span class="dl${shape === 'gw' ? ' below' : ''}">${esc(label || id)}</span>${b}`;
+    const rep = shape === 'an' || shape === 'r' || shape === 'gw';
+    return this.L.divIcon({ className: 'dev-icon' + (rep ? ' rep' : '') + (shape === 'mule' ? ' mule' : ''), html, iconSize: [0, 0], iconAnchor: [0, 0] });
+  }
+
+  // ----- the model the view draws: whatever the source returns -----
+  _model() {
+    const devices = this.source.devices(), tags = this.source.tags(), byId = {};
+    for (const d of devices) byId[d.id] = d;
+    for (const g of tags) byId[g.key] = g;
+    return { devices, tags, byId };
+  }
+  _pos(id) {
+    const d = this._m && this._m.byId[id];
+    return d && d.lat !== null && d.lon !== null && d.lat !== undefined ? [d.lat, d.lon] : null;
+  }
+  _kindName(k) { const K = this.source.ctx.catalog.kinds[k]; return this.t((K && K.name_key) || `kind.${k}`); }
+  _routeText(ids, plain) {
+    if (!ids || !ids.length) return '—';
+    const name = x => (x === 'gateway' ? this.t('console.kind.gateway') : x);
+    return ids.map((x, i) => (i === 0 && !plain ? `<b>${esc(name(x))}</b>` : esc(name(x)))).join(' › ');
+  }
+  _fmt() {
+    return {
+      ago: ms => (ms ? this.t('console.ago', { t: iso(this._durS((this.source.now() - ms) / 1000)) }) : '—'),
+      latlon: d => (d.lat === null || d.lon === null ? this.t('console.status.nopos') : iso(`${d.lat.toFixed(5)}, ${d.lon.toFixed(5)}`)),
+      route: ids => `<span class="ltr">${this._routeText(ids)}</span>`,
+      kindName: k => this._kindName(k),
+    };
+  }
+  _durS(s) { return s < 60 ? `${Math.round(s)} s` : s < 3600 ? `${Math.floor(s / 60)}m ${String(Math.floor(s % 60)).padStart(2, '0')}s` : `${Math.floor(s / 3600)}h ${String(Math.floor(s / 60) % 60).padStart(2, '0')}m`; }
+
+  // ----- render loop -----
+  _loop() {
+    clearInterval(this._timer); clearInterval(this._clockTimer);
+    if (this.source.animated) {
+      let last = performance.now(), acc = 0, slow = 0;
+      const frame = now => {
+        if (!this.isConnected) { this._raf = null; return; }
+        const dt = Math.min(0.25, (now - last) / 1000); last = now;
+        this.source.tick(dt);
+        this._m = this._model();
+        this._renderMap(); this._animate(now);
+        acc += dt; slow += dt;
+        if (acc > 0.4) { acc = 0; this._renderKpis(); this._renderDetail(); this._renderLog(); this._renderTour(); this.$('clock').textContent = this.source.controls.clock(); }
+        if (slow > 1.2) { slow = 0; this._renderTable(); }
+        this._raf = requestAnimationFrame(frame);
+      };
+      if (!this._raf) this._raf = requestAnimationFrame(frame);
+    } else {
+      this._timer = setInterval(() => this._render(), 15000);       // stale rings change with time
+      this._clockTimer = setInterval(() => { this.$('clock').textContent = hms(new Date()); }, 1000);
+    }
+  }
+  _schedule() {
+    if (!this._ready || this._pending || this.source.animated) return;
+    this._pending = true;
+    setTimeout(() => { this._pending = false; this._render(); }, 400);
+  }
+  _render() {
+    if (!this._ready) return;
+    this._m = this._model();
+    this._renderLegend();
+    this._renderMap();
+    this._renderKpis();
+    this._renderDetail();
+    this._renderLog();
+    this._renderTable();
+    if (this.source.controls) { this._renderTour(); this.$('clock').textContent = this.source.controls.clock(); }
+  }
+
+  _renderMap() {
+    const L = this.L, m = this._m, seen = new Set(), seenTags = new Set();
+    for (const n of m.devices) {
+      if (n.lat === null || n.lon === null) continue;
+      seen.add(n.id);
+      const sel = this.S.selected === n.id, badge = n.badge || 0;
+      const sig = `${n.ring}|${n.shape}|${sel}|${badge}|${n.label || ''}`;
+      let mk = this._markers[n.id];
+      if (!mk) {
+        mk = L.marker([n.lat, n.lon], { icon: this._icon({ id: n.id, shape: n.shape, ring: n.ring, sel, label: n.label, badge }), title: `${n.label || n.id} · ${this._kindName(n.kind)}`, riseOnHover: true }).addTo(this.gDevs);
+        mk.on('click', () => this._select(n.id));
+        mk.on('keypress', e => { if (e.originalEvent.key === 'Enter') this._select(n.id); });
+        mk._sig = sig; this._markers[n.id] = mk;
+      } else {
+        const p = mk.getLatLng();
+        if (p.lat !== n.lat || p.lng !== n.lon) mk.setLatLng([n.lat, n.lon]);
+        if (mk._sig !== sig) { mk._sig = sig; mk.setIcon(this._icon({ id: n.id, shape: n.shape, ring: n.ring, sel, label: n.label, badge })); }
+      }
+    }
+    for (const id of Object.keys(this._markers)) if (!seen.has(id)) { this.gDevs.removeLayer(this._markers[id]); delete this._markers[id]; }
+    // links (433 MHz), coverage circles
+    const seenL = new Set();
+    for (const ln of this.source.links()) {
+      seenL.add(ln.id);
+      let p = this._links[ln.id];
+      if (!p) { p = this._links[ln.id] = L.polyline([ln.a, ln.b], { className: ln.cls, interactive: false }).addTo(this.gLinks); p._cls = ln.cls; }
+      else { p.setLatLngs([ln.a, ln.b]); if (p._cls !== ln.cls) { p._cls = ln.cls; p.getElement() && p.getElement().setAttribute('class', ln.cls); } }
+    }
+    for (const id of Object.keys(this._links)) if (!seenL.has(id)) { this.gLinks.removeLayer(this._links[id]); delete this._links[id]; }
+    const seenC = new Set();
+    for (const c of this.source.coverage()) {
+      seenC.add(c.id);
+      let k = this._cov[c.id];
+      if (!k) k = this._cov[c.id] = L.circle(c.at, { radius: c.r, className: 'cov915', interactive: false }).addTo(this.gCov);
+      else { k.setLatLng(c.at); if (k.getRadius() !== c.r) k.setRadius(c.r); }
+    }
+    for (const id of Object.keys(this._cov)) if (!seenC.has(id)) { this.gCov.removeLayer(this._cov[id]); delete this._cov[id]; }
+    for (const g of m.tags) {
+      if (g.lat === null || g.lon === null) continue;
+      const key = g.key; seenTags.add(key);
+      const sel = this.S.selected === key;
+      let ly = this._tagLayers[key];
+      if (!ly) {
+        const circ = L.circle([g.lat, g.lon], { radius: Math.max(g.acc || 0, 1), className: 'tagcirc' + (sel ? ' sel' : ''), interactive: false }).addTo(this.gTags);
+        const dot = L.marker([g.lat, g.lon], { icon: L.divIcon({ className: 'tag-icon' + (sel ? ' sel' : ''), iconSize: [8, 8] }), title: `tag ${g.id}${g.name ? ' · ' + g.name : ''}`, keyboard: false }).addTo(this.gTags);
+        dot.on('click', () => this._select(key));
+        ly = this._tagLayers[key] = { circ, dot, sel };
+      } else {
+        ly.circ.setLatLng([g.lat, g.lon]); ly.circ.setRadius(Math.max(g.acc || 0, 1)); ly.dot.setLatLng([g.lat, g.lon]);
+        if (ly.sel !== sel) {
+          ly.sel = sel;
+          ly.dot.setIcon(L.divIcon({ className: 'tag-icon' + (sel ? ' sel' : ''), iconSize: [8, 8] }));
+          const el = ly.circ.getElement(); if (el) el.classList.toggle('sel', sel);
+        }
+      }
+    }
+    for (const k of Object.keys(this._tagLayers)) if (!seenTags.has(k)) { this.gTags.removeLayer(this._tagLayers[k].circ); this.gTags.removeLayer(this._tagLayers[k].dot); delete this._tagLayers[k]; }
+    // no site map: frame the devices once they exist
+    if (!this.S.fitted) {
+      const pts = [...m.devices, ...m.tags].filter(d => d.lat !== null && d.lon !== null).map(d => [d.lat, d.lon]);
+      if (pts.length) { this.map.fitBounds(this.L.latLngBounds(pts).pad(0.3), { maxZoom: 17 }); this.S.fitted = true; }
+    }
+    this._drawUplinks();
+    this._drawPath();
+  }
+
+  // a sink's uplink to the HQ box: USB (solid, always) or LTE-M (dashed, while uploading)
+  _drawUplinks() {
+    if (!this._m || !this._hqCtl) return;
+    const hq = this._hqLatLng(), seen = new Set();
+    let flashing = false;
+    for (const u of this.source.uplinks()) {
+      const p = this._pos(u.id); if (!p) continue;
+      seen.add(u.id);
+      const cls = u.type === 'lte' ? 'lteline' : 'usbline';
+      let ln = this._up[u.id];
+      if (!ln) ln = this._up[u.id] = this.L.polyline([p, hq], { className: cls, interactive: false }).addTo(this.gUp);
+      ln.setLatLngs(u.active ? [p, hq] : []);
+      if (u.type === 'lte' && u.active) flashing = true;
+    }
+    for (const id of Object.keys(this._up)) if (!seen.has(id)) { this.gUp.removeLayer(this._up[id]); delete this._up[id]; }
+    if (this.source.animated) this._hqCtl.getContainer().classList.toggle('flash', flashing);
+    const hc = this.shadowRoot.getElementById('hq-count');
+    if (hc) hc.textContent = this.source.hqCount();
+  }
+
+  _drawPath() {
+    if (!this._m) return;
+    const sel = this._m.byId[this.S.selected];
+    const ids = sel ? sel.route || [] : [];
+    const pts = ids.map(id => (id === 'HQ' ? (this._hqCtl ? (q => [q.lat, q.lng])(this._hqLatLng()) : null) : this._pos(id))).filter(Boolean);
+    const key = pts.map(p => p.map(n => n.toFixed(5)).join(',')).join(';');
+    if (key === this._pathKey) return;
+    this._pathKey = key;
+    this.pathLine.setLatLngs(pts.length > 1 ? pts : []);
+    if (pts.length > 1) this.pathLine.bringToFront();   // links and uplink lines are drawn later
+  }
+
+  _renderKpis() {
+    const list = this.source.kpis(), box = this.$('kpis');
+    const ids = list.map(k => k.id).join(',');
+    if (box.dataset.ids !== ids) {
+      box.dataset.ids = ids;
+      box.innerHTML = list.map(k => `<div class="kpi" id="k-${esc(k.id)}"><span class="k"></span><span class="v">–</span><span class="s">–</span></div>`).join('');
+    }
+    for (const k of list) {
+      const e = this.$(`k-${k.id}`);
+      e.querySelector('.k').textContent = k.label; e.querySelector('.v').textContent = k.value; e.querySelector('.s').textContent = k.sub; e.dataset.state = k.state || '';
+    }
+  }
+
+  _renderDetail() {
+    const d = this._m.byId[this.S.selected];
+    if (!d) {
+      if (this._sig.detail === 'none' + this.lang) return;
+      this._sig.detail = 'none' + this.lang;
+      this.$('detail').innerHTML = `<p class="empty">${esc(this.t('console.select'))}</p>`; this.$('d-hint').textContent = '';
+      return;
+    }
+    const v = this.source.detail(d, this._fmt());
+    const html0 = `<div class="dtitle"><div><b class="ltr">${esc(d.key ? `tag:${d.id}` : d.label || d.id)}</b> <small>${esc(v.sub)}</small></div><span class="chip ${d.chip.cls}">${esc(d.chip.text)}</span></div>`
+      + (v.readings.length ? '<div class="sensors">' + v.readings.map(r => {
+        const val = r.value === undefined || r.value === null ? '—' : r.dp !== undefined ? Number(r.value).toFixed(r.dp) : Number.isInteger(r.value) ? r.value : Number(r.value).toFixed(2);
+        return `<div class="sensor"><span class="n">${esc(r.label)}</span><span class="val">${esc(val)}<small>${esc(r.unit)}</small></span>${spark(r.hist)}</div>`;
+      }).join('') + '</div>' : '')
+      + '<dl class="facts">' + v.facts.map(([a, b]) => `<dt>${esc(a)}</dt><dd>${b}</dd>`).join('') + '</dl>';
+    if (html0 === this._sig.detail) return;
+    this._sig.detail = html0;
+    this.$('detail').innerHTML = html0;
+    this.$('d-hint').textContent = v.hint;
+  }
+
+  _renderTable() {
+    const m = this._m, f = this.S.filter, t = k => this.t(k), cols = this.source.columns;
+    const withTags = this.source.filters.includes('tags');
+    const rows = [...m.devices.filter(d => d.list !== false), ...(withTags ? m.tags.map(g => ({ ...g, isTag: true })) : [])].filter(d =>
+      f === 'all' || (f === 'fixed' && !d.isTag && !d.mobile && !d.infra) || (f === 'mobile' && !d.isTag && d.mobile) ||
+      (f === 'infra' && !d.isTag && d.infra) || (f === 'tags' && d.isTag) ||
+      (f === 'attn' && !d.isTag && (['crit', 'warn'].includes(d.chip.cls) || (d.battery !== null && d.battery !== undefined && d.battery < 20))));
+    const now = this.source.now();
+    const cell = (d, c) => {
+      switch (c) {
+        case 'id': return `<td class="mono ltr">${esc(d.isTag ? `tag:${d.id}` : d.label || d.id)}</td>`;
+        case 'type': return `<td>${esc(d.isTag ? t('console.kind.tag') : this._kindName(d.kind))}</td>`;
+        case 'mobility': return `<td>${esc(t(d.isTag ? 'console.mobility.tag' : d.mobile ? 'console.mobility.mobile' : 'console.mobility.fixed'))}</td>`;
+        case 'status': return `<td><span class="chip ${d.chip.cls}">${esc(d.chip.text)}</span></td>`;
+        case 'last': { const ms = d.isTag ? (d.updated || d.time) : d.lastRx; return `<td class="mono">${d.noLast || !ms ? '—' : esc(this.t('console.ago', { t: iso(this._durS((now - ms) / 1000)) }))}</td>`; }
+        case 'route': return `<td class="mono"><span class="ltr">${this._routeText(d.route || [], true)}</span></td>`;
+        case 'rssi': return `<td class="num">${d.rssi === null || d.rssi === undefined ? '—' : esc(Math.round(d.rssi))}</td>`;
+        case 'queue': return `<td class="num">${d.queue ?? '—'}</td>`;
+        case 'delivered': return `<td class="num">${d.delivered === undefined ? '—' : esc(d.delivered.toLocaleString())}</td>`;
+        case 'tags': return `<td class="num">${d.isTag ? '—' : (d.tagsHeard || []).length}</td>`;
+        case 'battery': {
+          const b = d.isTag ? null : d.battery;
+          if (b === null || b === undefined) return `<td><span class="mono">${esc(d.batteryNote || '—')}</span></td>`;
+          return `<td><span class="bat${b < 20 ? ' low' : ''}"><i style="width:${Math.max(2, b * 0.3).toFixed(0)}px"></i></span><span class="mono">${b.toFixed(0)}%</span></td>`;
+        }
+        default: return '<td></td>';
+      }
+    };
+    const html = rows.map(d => {
+      const key = d.isTag ? d.key : d.id;
+      return `<tr data-id="${esc(key)}" tabindex="0" class="${this.S.selected === key ? 'sel' : ''}">${cols.map(c => cell(d, c)).join('')}</tr>`;
+    }).join('');
+    if (html === this._sig.table) return;
+    this._sig.table = html;
+    this.$('rows').innerHTML = html;
+  }
+
+  _select(id, pan, keep) {
+    this.S.selected = this.S.selected === id && !pan && !keep ? null : id;
+    if (pan) { const p = this._pos(id); if (p) this.map.panTo(p); }
+    this._sig.table = ''; this._sig.detail = ''; this._pathKey = '';
+    this._render();
+  }
+
+  _renderLog() {
+    const src = this.source, rows = src.log();
+    const key = `${this.lang}|${src.logKey ? src.logKey() : rows.length + '|' + (rows[0] ? rows[0].t : 0) + '|' + src.logCount()}`;
+    if (key === this._sig.log) return;
+    this._sig.log = key;
+    this.$('log').innerHTML = rows.length ? rows.map(r => {
+      const badges = (r.badges || []).map(([cls, text]) => `<span class="sf${cls ? ' ' + cls : ''}">${esc(text)}</span>`).join('');
+      const route = this._routeText(r.route);
+      return `<div class="logrow"><span class="t">${hms(new Date(r.t))}</span><span>${esc(r.type)}</span><span class="p" title="${esc(this._routeText(r.route, true).replace(/&[^;]+;/g, ' '))}">${route}${r.value ? ` · ${esc(r.value)}` : ''}</span><span class="r">${badges}${r.right ? `<span class="ltr">${esc(r.right)}</span>` : ''}</span></div>`;
+    }).join('') : `<p class="empty">${esc(this.t('console.log_empty'))}</p>`;
+    this.$('log-count').textContent = src.logCount();
+  }
+
+  _renderTour(full) {
+    const C = this.source.controls; if (!C) return;
+    const v = C.tour();
+    this.$('tour').hidden = !v;
+    if (!v) return;
+    const key = JSON.stringify(v) + this.lang;
+    if (key === this._sig.tour && !full) return;
+    this._sig.tour = key;
+    this.$('tour-dots').innerHTML = Array.from({ length: v.n }, (_, k) => `<i class="${k < v.i ? 'done' : k === v.i ? 'now' : ''}"></i>`).join('');
+    this.$('tour-step').textContent = v.step;
+    this.$('tour-title').textContent = v.title;
+    this.$('tour-desc').innerHTML = v.desc;           // scenario text; values are escaped by the source
+    this.$('tour-points').innerHTML = v.points.map(p => `<li>${p}</li>`).join('');
+    this.$('tour-live').innerHTML = v.live.map(l => `<span>${esc(l)}</span>`).join('');
+    this.$('tour-chip').className = `chip ${v.chip.cls}`; this.$('tour-chip').textContent = v.chip.text;
+    this.$('tour-next').textContent = v.next;
+    this.$('tour-back').disabled = v.i <= 0;
+    this.$('tour-end').hidden = v.i < 0;
+  }
+
+  // ----- packets: a dot along a route; the segment to HQ in the uplink's colour -----
+  _packet(ev) {
+    if (reduceMotion() || !this._m) return;
+    if (!this.source.animated) {   // HA: flash the HQ box on every update
+      const el = this._hqCtl && this._hqCtl.getContainer();
+      if (el) { el.classList.add('flash'); clearTimeout(this._flashT); this._flashT = setTimeout(() => el.classList.remove('flash'), 700); }
+    }
+    const max = this.source.animated ? 140 : 60;
+    if (this._pkts.length > max) return;
+    const hq = this._hqLatLng();
+    const pts = (ev.route || []).map(id => (id === 'HQ' ? [hq.lat, hq.lng] : this._pos(id))).filter(Boolean);
+    if (pts.length < 2) return;
+    const toHq = ev.route[ev.route.length - 1] === 'HQ';
+    this._pkts.push({ pts, toHq, t0: performance.now(), dur: (ev.dur || 650) * (pts.length - 1), cls: ev.cls, hqCls: ev.hqCls || 'pktusb', m: null });
+    if (!this.source.animated && !this._rafP) this._rafP = requestAnimationFrame(now => this._animate(now));
+  }
+  _animate(now) {
+    this._rafP = null;
+    this._pkts = this._pkts.filter(p => {
+      // rAF's timestamp can be slightly older than the packet's start time: clamp at 0
+      const k = Math.max(0, (now - p.t0) / p.dur);
+      if (k >= 1) { if (p.m) this.gPkt.removeLayer(p.m); return false; }
+      const segs = p.pts.length - 1, f = k * segs, i = Math.min(Math.floor(f), segs - 1), u = f - i;
+      const a = p.pts[i], b = p.pts[i + 1], pos = [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u];
+      const cls = p.toHq && i === segs - 1 ? p.hqCls : p.cls;
+      if (!p.m || p.m._cls !== cls) { if (p.m) this.gPkt.removeLayer(p.m); p.m = this.L.circleMarker(pos, { radius: 4.5, className: cls, interactive: false }).addTo(this.gPkt); p.m._cls = cls; }
+      else p.m.setLatLng(pos);
+      return true;
+    });
+    if (this._pkts.length && !this.source.animated) this._rafP = requestAnimationFrame(n => this._animate(n));
+  }
+}
+
+if (!customElements.get('solaris-field-console')) customElements.define('solaris-field-console', SolarisFieldConsole);

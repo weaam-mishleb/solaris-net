@@ -1,0 +1,241 @@
+"""Field Console (specs/005 US9, task T081). Run from project/:
+
+    python -m pytest -q ha/tests
+
+Checks what can be checked without a browser: vendored files unchanged, no external host at run
+time, the site file, the OSM converter, the translations and the panel registration. The page
+itself is validated in a browser (quickstart V21-V25).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+import json
+import re
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+HERE = Path(__file__).resolve().parent
+PROJECT = HERE.parent.parent
+WWW = PROJECT / "ha" / "www" / "solaris"
+VENDOR = WWW / "vendor"
+SIMULATOR_HTML = PROJECT / "docs" / "design" / "mesh-field-console.html"
+SIMULATOR_SHA256 = "efefa1ec761f05fb8aec5058be5dc43d9d3e7ea123bdd325f9347db24a5c4e25"   # as received 2026-11-24
+MODULES = ("field-console.js", "network-design.js", "console/util.js", "console/ha-source.js", "console/sim-source.js")
+SCENARIOS = sorted((WWW / "console" / "scenarios").glob("*.json"))
+# Only the optional online layers may name an outside host (FR-058).
+ALLOWED_HOSTS = {"tile.openstreetmap.org", "server.arcgisonline.com", "www.openstreetmap.org"}
+
+spec = importlib.util.spec_from_file_location("fetch_osm_area", PROJECT / "simulator" / "fetch_osm_area.py")
+osm = importlib.util.module_from_spec(spec)
+sys.modules["fetch_osm_area"] = osm
+spec.loader.exec_module(osm)
+
+
+def test_design_simulator_is_unchanged():
+    assert hashlib.sha256(SIMULATOR_HTML.read_bytes()).hexdigest() == SIMULATOR_SHA256
+
+
+def test_vendor_files_match_manifest():
+    listed = {}
+    for line in (VENDOR / "MANIFEST.sha256").read_text(encoding="utf-8").splitlines():
+        digest, name = line.split("  ", 1)
+        listed[name] = digest
+    present = {p.relative_to(VENDOR).as_posix() for p in VENDOR.rglob("*") if p.is_file()} - {"MANIFEST.sha256", "README.md"}
+    assert present == set(listed), "files added or removed without updating MANIFEST.sha256"
+    for name, digest in listed.items():
+        assert hashlib.sha256((VENDOR / name).read_bytes()).hexdigest() == digest, name
+
+
+def test_vendor_versions_are_the_pinned_ones():
+    assert "Leaflet 1.9.4" in (VENDOR / "leaflet-1.9.4" / "leaflet.js").read_text(encoding="utf-8")[:300]
+    readme = (VENDOR / "README.md").read_text(encoding="utf-8")
+    for item in ("| Leaflet | 1.9.4 |", "| IBM Plex Sans | 5.3.0 |", "| IBM Plex Sans Hebrew | 5.3.0 |"):
+        assert item in readme
+    for fam in ("sans", "sans-condensed", "mono", "sans-hebrew"):
+        assert "SIL Open Font License" in (VENDOR / "fonts" / f"OFL-ibm-plex-{fam}.txt").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("module", MODULES)
+def test_modules_load_nothing_from_outside(module):
+    text = (WWW / module).read_text(encoding="utf-8")
+    hosts = set(re.findall(r"https?://([^/'\"`\s]+)", text))
+    assert hosts <= ALLOWED_HOSTS, hosts - ALLOWED_HOSTS
+    assert "fonts.googleapis" not in text and "cdnjs" not in text and "unpkg" not in text
+
+
+def test_console_uses_vendored_files_that_exist():
+    text = (WWW / "field-console.js").read_text(encoding="utf-8")
+    leaflet = re.search(r"const LEAFLET = '([^']+)'", text).group(1)
+    assert (WWW / leaflet / "leaflet.js").is_file() and (WWW / leaflet / "leaflet.css").is_file()
+    for font in re.findall(r"'(ibm-plex-[a-z-]+-\d00-normal\.woff2)'", text):
+        assert (VENDOR / "fonts" / font).is_file(), font
+
+
+def test_site_file_is_valid():
+    area = json.loads((WWW / "area.json").read_text(encoding="utf-8"))
+    assert osm.check(area) == []
+    assert area["fields"] and "OpenStreetMap" in area["attribution"]
+
+
+def test_check_rejects_a_bad_site_file():
+    bad = {"name": "x", "center": [95, 0], "radius_m": 50, "fields": [{"c": "lawn", "p": [[0, 0]]}], "roads": [],
+           "water": [], "places": [], "attribution": "", "gateway": {"lat": 1}}
+    problems = " ".join(osm.check(bad))
+    for word in ("center", "radius_m", "fields[0]", "gateway"):
+        assert word in problems
+
+
+def test_from_html_reads_the_simulator_area():
+    area = osm.from_html(SIMULATOR_HTML)
+    assert area["center"] == [31.275241, 34.524839] and area["radius_m"] == 10000
+    assert len(area["fields"]) == 103
+
+
+def test_simplify_keeps_ends_and_drops_collinear_points():
+    assert osm.simplify([(0, 0), (5, 0.1), (10, 0)], 1) == [(0, 0), (10, 0)]
+    assert osm.simplify([(0, 0), (5, 8), (10, 0)], 1) == [(0, 0), (5, 8), (10, 0)]
+
+
+def test_convert_classifies_like_the_simulator():
+    lat, lon = 31.0, 34.0
+    d = 0.002   # about 190 m
+    square = [{"lat": lat, "lon": lon}, {"lat": lat + d, "lon": lon}, {"lat": lat + d, "lon": lon + d},
+              {"lat": lat, "lon": lon + d}, {"lat": lat, "lon": lon}]
+    tiny = [{"lat": lat, "lon": lon}, {"lat": lat + d / 10, "lon": lon}, {"lat": lat, "lon": lon + d / 10}, {"lat": lat, "lon": lon}]
+    els = [
+        {"type": "way", "tags": {"landuse": "orchard", "name": "North block"}, "geometry": square},
+        {"type": "way", "tags": {"landuse": "farmland"}, "geometry": tiny},                  # < 1 ha, dropped
+        {"type": "way", "tags": {"natural": "water"}, "geometry": square},
+        {"type": "way", "tags": {"highway": "tertiary"}, "geometry": square[:2]},
+        {"type": "node", "tags": {"place": "village", "name:en": "Testville"}, "lat": lat, "lon": lon},
+        {"type": "relation", "tags": {"landuse": "meadow"}, "members": [{"role": "outer", "geometry": square}]},
+    ]
+    area = osm.convert(els, lat, lon, 3000, "Test")
+    assert [f["c"] for f in area["fields"]] == ["orchard", "pasture"]
+    assert area["fields"][0]["n"] == "North block"
+    assert len(area["water"]) == 1 and area["roads"][0]["c"] == "major"
+    assert area["places"] == [{"n": "Testville", "k": "village", "x": 0, "y": 0}]
+    # y grows to the south, x to the east (the simulator's projection)
+    xs = [x for x, _ in area["fields"][0]["p"]]
+    ys = [y for _, y in area["fields"][0]["p"]]
+    assert min(xs) == 0 and max(xs) > 150 and min(ys) < -150 and max(ys) == 0
+    assert osm.check(area) == []
+
+
+def test_console_translations_complete():
+    data = json.loads((WWW / "i18n.json").read_text(encoding="utf-8"))
+    assert set(data) == {"en", "he"}
+    assert set(data["en"]) == set(data["he"])
+    keys = set(data["en"])
+    text = "".join((WWW / m).read_text(encoding="utf-8") for m in MODULES)
+    used = set(re.findall(r"'(console\.[a-z_.]+)'", text))
+
+    # keys built at run time: console.base.<b>, console.filter.<f>, console.col.<c>, console.legend.<k>, console.kpi.<id>
+    dynamic = {f"console.{group}.{k}" for group, ks in {
+        "base": ("fields", "osm", "sat"), "filter": ("all", "fixed", "mobile", "infra", "tags", "attn"),
+        "col": ("id", "type", "mobility", "status", "last", "route", "rssi", "battery", "tags", "queue", "delivered"),
+        "legend": ("node", "mobile", "gateway", "tag", "link433", "usb", "an", "lte", "relay", "stale", "offline",
+                   "hop915", "backbone433", "buffering", "isolated"),
+        "sim.st": ("off", "no_uplink_lte", "no_uplink_lte_holding", "no_uplink_usb", "no_uplink_usb_holding", "uplink_ok",
+                   "no_backbone", "duty_wait", "forwarding", "backbone_ok", "carrying", "repeating", "isolated", "buffering", "via", "direct"),
+        "sim.fact": ("name", "handovers", "note", "site", "field", "next_hop", "stored", "delivered_sent", "received", "held",
+                     "uplink_lte", "uplink_usb", "backbone", "forwarding_to", "duty"),
+        "sim.kpi": ("online", "online_isolated", "online_ok", "pdr_sub", "lat_wait", "sf_sub", "duty", "uplinks", "uplinks_down"),
+    }.items() for k in ks}
+    missing = (used | dynamic) - keys
+    assert not missing, missing
+    assert any(k.startswith("kind.") for k in keys)
+
+
+def test_panels_registered_for_everyone():
+    class HALoader(yaml.SafeLoader):
+        pass
+
+    HALoader.add_multi_constructor("!", lambda loader, suffix, node: None)   # HA tags (!include_dir_list, ...)
+    pkg = yaml.load((PROJECT / "ha" / "packages" / "solaris.yaml").read_text(encoding="utf-8"), Loader=HALoader)
+    panels = {p["name"]: p for p in pkg["panel_custom"]}
+    fc, nd = panels["solaris-field-console"], panels["solaris-network-design"]
+    assert (fc["sidebar_title"], fc["sidebar_icon"], fc["url_path"]) == ("Field Console", "mdi:access-point-network", "field-console")
+    assert fc["module_url"].split("?")[0] == "/local/solaris/field-console.js"
+    assert nd["module_url"].split("?")[0] == "/local/solaris/network-design.js"
+    assert fc["require_admin"] is False and nd["require_admin"] is False
+    for p in (fc, nd):
+        assert re.search(r"\?v=\d+$", p["module_url"]), "raise ?v= on every module change (31-day browser cache)"
+
+
+def test_compose_mounts_one_copy_read_only():
+    compose = (PROJECT / "docker" / "docker-compose.yml").read_text(encoding="utf-8")
+    assert "- ../ha/www/solaris:/config/www/solaris:ro" in compose
+    assert "- ../docs/design/mesh-field-console.html:/config/www/solaris_design/mesh-field-console.html:ro" in compose
+    assert "/local/solaris_design/mesh-field-console.html" in (WWW / "network-design.js").read_text(encoding="utf-8")
+
+
+# ---------- generalized console (data sources, catalog, scenarios; specs/005 FR-061, FR-062) ----------
+
+def test_no_site_or_demo_names_in_code():
+    """Sites, node ids and carriers live in data files (area, scenarios), never in the modules."""
+    text = "".join((WWW / m).read_text(encoding="utf-8") for m in MODULES if m != "network-design.js")
+    for word in ("AN-1", "R-1", "TRK-1", "Partner", "Pelephone", "Western Negev", "sm-1", "map-0", "a1b2"):
+        assert word not in text, word
+
+
+def test_catalog_is_generated_and_in_sync_with_the_package():
+    build = importlib.util.spec_from_file_location("dash_build", PROJECT / "ha" / "dashboards" / "build.py")
+    mod = importlib.util.module_from_spec(build); sys.modules["dash_build"] = mod; build.loader.exec_module(mod)
+    texts = mod.load_texts()
+    assert (WWW / "console" / "catalog.json").read_text(encoding="utf-8") == mod.build_catalog(texts)
+    cat = json.loads((WWW / "console" / "catalog.json").read_text(encoding="utf-8"))
+    for row in mod.package_kinds():   # every kind of the package, with its interval (one source)
+        assert cat["kinds"][row["key"]]["interval_min"] == row["interval"]
+
+
+@pytest.mark.parametrize("path", SCENARIOS, ids=lambda p: p.name)
+def test_scenarios_are_complete(path):
+    sc = json.loads(path.read_text(encoding="utf-8"))
+    cat = json.loads((WWW / "console" / "catalog.json").read_text(encoding="utf-8"))
+    for key in ("subtitle", "footnote", "radio", "generator", "faults", "roles", "walkthrough"):
+        assert key in sc, key
+    r = sc["radio"]
+    assert str(r["access_band"]) in r["bands"] and str(r["backbone_band"]) in r["bands"]
+    if sc["generator"]["type"] == "fixed":
+        for d in sc["generator"]["devices"]:
+            assert d["kind"] in cat["kinds"], d
+    faults = {f["id"] for f in sc["faults"]}
+    for f in sc["faults"]:
+        assert f["type"] in ("power_off", "uplink_down", "fade")
+    texts = []
+    for st in sc["walkthrough"]["steps"]:
+        assert set(st["setup"].get("faults", [])) <= faults
+        assert st["setup"].get("select") in (None, *sc["roles"])
+        texts += [st["title"], st["desc"], st["done_text"], *st.get("points", []), *st.get("live", [])]
+    for t in texts + [sc["subtitle"], sc["footnote"]]:   # both languages, same placeholders
+        assert set(t) == {"en", "he"}, t
+        assert sorted(re.findall(r"\{[a-z_.]+\}", t["en"])) == sorted(re.findall(r"\{[a-z_.]+\}", t["he"])), t
+
+
+def test_crop_cuts_a_smaller_site_offline():
+    area = json.loads((WWW / "area.json").read_text(encoding="utf-8"))
+    lat, lon = area["center"]
+    small = osm.crop(area, lat, lon, 2000, "Small")
+    assert osm.check(small) == []
+    assert 0 < len(small["fields"]) < len(area["fields"])
+    demo = json.loads((WWW / "console" / "areas" / "field-test-demo.json").read_text(encoding="utf-8"))
+    assert osm.check(demo) == [] and "gateway" in demo
+
+
+def test_standalone_page_and_panel_config():
+    page = (WWW / "console.html").read_text(encoding="utf-8")
+    assert "./field-console.js" in page and "source: 'sim'" in page
+
+    class HALoader(yaml.SafeLoader):
+        pass
+
+    HALoader.add_multi_constructor("!", lambda loader, suffix, node: None)
+    pkg = yaml.load((PROJECT / "ha" / "packages" / "solaris.yaml").read_text(encoding="utf-8"), Loader=HALoader)
+    fc = {p["name"]: p for p in pkg["panel_custom"]}["solaris-field-console"]
+    assert fc["config"]["source"] == "ha" and (WWW / fc["config"]["area"]).is_file()
