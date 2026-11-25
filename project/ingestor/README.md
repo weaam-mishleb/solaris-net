@@ -89,7 +89,7 @@ the database goes away, messages wait in memory (up to 10 000) and are retried. 
 
 ```bash
 R="docker compose -f docker/docker-compose.yml exec data-ingestor python -m ingestor.report"
-$R delivery --since 2026-11-23T10:00Z [--until …] [--device sim-01] [--interval-s 60] [--format csv]
+$R delivery --since 2026-11-23T10:00Z [--until …] [--device sim-01] [--interval-s 30] [--format csv]
                    # per node: LOCATION msgs, cycles received / expected, reporting_rate,
                    # received, seq_skipped (not losses), uncountable; NOT the radio PDR
 $R latency  --since 2026-11-23T10:00Z            # needs contract v0.2 data
@@ -161,7 +161,7 @@ carry the former WARNING `sequence_gap`; migration `0003_seq_gap_audit` allows t
 Delivery for the field test: `python tools/kpi/link_report.py usb-<date>.jsonl` (Gateway USB log,
 `gateway/publish.py --serial … --log …`). At HQ, `report delivery` counts LOCATION cycles by the
 node's own timestamp, so frames the Gateway held until its clock synced, or sent in a burst after an
-outage, land in their own cycle (`LOCATION_INTERVAL_S`, default 60 s, or `--interval-s`).
+outage, land in their own cycle (`LOCATION_INTERVAL_S`, default 30 s for the field test's edge_demo build, 60 s with 4 nodes, or `--interval-s`).
 
 ## Live KPIs for Home Assistant (`python -m ingestor.kpi`, service `data-kpi`)
 

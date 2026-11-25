@@ -41,7 +41,8 @@ HEADER = ["device_id", "location_msgs", "cycles_received", "cycles_expected", "r
 
 
 def test_delivery_is_the_reporting_rate_not_a_pdr(filled, capsys):
-    code, out = run(filled, capsys, "delivery", "--since", "2026-11-23T10:00Z", "--until", "2026-11-23T10:05")
+    code, out = run(filled, capsys, "delivery", "--since", "2026-11-23T10:00Z", "--until", "2026-11-23T10:05",
+                    "--interval-s", "60")
     assert code == 0
     lines = out.strip().splitlines()
     assert lines[0].split() == HEADER
@@ -50,7 +51,7 @@ def test_delivery_is_the_reporting_rate_not_a_pdr(filled, capsys):
     assert lines[3].split() == ["sim-03", "1", "1", "1", "1.0000", "0", "0", "0"]  # late frame, its own cycle
     assert lines[4].split() == ["TOTAL", "5", "4", "6", "0.6667", "4", "2", "1"]
     note = out.lower()
-    assert "link_report.py" in out and "not the radio pdr" in note
+    assert "Interval 60 s" in out and "link_report.py" in out and "not the radio pdr" in note
     assert "missing" not in note and "lost messages" in note and "pdr " not in lines[0]   # no loss wording in data
 
 
@@ -107,3 +108,12 @@ def test_stats_command(memory_repo, capsys):
 ])
 def test_bad_arguments_exit_2(memory_repo, capsys, argv):
     assert report.main(argv, repo=memory_repo) == 2
+
+
+def test_delivery_default_interval_is_the_field_test_s(filled, capsys):
+    """Default --interval-s = LOCATION_INTERVAL_S (30 s, edge_demo): 10 cycles in 5 minutes."""
+    from ingestor import config
+    code, out = run(filled, capsys, "delivery", "--since", "2026-11-23T10:00Z", "--until", "2026-11-23T10:05",
+                    "--device", "sim-01", "--format", "csv")
+    assert config.LOCATION_INTERVAL_S == 30 and code == 0
+    assert out.splitlines()[1].split(",")[:4] == ["sim-01", "4", "3", "10"]   # cycles 0, 2 and 6 of 10

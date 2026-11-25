@@ -68,14 +68,15 @@ requests even where no area file matches): set `SOLARIS_CONSOLE_PROFILE=field-te
 Development keeps `dev` (the default): online tiles as the fallback where no area file matches.
 
 Also before leaving (field-test checklist, T115):
-- **Report interval**: nodes report every 60 s (SCRUM-21). The console's field-test profile already
-  uses it (stale after 150 s); in HA set the interval helper of the field-test nodes' kind to 1 min
+- **Report interval**: the `edge_demo` build wakes every 30 s (PR #36; 60 s with 4 nodes). The
+  console's field-test profile and `LOCATION_INTERVAL_S` already use 30 s (stale after 75 s); in HA set
+  the interval helper of the field-test nodes' kind to 1 min (its minimum)
   (Settings → Devices & services → Helpers → "Solaris interval <kind>"; `unknown` for ids without a
   known prefix), so HA's offline alerts follow the same cycle.
 - **Broker**: the default `acl` has the tag topic since #24; set `MOSQUITTO_ACL=acl` in `docker/.env`.
 - **Delivery KPI**: keep the Gateway's USB log (`gateway/publish.py --serial COM<n> --log usb-<date>.jsonl`);
   the PDR comes from `python tools/kpi/link_report.py usb-<date>.jsonl --points points.csv`.
-  `report delivery --interval-s 60` gives the reporting rate at HQ.
+  `report delivery` (30 s by default) gives the reporting rate at HQ.
 
 ## User Story 0: field test (do these first; deadline Thu 2026-11-26)
 

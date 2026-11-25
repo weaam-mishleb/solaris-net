@@ -270,7 +270,7 @@ def test_every_tile_layer_has_a_referrer_policy_and_an_attribution():
 def test_profiles_dev_online_field_test_offline():
     prof = {p.stem: json.loads(p.read_text(encoding="utf-8")) for p in (WWW / "console" / "profiles").glob("*.json")}
     assert prof["dev"]["online_fallback"] is True and prof["field-test"]["online_fallback"] is False
-    assert prof["field-test"]["report_interval_s"] == 60 and "report_interval_s" not in prof["dev"]   # FR-073
+    assert prof["field-test"]["report_interval_s"] == 30 and "report_interval_s" not in prof["dev"]   # FR-073
     src = (WWW / "console" / "ha-source.js").read_text(encoding="utf-8")
     assert "report_interval_s" in src and "this.ivMin" in src
     assert "SOLARIS_CONSOLE_PROFILE=dev" in (PROJECT / "docker" / ".env.example").read_text(encoding="utf-8")

@@ -150,7 +150,9 @@ message payload. It does not change how they are measured.
 - Q: Tag ids and the field-test interval (Oshri, SCRUM-21)? → A: The Gateway derives `tag_id`:
   iBeacon `major << 16 | minor`, Eddystone-UID the last 4 bytes of the instance (8 hex digits, the
   contract's form). Field-test nodes report every 60 s, so in the field-test profile a node or tag
-  is stale after 150 s (2.5 × 60 s).
+  is stale after 150 s (2.5 × 60 s). *Decision 2026-11-26 (evening, Ron)*: the field test uses
+  Oshri's `edge_demo` build (PR #36), which wakes every **30 s**: stale after 75 s; the alternative,
+  with 4 nodes or a busy channel, is 60 s (`EDGE_INTERVAL_S=60`).
 - Q: What do Yair's Gateway branches change for us (`feature/gateway-seq-num`, `gateway-hold`,
   `gateway-outbox`, `gateway-serial`)? → A: Frames can arrive late (held until the Gateway's clock
   is synced, then published with their real receive time) or in a burst after a broker outage,
@@ -816,7 +818,7 @@ reviewers' agreement, constitution I; who exactly is settled in task T067 of fea
   `missing_data_events`, documented as "seq gaps") for analysis. Wherever this spec says "delivery
   ratio" for the live KPIs (US1, FR-005, FR-036, FR-055), it means the reporting rate of FR-071.
 - **FR-071**: `python -m ingestor.report delivery` MUST show, per node and window, LOCATION report
-  cycles received ÷ expected at the report interval (`--interval-s`, default 60 s, the field-test
+  cycles received ÷ expected at the report interval (`--interval-s`, default 30 s, the field-test
   interval): cycles are interval slots counted by the node's `timestamp` from the node's first
   LOCATION in the window, each slot with at least one LOCATION counts once (late or burst frames
   land in their own slot; repeats count once). The output names it "reporting rate at HQ" and
@@ -826,8 +828,10 @@ reviewers' agreement, constitution I; who exactly is settled in task T067 of fea
   `pressure`, `illuminance`, `soil_moisture`, `voltage`; spec 001 `binary-protocol.md`); a failed
   reading (`INT32_MIN`) is null and never shown as a number. Keys outside the list (soil
   temperature, leaf wetness, water level, collar and trap values) stay proposals for contract v0.2.
-- **FR-073**: The field-test profile MUST use the field test's report interval (60 s): a node or
-  tag is stale after 150 s (2.5 intervals) in the Field Console.
+- **FR-073**: The field-test profile MUST use the field test's report interval (30 s, `edge_demo`;
+  60 s is the documented alternative with 4 nodes): a node or tag is stale after 2.5 intervals
+  (75 s) in the Field Console. The data service's `LOCATION_INTERVAL_S` holds the same value; the
+  expected cycles of the reporting rate come from it.
 - **FR-074**: Late frames (held by the Gateway until its clock is synced) and bursts (after a broker
   outage) MUST be stored in arrival order without false alarms: no `seq_gap` for in-order frames,
   latency from `gw_received_at` (FR-006), report cycles by the node's `timestamp` (FR-071), and the

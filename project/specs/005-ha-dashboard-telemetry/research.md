@@ -404,7 +404,7 @@ would fill one cycle and leave the others empty).
 **Sensor names** (Weaam, SCRUM-19): the binary list (`temperature`, `humidity`, `pressure`,
 `illuminance`, `soil_moisture`, `voltage`), `INT32_MIN` → null. **Tag ids** (Oshri, SCRUM-21):
 derived by the Gateway, iBeacon `major << 16 | minor`, Eddystone-UID last 4 bytes of the instance;
-no change on our side (8 hex digits). **Field-test interval** 60 s → stale after 150 s in the
+no change on our side (8 hex digits). **Field-test interval** 60 s (later the same day: 30 s, `edge_demo`, PR #36; 60 s with 4 nodes) → stale after 2.5 intervals in the
 field-test profile.
 
 ## R19. OpenStreetMap tiles online, area data offline (2026-11-26)

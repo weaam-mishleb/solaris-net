@@ -128,7 +128,7 @@ export class HaSource {
           readings.push({ label: String(st.attributes.friendly_name || eid).replace(/^Solaris \S+ /, ''), value: num(st.state), unit: st.attributes.unit_of_measurement || '' });
         }
       }
-      // the profile's report interval (field test: 60 s, FR-073) wins over the kind's helper (minutes)
+      // the profile's report interval (field test: 30 s, FR-073) wins over the kind's helper (minutes)
       const ivState = h.states[`input_number.solaris_interval_${kind}_min`];
       const interval = this.ivMin || (ivState ? num(ivState.state) : null);
       const lastRx = toDate(rec.last_rx) || (tr ? toDate(tr.last_updated) : null);

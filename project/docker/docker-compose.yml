@@ -140,7 +140,7 @@ services:
       DATABASE_URL: postgresql+psycopg://solaris:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in docker/.env}@postgres:5432/solaris
       KPI_PERIOD_S: ${KPI_PERIOD_S:-60}
       KPI_WINDOW_MIN: ${KPI_WINDOW_MIN:-60}
-      LOCATION_INTERVAL_S: ${LOCATION_INTERVAL_S:-60}
+      LOCATION_INTERVAL_S: ${LOCATION_INTERVAL_S:-30}
       LOG_LEVEL: ${INGESTOR_LOG_LEVEL:-INFO}
     networks: [solaris-net]
     depends_on:

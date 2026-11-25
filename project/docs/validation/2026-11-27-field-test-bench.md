@@ -11,7 +11,7 @@ Gateway (USB to the HQ laptop), BLE tags · **Spec**: 004 (PR #23) "Fri 27 bench
 | Step | Command / action | Done |
 |---|---|---|
 | Tags contract | #24 merged 2026-11-25; the default `acl` has the tag lines (T111): `MOSQUITTO_ACL=acl` in `docker/.env` | ☐ |
-| Console profile | `SOLARIS_CONSOLE_PROFILE=field-test` in `docker/.env`, restart HA (no tiles, no live fetch, stale after 150 s) | ☐ |
+| Console profile | `SOLARIS_CONSOLE_PROFILE=field-test` in `docker/.env`, restart HA (no tiles, no live fetch, stale after 75 s) | ☐ |
 | HA interval | interval helper of the field-test kind = 1 min (nodes report every 60 s) | ☐ |
 | Gateway log | `gateway/publish.py --serial COM<n> --log raw/usb.jsonl` (PDR source) | ☐ |
 | Stack | `docker compose -f docker/docker-compose.yml up -d --build`; all 4 services `healthy` | ☐ |
@@ -36,7 +36,7 @@ Gateway (USB to the HQ laptop), BLE tags · **Spec**: 004 (PR #23) "Fri 27 bench
 R="docker compose -f docker/docker-compose.yml exec -T data-ingestor python -m ingestor.report"
 $R tags --since <start> --until <end> --format csv          > raw/tags.csv
 $R tags --since <start> --until <end> --latest --format csv > raw/tags_latest.csv
-$R delivery --since <start> --until <end> --interval-s 60  > raw/delivery.txt   # reporting rate at HQ
+$R delivery --since <start> --until <end> --interval-s 30  > raw/delivery.txt   # reporting rate at HQ
 python tools/kpi/link_report.py raw/usb.jsonl --points points.csv --csv raw/link.csv   # official PDR + range
 $R latency --since <start> --until <end>                    > raw/latency.txt   # if gw_received_at is sent
 python simulator/tag_kpis.py --truth truth.csv --latest raw/tags_latest.csv --csv raw/tag_kpis.csv
@@ -47,7 +47,7 @@ Keep with the raw data: Gateway USB log (`raw/usb.jsonl`, the PDR source), `publ
 
 | KPI (owner) | How | Value |
 |---|---|---|
-| Node position delivery (Ron) | radio, official: `tools/kpi/link_report.py` on the Gateway USB log (`publish.py --log`), per node and point; at HQ: `report delivery` LOCATION cycles received ÷ expected at 60 s. Not from `seq_num` gaps (contract #29) | |
+| Node position delivery (Ron) | radio, official: `tools/kpi/link_report.py` on the Gateway USB log (`publish.py --log`), per node and point; at HQ: `report delivery` LOCATION cycles received ÷ expected at 30 s. Not from `seq_num` gaps (contract #29) | |
 | Latency (Ron, Yair) | `report latency` (gw_received_at − timestamp) | |
 | Tag detection rate (Yair) | `tag_kpis.py` | |
 | Tag placement (Yair) | `tag_kpis.py` | |

@@ -245,7 +245,7 @@ for `pickArea`; "Save area for offline" downloads it. Live-fetch limits (Overpas
 devices' ring + 1 km, rounded up to 100 m, between 2 and 5 km (2 km with no device); at most one
 fetch at a time and once per place (a new place = the centre moved ≥ 500 m); one combined query;
 backoff 4/8/16 s on 429/502/503/504; 60 s timeout per mirror. Profiles: `online_fallback: false` (field
-test) disables tiles and live fetch; `report_interval_s` (field test 60) sets node and tag staleness
+test) disables tiles and live fetch; `report_interval_s` (field test 30; 60 with 4 nodes) sets node and tag staleness
 to 2.5 × that interval (FR-073).
 
 **Area index** `ha/www/solaris/areas/index.json`, rewritten by `fetch_area.py` (`--reindex` after
