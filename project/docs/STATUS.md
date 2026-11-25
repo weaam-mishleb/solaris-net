@@ -1,4 +1,4 @@
-# Status: Ron's layer (Data & Home Assistant), updated 2026-11-26 (005 rebased on main, committed locally)
+# Status: Ron's layer (Data & Home Assistant), updated 2026-11-27 (US11 node sensors done locally; contract branch pushed)
 
 Handoff note so a new session starts with the same context. Read this first, then the files it
 links. Paths are relative to `project/` unless they start with `../`.
@@ -7,11 +7,35 @@ links. Paths are relative to `project/` unless they start with `../`.
 
 | | |
 |---|---|
-| Git | `origin/main` = `ab2e4da` (2026-11-26: #21, #23, #24, #27, #28, #29, #30, #31, #32 merged). Branch **`005-ha-dashboard-telemetry`**: rebased onto it 2026-11-26, 39 local commits on `3ca8790` (rebased 2026-11-26 evening), **not pushed**, no PR yet |
+| Git | `origin/main` = `3ca8790`. Branch **`005-ha-dashboard-telemetry`**: 47 local commits on it, **not pushed**, no PR yet. Branch **`contract/mqtt-v0.1-sensors`** (worktree `../../solaris-contract-sensors`): `c209571`, **pushed**, PR to open from https://github.com/weaam-mishleb/solaris-net/pull/new/contract/mqtt-v0.1-sensors with body `docs/pr/contract-sensors-pr-body.md` (local only) |
+| Contract files in 005 | `contracts/` in the 005 working tree are **uncommitted copies** of the sensors branch (needed by the tests and HA validation). Never commit them in 005; after the contract PR merges, rebase and they come from `main` |
 | Constitution | v2.0.2 (`.specify/memory/constitution.md`): `ingestor/` is Ron's folder |
 | Spec Kit feature | **`specs/005-ha-dashboard-telemetry/`** (`.specify/feature.json` points at it). US0 (field test) done on the simulator; US9 Field Console, operator view and the device-driven map done (T074–T105) |
 | Field test (spec 004, Yair, PR #23 merged) | bench test Fri 27, field test Sat/Sun, results Mon 30 |
-| Contracts | #24 (tag topic §3.5) and #29 (§5.5/Q2: a `seq_num` gap is **not** a lost message; delivery from the Gateway USB log, `tools/kpi/link_report.py`) are in `main`. **Open for Ron**: the ingestor still counts seq gaps as missing messages; change proposed 2026-11-26, waiting for Ron's go (see below) |
+| Contracts | #24 (tag topic §3.5) and #29 (§5.5/Q2: a `seq_num` gap is **not** a lost message; delivery from the Gateway USB log, `tools/kpi/link_report.py`) are in `main`; the ingestor follows #29 (INFO `seq_gap`, migration 0003). §3.6 `sensors`: branch `contract/mqtt-v0.1-sensors`, in review |
+
+## 2026-11-27: node sensors for Sunday's demo (US11, T121–T128, deadline Sat 28)
+
+- **Decisions (Ron)**: report interval 30 s (`LOCATION_INTERVAL_S=30`, profile `report_interval_s`
+  30; 60 s with 4 nodes is the documented alternative). KPI publisher tried locally and working
+  (`data-kpi`, `datapublisher`, `acl.proposed`); its ACL lines go into `acl` with the 005 PR.
+  Delivery KPI = `link_report.py`; the ingestor shows seq gaps as info. PR #26 (revert of #21)
+  was a mistake and is to be closed; #21 stays. PR #35 (Yair): approve. Ron handles both on GitHub
+  (`gh` is not logged in here); Yair resolves #35's conflicts.
+- **Contract §3.6 `sensors`** (branch above): `solaris/nodes/<id>/sensors`, retained, QoS 1,
+  `readings[{sensor_id, name, unit, value}]`, names/units from the binary registry, `null` = failed
+  read. Reviewers Yair, Weaam, Oshri, needed by Sat 28.
+- **005 commits** `c472666`..`0f88b56`: ingestor table `sensor_readings` (migration 0004, applied
+  on the stack) and `report sensors`; HA generic entities (`script.solaris_publish_sensor_discovery`)
+  and Field Console tiles with sparklines (`?v=12`); `map_demo.py --sensors`; `acl.proposed` line;
+  specs and `docs/validation/2026-11-27-node-sensors.md` (PASS with simulated readings).
+- **Tests**: host 175 passed, 38 skipped; stack 208 passed, 1 skipped; `ha/tests` 66; contract
+  18 valid, 25 invalid OK; dummy demo 33/33. `/speckit-analyze`: 0 critical, 0 high (C1, V1 fixed).
+- **Stack now**: `docker/.env` `MOSQUITTO_ACL=acl.proposed` (needed for sensors and `datapublisher`
+  until the contract merges), `data-kpi` running. HA tidied (test nodes removed).
+- **Open**: the Gateway does not publish `sensors` yet (SCRUM-33 c: SENSOR_DATA gets its topic for
+  Sunday; DEVICE_STATUS/NETWORK_STATUS/ERROR after). After the contract merge: move the sensors and
+  `datapublisher` lines into `acl`, set `MOSQUITTO_ACL=acl`, rebase 005.
 
 ### Rebase 2026-11-26 and backups
 
