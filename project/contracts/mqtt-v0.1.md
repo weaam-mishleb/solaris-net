@@ -9,6 +9,8 @@ the Gateway review (Yair), agreed with Ron.
 Node clock rule; answered questions Q2–Q5 in §7. From Yair's review of Phase B. Revised
 2026-11-24 after Yair's PR review: "cold boot" wording, and the clock rule for frames received
 before the receiving device is synced.
+**Amended 2026-11-25** (pending this change's review): §5.5 and Q2, a `seq_num` gap is not a lost
+message, and where delivery is measured instead. From the Mesh layer (Weaam).
 **Author**: Ron Perelman (Data & HA) · **Reviewers**: Yair Cohen (Gateway & Security), Oshri
 Zalman (Edge Node), Weaam Mishleb (Mesh)
 **Machine-checkable form**: `contracts/schemas/mqtt-v0.1.schema.json` · examples
@@ -184,7 +186,7 @@ Example config (`battery_voltage` for `node-01`):
 
    | Field | Type | Meaning |
    |---|---|---|
-   | `seq_num` | integer 0 – 2³²−1 | per-node message number = **epoch × 65 536 + seq**, where epoch is the node's **cold-boot** counter (power-on or reset, **not** a deep-sleep wake-up: after a wake-up epoch and seq continue from RTC memory) and seq its per-boot counter from the binary frame. seq starts at 0 at every cold boot; when it passes 65 535, epoch goes up by 1 and seq restarts at 0, so `seq_num` rises by exactly 1 per message of any type, also across that wrap (5:65 535 → 6:0). Only a cold boot makes it jump. Optional: making it required would be a major change (§5.4). See Q2 |
+   | `seq_num` | integer 0 – 2³²−1 | per-node message number = **epoch × 65 536 + seq**, where epoch is the node's **cold-boot** counter (power-on or reset, **not** a deep-sleep wake-up: after a wake-up epoch and seq continue from RTC memory) and seq its per-boot counter from the binary frame. seq starts at 0 at every cold boot; when it passes 65 535, epoch goes up by 1 and seq restarts at 0, so the value continues across that wrap (5:65 535 → 6:0) and only a cold boot makes it drop or jump. It is the seq of the **radio transmission** the message came from, and a node's seq advances on **every** transmission: frame types that have no MQTT topic (SENSOR_DATA, DEVICE_STATUS, NETWORK_STATUS, ERROR in v0.1), each retry of a message (a retry takes a new seq, binary-protocol.md OQ-7) and the ACKs a node sends. One TAG_REPORT frame gives several tag messages with the same `seq_num` (§3.5). Consumers use `seq_num` for order and to spot a cold boot, and **MUST NOT count a gap as a lost message**. Delivery is measured where every frame is seen: the Gateway board's USB log (`tools/kpi/link_report.py`, proposed in `feature/kpi-link-report`). Optional: making it required would be a major change (§5.4). See Q2 |
    | `rssi` | integer, dBm | last-hop signal strength (Gateway-measured) |
    | `snr` | number, dB | last-hop signal-to-noise ratio |
    | `fw_ver` | string `M.m.p` | node firmware version |
@@ -224,11 +226,11 @@ Passwords are never in the repository. Each developer creates them locally (see
 | # | Owner | Date | Question | Proposal |
 |---|---|---|---|---|
 | Q1 | Ron | 2026-11-21 | Should `last_seen` reflect any message, not only heartbeat? | v0.1: heartbeat only (spec US3). Offline detection already uses any message |
-| Q6 | Ron (spec 004 FR-008, Yair) | 2026-11-24 | How do tag sightings reach Data & HA for the field test? | §3.5: `solaris/tags/<tag_id>/location`, one retained message per tag, newest wins; `type` is `location` (the last topic level, as for nodes); `seq_num` is the TAG_REPORT frame's. Open until every reviewer approves this change |
-| Q2 | Ron (raised by Yair, Gateway G2) | 2026-11-23 | The binary frame has `epoch` (cold-boot counter) and `seq` (per-boot counter), not a "+1 per message" counter. What is `seq_num`? | **ANSWERED 2026-11-23** (Yair, matching Weaam's firmware `MeshCommBase::takeSeq`, which has a test): `seq_num` = epoch × 65 536 + seq. seq wraps into epoch + 1 after 65 535, so the value is continuous; only a cold boot (power-on or reset, not a deep-sleep wake-up) jumps. Consumers count gaps within a boot and log a cold boot as a reset, not as lost messages. Messages lost exactly across a wrap look like a cold boot (accepted, once per 65 536 messages) |
+| Q2 | Ron (raised by Yair, Gateway G2) | 2026-11-23 | The binary frame has `epoch` (cold-boot counter) and `seq` (per-boot counter), not a "+1 per message" counter. What is `seq_num`? | **ANSWERED 2026-11-23** (Yair, matching Weaam's firmware `MeshCommBase::takeSeq`, which has a test): `seq_num` = epoch × 65 536 + seq. seq wraps into epoch + 1 after 65 535, so the value is continuous; only a cold boot (power-on or reset, not a deep-sleep wake-up) jumps. Consumers log a cold boot as a reset, not as lost messages. **Corrected 2026-11-25** (Weaam, Mesh): a gap within a boot is not a lost message either, because seq also advances on frames with no MQTT topic, on retries and on ACKs (§5.5). Delivery comes from the Gateway's view of every frame, not from `seq_num` gaps |
 | Q3 | Ron | 2026-11-23 | In the extended network (Advanced Node, store & forward over cellular), what does `gw_received_at` mean? | **ANSWERED 2026-11-23** (Yair): the time the first device off the mesh received the frame, not arrival at HQ. Latency = `gw_received_at − timestamp` is mesh latency only. An HQ arrival time may become a separate field later |
 | Q4 | Yair | 2026-11-23 | How is the receiving device's clock (Gateway, Advanced Node) synchronized? | **ANSWERED 2026-11-23** (Yair): GPS (T-Beam L76K) and NTP over cellular when available. Unsynced: no time to nodes and no published times; frames are held with their monotonic receive time and published once synced (§5.5 clock rule; revised 2026-11-24 in the PR review) |
 | Q5 | Yair | 2026-11-23 | (downlink, v0.2+) How is command execution reported? | **ANSWERED 2026-11-23** (Yair): there is no execution report. A node sends ERROR when a command fails; success shows in its next report (e.g. REPORT_NOW reports at once). Command states: queued → delivered (ACK) → failed (ERROR), never "executed", unless the Edge layer adds an execution report later |
+| Q6 | Ron (spec 004 FR-008, Yair) | 2026-11-24 | How do tag sightings reach Data & HA for the field test? | §3.5: `solaris/tags/<tag_id>/location`, one retained message per tag, newest wins; `type` is `location` (the last topic level, as for nodes); `seq_num` is the TAG_REPORT frame's. Open until every reviewer approves this change |
 
 ## 8. Sign-off
 
