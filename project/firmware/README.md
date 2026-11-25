@@ -44,6 +44,10 @@ pio run -e edge -t upload
 pio device monitor -e edge
 ```
 
+For the field demo, `pio run -e edge_demo -t upload` flashes the same firmware with every on-board
+sensor (altitude, IMU, magnetometer, voltages, temperatures) and a wake-up every 30 s:
+`../edge/docs/field-demo.md`.
+
 Each wake-up is one duty cycle (FR-001): read the battery from the AXP2101, power the BME280 and
 read it, check thresholds, read the GPS and scan BLE for tags (3 s, at the same time), send through the
 Mesh Comm API, keep the radio on for the RX window, then switch the rails off and deep sleep until the

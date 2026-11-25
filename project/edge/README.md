@@ -30,6 +30,7 @@ for beacons on every wake-up. How to flash and test it: `../firmware/README.md`.
 | Path | What |
 |---|---|
 | [`docs/hardware.md`](docs/hardware.md) | Reference board, first sensor (BME280), battery, power circuit, firmware framework |
+| [`docs/field-demo.md`](docs/field-demo.md) | Field demo build `edge_demo`: every on-board sensor, 30 s wake-ups, what each node sends and where to see it |
 | [`docs/field-test.md`](docs/field-test.md) | Field test (spec 004): GPS and BLE tags on the node, `tag_id` from beacons (Q2), wake-up interval (Q5), build flags, bench check |
 | [`docs/energy-budget.md`](docs/energy-budget.md) | Battery-life target, energy budget in mWh/day, and what it requires from the firmware |
 | [`docs/measurement-plan.md`](docs/measurement-plan.md) | Phase B/F: how to measure sleep, awake, scan and GPS current, and the mWh/day KPI from a node's log |

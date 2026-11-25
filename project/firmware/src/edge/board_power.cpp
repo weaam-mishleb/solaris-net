@@ -24,6 +24,7 @@ bool beginPower() {
   pmu.enableBattDetection();
   pmu.enableBattVoltageMeasure();
   pmu.enableVbusVoltageMeasure();
+  pmu.enableTemperatureMeasure();
 
   // Unused on an Edge node. Each one left on adds to the sleep current, which
   // decides battery life (edge/docs/energy-budget.md).
@@ -82,6 +83,26 @@ solaris::edge::BatteryReading readBattery() {
   int pct = pmu.getBatteryPercent();
   b.percent = pct < 0 ? 0 : (pct > 100 ? 100 : (uint8_t)pct);
   return b;
+}
+
+void setMotionRail(bool on) {
+  if (!pmu_ok) return;
+  if (on) {
+    pmu.setALDO2Voltage(kRailMv);
+    pmu.enableALDO2();
+    delay(10);  // let the magnetometer and IMU power up
+  } else {
+    pmu.disableALDO2();
+  }
+}
+
+BoardSensors readBoardSensors() {
+  BoardSensors s = {pmu_ok, 0, 0, NAN};
+  if (!pmu_ok) return s;
+  if (pmu.isBatteryConnect()) s.battery_mv = pmu.getBattVoltage();
+  if (pmu.isVbusIn()) s.vbus_mv = pmu.getVbusVoltage();
+  s.pmu_temp_c = pmu.getTemperature();
+  return s;
 }
 
 bool usbPowered() {

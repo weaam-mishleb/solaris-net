@@ -3,6 +3,8 @@
 #include <Wire.h>
 #include <math.h>
 
+#include "solaris/edge/onboard.h"
+
 using solaris::edge::Measurement;
 
 using namespace solaris::proto;
@@ -29,7 +31,7 @@ static void put(Measurement& m, uint8_t id, uint8_t type, float value, bool ok) 
 }
 
 size_t Bme280Sensor::read(Measurement* out, size_t cap) {
-  if (cap < 3) return 0;
+  if (cap < (altitude_ ? 4u : 3u)) return 0;
   bool ok = found_ && bme_.takeForcedMeasurement();
   float t = ok ? bme_.readTemperature() : NAN;        // degC
   float h = ok ? bme_.readHumidity() : NAN;           // %RH
@@ -37,5 +39,7 @@ size_t Bme280Sensor::read(Measurement* out, size_t cap) {
   put(out[0], kIdTemperature, SENSOR_TEMPERATURE, t, ok);
   put(out[1], kIdHumidity, SENSOR_HUMIDITY, h, ok);
   put(out[2], kIdPressure, SENSOR_PRESSURE, p, ok);
-  return 3;
+  if (!altitude_) return 3;
+  put(out[3], kIdAltitude, SENSOR_ALTITUDE, ok ? solaris::edge::baroAltitudeM(p, sea_level_hpa_) : NAN, ok);
+  return 4;
 }

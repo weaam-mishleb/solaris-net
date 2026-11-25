@@ -13,6 +13,13 @@ class Bme280Sensor : public solaris::edge::SensorDriver {
   static const uint8_t kIdTemperature = 1;
   static const uint8_t kIdHumidity = 2;
   static const uint8_t kIdPressure = 3;
+  static const uint8_t kIdAltitude = 4;  // field demo only
+
+  // Field demo: also send the barometric altitude, from this sea-level pressure.
+  void setAltitude(bool on, float sea_level_hpa) {
+    altitude_ = on;
+    sea_level_hpa_ = sea_level_hpa;
+  }
 
   const char* name() const override { return "bme280"; }
   bool begin() override;
@@ -21,4 +28,6 @@ class Bme280Sensor : public solaris::edge::SensorDriver {
  private:
   Adafruit_BME280 bme_;
   bool found_ = false;
+  bool altitude_ = false;
+  float sea_level_hpa_ = 1013.25f;
 };

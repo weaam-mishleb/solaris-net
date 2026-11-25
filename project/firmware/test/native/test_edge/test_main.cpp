@@ -12,6 +12,7 @@ void run_duty_cycle_tests();
 void run_downlink_tests();
 void run_diagnostics_tests();
 void run_location_tags_tests();
+void run_onboard_tests();
 
 int main(int, char**) {
   UNITY_BEGIN();
@@ -23,5 +24,6 @@ int main(int, char**) {
   run_downlink_tests();
   run_diagnostics_tests();
   run_location_tags_tests();
+  run_onboard_tests();
   return UNITY_END();
 }

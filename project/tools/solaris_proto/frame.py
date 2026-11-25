@@ -55,6 +55,13 @@ SENSOR_TYPES = {
     0x04: ("illuminance", "lx", 0, 0.0, 120000.0),
     0x05: ("soil_moisture", "%", -1, 0.0, 100.0),
     0x06: ("voltage", "V", -3, 0.0, 30.0),
+    # Project types: the T-Beam Supreme's on-board sensors (Edge field demo)
+    0x80: ("altitude", "m", -1, -500.0, 9000.0),
+    0x81: ("acceleration", "g", -3, -16.0, 16.0),
+    0x82: ("angular_rate", "deg/s", -1, -2048.0, 2048.0),
+    0x83: ("magnetic_field", "uT", -1, -3000.0, 3000.0),
+    0x84: ("heading", "deg", -1, 0.0, 360.0),
+    0x85: ("tilt", "deg", -1, 0.0, 180.0),
 }
 SENSOR_READ_FAILURE = -(2**31)
 

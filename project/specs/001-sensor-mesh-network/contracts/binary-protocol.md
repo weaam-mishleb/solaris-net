@@ -86,7 +86,17 @@ heard more sends more TAG_REPORTs in the same cycle. `count` 0 is valid (nothing
 | 0x04 | illuminance | lx | 1 | 0 … 120000 |
 | 0x05 | soil_moisture | % | 10⁻¹ | 0 … 100 |
 | 0x06 | voltage | V | 10⁻³ | 0 … 30 |
-| 0x80–0xFE | project/custom | declared in registry file | | |
+| 0x80 | altitude (barometric) | m | 10⁻¹ | −500 … 9000 |
+| 0x81 | acceleration (one axis) | g | 10⁻³ | −16 … 16 |
+| 0x82 | angular_rate (one axis) | deg/s | 10⁻¹ | −2048 … 2048 |
+| 0x83 | magnetic_field (one axis) | µT | 10⁻¹ | −3000 … 3000 |
+| 0x84 | heading (from magnetic north) | deg | 10⁻¹ | 0 … 360 |
+| 0x85 | tilt (from level) | deg | 10⁻¹ | 0 … 180 |
+| 0x86–0xFE | project/custom | added to this table | | |
+
+0x80–0x85 are the T-Beam Supreme's on-board sensors (barometer, QMI8658 IMU, QMC6310
+magnetometer), sent by the Edge field-demo build (`edge/docs/field-demo.md`). An axis has its own
+`sensor_id`; the node's sensor ids are listed there.
 
 New types are additive (MINOR protocol change; gateway publishes unknown types generically).
 
