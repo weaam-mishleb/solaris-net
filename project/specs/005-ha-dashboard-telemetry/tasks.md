@@ -445,6 +445,24 @@ and `validate_examples.py` pass.
 
 ---
 
+## Phase 12a: User Story 11 – Node sensors in HA for Sunday's demo (P1, deadline Sat 2026-11-28)
+
+**Goal**: every on-board sensor of the `edge_demo` build shown in HA and in the Field Console
+(spec US11, FR-082 to FR-087, SC-022). **Independent Test**: quickstart V35–V37.
+
+- [X] T121 [US11] ⛔ contract: branch `contract/mqtt-v0.1-sensors` from `origin/main`, `contracts/` only: §3.6 `sensors` (topic, `readings[]`, registry names/units, `null` = failed read), §1, §2, §4, §5.5, §6, Q7, sign-off; schema def `sensors`; validator (type, unique `sensor_id`, registry units); examples; push and open the PR with the reviewers named (needed by Sat 28). Done: c209571 pushed; PR opened from the compare link by Ron (gh not logged in here), body `docs/pr/contract-sensors-pr-body.md`; 18 valid, 25 invalid examples OK.
+- [X] T122 [P] [US11] `docker/mosquitto/config/acl.proposed`: `publisher` may write `solaris/nodes/+/sensors` (FR-087). Done (plus the header note); the stack runs on it for V35.
+- [X] T123 [US11] Ingestor: `SensorsMessage` in `ingestor/models/telemetry.py`; `SensorReading` and `IngestResult.readings` in `ingestor/storage/base.py`; migration `0004_sensor_readings` (data-model.md §12 `SensorReading.device_id`, `.timestamp`, `.received_at`, `.gw_received_at`, `.seq_num`, `.sensor_id`, `.name`, `.unit`, `.value`); `memory.py`/`postgres.py` save and `sensor_readings(since, until, device_id, latest)`; worker stores one row per reading (FR-082). Done; migration applied on the stack (0003 -> 0004).
+- [X] T124 [US11] `report sensors` (`--device`, `--latest`, CSV) in `ingestor/report.py`; tests on both back ends (`ingestor/tests/test_sensors.py`), skipped while the shared validator lacks `sensors` (FR-083, FR-087). Done: 208 passed in the stack.
+- [X] T125 [US11] HA: `solaris_ingest` takes `solaris/nodes/+/sensors` (contract checks), registers new `<name>_<sensor_id>` keys through one script `solaris_publish_sensor_discovery` with the mapping `&solaris_sensor_classes` and the diagnostic ids (data-model.md §12), adds them to `NodeRecord.readings`; `solaris_remove_node` clears them; `ha/tests` check the mapping and the removal (FR-084). Done: `ha/tests/test_sensors_ha.py`; V35 live.
+- [X] T126 [US11] Field Console: HaSource readings with sparklines (HA history over the last hours, then live state changes), up to 12 tiles ordered by `sensor_id`; no per-type code (FR-085). Done: panel `?v=12`; V37 12 tiles, 11 sparklines.
+- [X] T127 [P] [US11] Simulator: `map_demo.py --sensors` publishes the 20 `edge_demo` readings per node every `--interval` (slow random walks, the tilt failing), validated by the shared contract validator (FR-086). Done.
+- [X] T128 [US11] Validation V35–V37 on the stack with screenshots, `docs/validation/2026-11-27-node-sensors.md`; READMEs (SC-022). Done: PASS with simulated readings; boards pending the Gateway topic (SCRUM-33 c).
+
+**Checkpoint**: V35–V37 pass on the `acl.proposed` broker; the contract PR is open with its reviewers.
+
+---
+
 ## Phase 12: User Story 10 – Full telemetry v0.2 (P3, specification only)
 
 **Goal**: everything the board measures, over LoRa, cellular or satellite (spec US10, FR-077 to
@@ -482,6 +500,7 @@ and contract v0.2 is agreed by its reviewers** (constitution I, FR-081).
   once T050 exists; until then they show "–".
 - **US9 generalized (T084–T090)**: after T078. T084 → T085; T086, T087, T088 in parallel with T085;
   T089 after T086–T088; T090 last. Built early with T074–T083 (Ron, 2026-11-24/25).
+- **US11 (T121–T128, deadline Sat 28)**: T121 (contract) first, T122 and T127 in parallel; T123 → T124; T125 → T126; T128 last.
 - **US10 (T120)**: specification only; waits for contract v0.2 (FR-081).
 - **2026-11-26 inputs (T106–T119)**: B first (T106 → T107 → T108 → T109, T110 in parallel), then the
   US0 leftovers (T111–T115, before the deadline), then C (T116 → T117 → T118 → T119).

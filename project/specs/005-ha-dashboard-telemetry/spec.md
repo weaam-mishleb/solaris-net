@@ -165,6 +165,20 @@ message payload. It does not change how they are measured.
   fetch from Overpass when online and no area file matches (kept in the browser, with "Save area for
   offline"). The field-test profile requests no tile and fetches nothing.
 
+### Session 2026-11-26 (evening, Ron: Sunday's demo)
+
+- Q: How do the nodes' sensor readings reach HA for Sunday's demo (2026-11-29), before contract
+  v0.2? → A: A new v0.1 topic `solaris/nodes/<device_id>/sensors` (contract change on branch
+  `contract/mqtt-v0.1-sensors`, all reviewers, needed by Sat 28): one retained message per
+  SENSOR_DATA frame, `readings: [{sensor_id, name, unit, value}]`, names and units from the binary
+  registry (SCRUM-19 and Edge #36), `null` for a failed read. DEVICE_STATUS, NETWORK_STATUS and
+  ERROR after the demo (SCRUM-33 c).
+- Q: How does HA show them without per-type code? → A: One sensor entity per (node, name,
+  sensor_id), `unique_id` `solaris_<id>_<name>_<sensor_id>`, registered on first sight by the
+  ingest automation; device class and unit from a small mapping of known names; chip voltages and
+  temperatures as diagnostics; the Field Console shows them as sensor tiles with sparklines.
+- Q: Report interval of the demo build? → A: 30 s (`edge_demo`, PR #36); 60 s with 4 nodes.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 0 – Field test: nodes and tags on the map (Priority: P0, deadline Thu 2026-11-26)
@@ -467,6 +481,39 @@ disconnect the laptop from the internet and reload: the page, map and fonts stil
     if they load) and the console names the tool that makes the area file.
 
 ---
+
+### User Story 11 – Node sensors in HA for Sunday's demo (Priority: P1; deadline Sat 2026-11-28)
+
+At Sunday's demo the Edge nodes run the `edge_demo` build, which sends every on-board sensor every
+30 s: BME280 temperature, humidity, pressure and altitude, battery and USB voltage, PMU, processor
+and IMU temperatures, acceleration, rotation and magnetic field per axis, tilt and compass
+heading. The operator opens a node in HA or in the Field Console and sees each value with its
+unit, history and a sparkline; a sensor that failed to read shows "unknown", never a fake number.
+
+**Why this priority**: it is what the demo shows; the contract change it needs must be reviewed by
+Saturday.
+
+**Independent Test**: the simulator publishes `sensors` messages for 3 fake nodes with the 20
+`edge_demo` readings (one of them failing); within one minute each node has 20 sensor entities
+with the right units and classes (5 of them diagnostic), the Field Console shows the tiles with
+sparklines, and the data service stores one row per reading.
+
+**Acceptance Scenarios**:
+
+1. **Given** a valid `sensors` message (contract §3.6) from a node, **Then** HA has one sensor per
+   reading (`unique_id` `solaris_<id>_<name>_<sensor_id>`), named after the reading (e.g.
+   "Temperature 1"), with device class and unit for known names and none otherwise; chip voltages
+   and temperatures (Edge ids 10–13, 27) are diagnostic.
+2. **Given** a reading with `value: null`, **Then** its entity shows unknown and the data service
+   stores a null value (never 0).
+3. **Given** a later message without a reading the node sent before, **Then** that entity keeps
+   its last value and is not removed (contract §3.6).
+4. **Given** a reading type nobody mapped (e.g. `type_86`), **Then** it still gets an entity, with
+   the message's unit and no device class.
+5. **Given** the node is removed (`script.solaris_remove_node`), **Then** its sensor entities go
+   too; its next message registers them again.
+6. **Given** a node's readings, **Then** `python -m ingestor.report sensors --latest` lists the
+   newest value per node and sensor.
 
 ### User Story 10 – Full telemetry v0.2: everything the board measures, over any link (Priority: P3; not for the field test, needs contract v0.2)
 
@@ -848,6 +895,29 @@ reviewers' agreement, constitution I; who exactly is settled in task T067 of fea
   "Save area for offline" (an area file to add to `ha/www/solaris/areas/` with
   `fetch_area.py --reindex`). The field-test profile never fetches.
 
+- **FR-082** (US11): The data service MUST store every reading of a `sensors` message (contract
+  §3.6) as one row (node, `timestamp`, `received_at`, `gw_received_at`, `seq_num`, `sensor_id`,
+  `name`, `unit`, value or null), in the same transaction as the message's record; the message's
+  `seq_num` feeds the node's sequence like any node message; exact re-deliveries are skipped.
+- **FR-083** (US11): `python -m ingestor.report sensors` MUST export readings for a window (filters:
+  node, `--latest` = newest per node and `sensor_id`), as table or CSV.
+- **FR-084** (US11): HA MUST register, on first sight and without per-type code, one sensor entity
+  per (node, `name`, `sensor_id`) reading the node's `sensors` topic: `unique_id`
+  `solaris_<id>_<name>_<sensor_id>`, device class and unit from one mapping of known names
+  (temperature, humidity, pressure, voltage, illuminance, distance for altitude), otherwise the
+  message's unit and no class; diagnostic category for chip voltages and temperatures (one list of
+  `sensor_id`s); `expire_after` as the node's other sensors; `null` → unknown; an absent reading
+  keeps its last value. The registry remembers registered readings, and the remove script clears
+  their configs.
+- **FR-085** (US11): The Field Console MUST show a node's non-diagnostic readings in its device
+  panel as sensor tiles with unit and a sparkline of the recent history (HA's history for the
+  hours before the page opened, then live values).
+- **FR-086** (US11): The simulator MUST be able to publish `sensors` messages with the `edge_demo`
+  readings (names, units, ids of `edge/docs/field-demo.md`, including a failed read), so the chain
+  is tested without boards.
+- **FR-087** (US11): Until the contract change is merged, its `publisher` line is in
+  `acl.proposed` only and the data-service tests for `sensors` skip when the shared validator does
+  not know the type; after the merge the line moves to `acl` (like T073).
 - **FR-077** (US10, contract v0.2): The dashboard MUST show every measurement group of US10 that a
   device sends (GPS details, BME280, PMU, radio stats, device status, errors, IMU/compass) with
   unit and history, keys following the binary list (FR-072) and new codes agreed in v0.2; radio and
@@ -879,6 +949,8 @@ reviewers' agreement, constitution I; who exactly is settled in task T067 of fea
   position and accuracy, BLE signal, path, hops, the frame's `seq_num`, and the receiving time.
   Stored as one row each; HA keeps only the newest per tag (one tracker).
 - **Setting**: an operator-adjustable threshold, duration or interval with a placeholder default.
+- **Sensor reading** (US11): one measurement of one sensor (or axis) of a node at one time:
+  `sensor_id` (node-local), registry `name` and `unit`, scaled value or null (failed read).
 - **Transport** (US10, v0.2): the link a message came over (`lora`, `cellular`, `satellite`; Q10-3).
 - **Telemetry group** (US10, v0.2): a set of measurements sent together at its own rate (GPS
   details, BME280, PMU, radio, status, IMU/compass; Q10-1).
@@ -947,6 +1019,10 @@ reviewers' agreement, constitution I; who exactly is settled in task T067 of fea
   Street Map when OSM refuses them, with the active provider named; with no area file and internet
   the area is fetched live and survives a reload offline; the field-test profile makes no request
   outside the HA host.
+- **SC-022** (US11): With the simulator sending the 20 `edge_demo` readings for 3 nodes every 30 s,
+  each node shows 20 entities within 1 minute (units and classes as FR-084, 5 diagnostic), the
+  failed reading is unknown, the Field Console shows tiles with sparklines, and `report sensors
+  --latest` returns 60 rows; recorded in `docs/validation/` before Sunday's demo.
 - **SC-021** (US10, after contract v0.2): with a simulated device sending every group and switching
   to a second transport, 100 % of values appear with unit and transport within 1 minute, a frame
   sent over two links is stored once, and the per-transport reporting rate matches a hand count.

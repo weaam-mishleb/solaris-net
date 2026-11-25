@@ -218,6 +218,35 @@ latest=False)`; `delivery_counts` counts non-repeat tag sightings as received fo
 " › "). `script.solaris_remove_tag(tag_id)` clears it. The `tg-` kind of §1 is for a tag that
 reports itself as a node; BLE tags heard by nodes are not nodes.
 
+## 12. Sensor readings (User Story 11; contract §3.6, branch `contract/mqtt-v0.1-sensors`)
+
+**Message** `solaris/nodes/<device_id>/sensors`: common fields + `readings: [{sensor_id, name, unit,
+value}]` (contract §3.6; names/units = the binary registry; `value` null = failed read).
+
+**Table `sensor_readings`** (migration `0004_sensor_readings`, append-only like the others):
+
+| Entity.field | Type | Rule |
+|---|---|---|
+| `SensorReading.device_id` | text | the node (contract §2 pattern) |
+| `SensorReading.timestamp`, `.received_at`, `.gw_received_at` | timestamptz | as the message (`gw_received_at` nullable) |
+| `SensorReading.seq_num` | bigint, nullable | the SENSOR_DATA frame's |
+| `SensorReading.sensor_id` | smallint | 0–255, node-local |
+| `SensorReading.name` | text | `^[a-z][a-z0-9_]{0,31}$` |
+| `SensorReading.unit` | text | ≤ 16 chars, may be empty |
+| `SensorReading.value` | double precision, **nullable** | null = failed read; never 0 in its place |
+
+Index `(device_id, sensor_id, timestamp)`. The message itself is also a `telemetry_records` row
+(`msg_type` `sensors`), which carries the replay key and the node's sequence; readings are saved in
+the same transaction (`IngestResult.readings`). Repository: `sensor_readings(since, until,
+device_id=None, latest=False)`; `latest` = newest by `timestamp` per (`device_id`, `sensor_id`).
+
+**HA** (FR-084): registry `NodeRecord.readings` holds the registered keys `<name>_<sensor_id>`;
+discovery object `sensor/<name>_<sensor_id>`. Mapping of known names (package anchor
+`&solaris_sensor_classes`): temperature → temperature °C, humidity → humidity % (from `%RH`),
+pressure → atmospheric_pressure hPa, voltage → voltage V, illuminance → illuminance lx, altitude →
+distance m; others: no class, the message's unit. Diagnostic `sensor_id`s (Edge field-demo table):
+10, 11 (battery, USB voltage), 12, 13, 27 (PMU, processor, IMU temperature).
+
 ## 11. Field Console (User Story 9)
 
 **Area file** `ha/www/solaris/areas/<name>.json` (format of the simulator's `MESH_AREA`; made by

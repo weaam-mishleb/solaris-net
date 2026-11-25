@@ -72,6 +72,10 @@ service.
    (migration 0003); `report delivery` shows LOCATION cycles received ÷ expected
    (`ingestor/analytics/cycles.py`); the official field-test PDR is `tools/kpi/link_report.py`.
    Sensor keys follow the binary list; field-test interval 30 s (`edge_demo`), staleness 75 s.
+11. **Node sensors for Sunday's demo** (US11, 2026-11-26): contract §3.6 on its own branch;
+    ingestor table `sensor_readings` (migration 0004) and `report sensors`; HA generic
+    registration per (node, name, sensor_id) from one mapping; Field Console tiles with sparklines
+    from HA history; simulator `map_demo.py --sensors`.
 10. **OSM online, OSM data offline** (R19): Map = OSM tiles with Esri World Street Map fallback;
     live Overpass area fetch in the browser (`console/osm-area.js`, IndexedDB `console/area-store.js`).
    - The unchanged simulator is a second panel, "Network design (simulated)".
@@ -143,6 +147,7 @@ layer).
 | VII. Simplicity | Two additions: the dashboard generator and the `data-kpi` process. Justified in Complexity Tracking. Every new top-level item has a README section. | PASS (justified) |
 | VIII. Measurable Outcomes | KPIs: Packet Delivery Ratio and mesh latency, shown live and identical to the reports (SC-002, V8). | PASS |
 | US9 Field Console | I: no new topic or field. III: one simulator copy (mounted), labels from the one translation table, offline rule from the registry, report intervals from the DeviceKind table (copied into the catalog by the generator). IV: everything under `ha/`, `simulator/`, `docs/`. V: Leaflet 1.9.4 and fonts 5.3.0 exact, with checksums (stored byte-exact, `-text`). VII: no per-node config; no site or demo name in code (test); the panel, the data-source split, the catalog and the scenario files are justified in Complexity Tracking. VIII: validation with screenshots (SC-013, SC-016). | PASS (justified) |
+| US11 Node sensors | I: the new topic `solaris/nodes/<id>/sensors` is contract §3.6 on its own branch `contract/mqtt-v0.1-sensors` with all reviewers named (Yair, Weaam, Oshri); 005 does not commit `contracts/`, its `sensors` tests skip until the merge, the ACL line is in `acl.proposed` only (FR-087). III: names and units from the one binary registry (contract), HA classes from one mapping, diagnostic ids from one list. IV: `ingestor/`, `ha/`, `simulator/`, `docker/` (dev ACL), `docs/`. VII: no per-type or per-node code; one generic discovery script beside the existing one (same pattern); the `sensor_readings` table is justified in Complexity Tracking. VIII: validation with screenshots (SC-022). | PASS (justified) |
 
 **Post-design re-check (after Phase 1)**: still PASS. The design adds no topic outside the
 proposals, and every derived file has one source.
@@ -274,5 +279,6 @@ through the separate reviewed PR.
 | Live area fetch in the browser (`console/osm-area.js`) and its IndexedDB store (`console/area-store.js`) | FR-076: online with no area file, the operator still gets the site's fields; the fetched area survives a reload offline and can be saved as a file | Server-side fetch through HA needs a backend change; fetching on every load fails offline; only tiles gives no field shapes offline |
 | `ingestor/analytics/cycles.py` and migration `0003_seq_gap_audit` | FR-070, FR-071: after #29 the report needs a measure HQ can give (cycles by node timestamp) and a new INFO audit type the CHECK must allow | Keeping the seq-gap ratio is wrong after #29; reusing `sequence_gap` (a WARNING named as a loss) would keep the wrong meaning |
 | Field-test report interval 30 s (`edge_demo`, PR #36; 60 s with 4 nodes) as a **profile override** (`console/profiles/field-test.json` `report_interval_s`, `ingestor/config.py` `LOCATION_INTERVAL_S` default, HA interval helper set to 1 min by the checklist), not a new DeviceKind | FR-073 (Oshri, SCRUM-21: field-test nodes report every 60 s); FR-062 keeps the DeviceKind table as the one source of the kinds' intervals, and the field test is a run setting, not a kind | A `field-test` DeviceKind would need its own id prefix on the real nodes (not decided) and would change their HA area and views; one more interval row per kind would change production defaults for a two-day test |
+| Table `sensor_readings` (migration 0004) beside `telemetry_records` | FR-082: one row per reading with a typed, nullable value, queryable per node and sensor; a message has up to 64 readings | Readings in `extra_data` JSON of the message row: no typed column, no index per sensor, `--latest` per sensor would scan JSON |
 | Separate `data-kpi` process | FR-009: its own broker identity with write access to one topic; ingest path unchanged | A worker thread would mix two broker identities in one process. Writing as `observer` breaks its read-only rule. |
 | Condition sweep in HA (minute loop) | Per-device duration alerts without per-device YAML | Per-entity triggers need per-node YAML (VII). Template binary sensors with `delay_on` need one per device. |
