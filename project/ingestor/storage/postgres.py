@@ -24,6 +24,8 @@ from ingestor.storage.base import (
     Severity,
     StorageError,
     StorageUnavailable,
+    TagReplayKey,
+    TagSighting,
     TelemetryRepository,
     TelemetryRow,
     delivery_ratio,
@@ -84,7 +86,27 @@ node_state = sa.Table(
     sa.Column("updated_at", TZ, nullable=False),
 )
 
+tag_sightings = sa.Table(
+    "tag_sightings", metadata,
+    sa.Column("id", sa.BigInteger, primary_key=True),
+    sa.Column("tag_id", sa.Text, nullable=False),
+    sa.Column("timestamp", TZ, nullable=False),
+    sa.Column("received_at", TZ, nullable=False),
+    sa.Column("gw_received_at", TZ),
+    sa.Column("heard_by", sa.Text, nullable=False),
+    sa.Column("lat", sa.Double, nullable=False),
+    sa.Column("lon", sa.Double, nullable=False),
+    sa.Column("accuracy_m", sa.Double, nullable=False),
+    sa.Column("rssi", sa.Integer, nullable=False),
+    sa.Column("hops", sa.Integer),
+    sa.Column("via", JSONB, nullable=False),
+    sa.Column("seq_num", sa.BigInteger, nullable=False),
+    sa.Column("frame_repeat", sa.Boolean, nullable=False),
+    sa.Column("extra_data", JSONB, nullable=False),
+)
+
 RECORD_COLUMNS = [c.name for c in telemetry_records.columns if c.name != "id"]
+TAG_COLUMNS = [c.name for c in tag_sightings.columns if c.name != "id"]
 STATE_COLUMNS = [c.name for c in node_state.columns]
 DUPLICATE_MARKER = {"_ingest": {"duplicate": True}}
 METRIC_COLUMNS = {"voltage": telemetry_records.c.voltage, "latency": telemetry_records.c.latency_sec}
@@ -114,6 +136,15 @@ def _row_to_record(m) -> TelemetryRow:
         timestamp_source=m["timestamp_source"], seq_num=m["seq_num"], latency_sec=m["latency_sec"],
         location_age_sec=m["location_age_sec"], voltage=m["voltage"], percentage=m["percentage"],
         lat=m["lat"], lon=m["lon"], extra_data=m["extra_data"] or {})
+
+
+def _row_to_tag(m) -> TagSighting:
+    return TagSighting(
+        tag_id=m["tag_id"], timestamp=_utc(m["timestamp"]), received_at=_utc(m["received_at"]),
+        heard_by=m["heard_by"], lat=m["lat"], lon=m["lon"], accuracy_m=m["accuracy_m"], rssi=m["rssi"],
+        via=tuple(m["via"] or ()), seq_num=m["seq_num"], hops=m["hops"],
+        gw_received_at=_utc(m["gw_received_at"]), frame_repeat=m["frame_repeat"],
+        extra_data=m["extra_data"] or {})
 
 
 def _row_to_audit(m) -> AuditEntry:
@@ -165,6 +196,10 @@ class PostgresTelemetryRepository(TelemetryRepository):
         if rec is not None:
             for name in ("timestamp", "received_at", "gw_received_at"):
                 _aware(getattr(rec, name), name)
+        tag = result.tag
+        if tag is not None:
+            for name in ("timestamp", "received_at", "gw_received_at"):
+                _aware(getattr(tag, name), name)
         if result.state is not None:
             for name in ("updated_at", "first_seen", "last_seq_at"):
                 _aware(getattr(result.state, name), name)
@@ -202,6 +237,10 @@ class PostgresTelemetryRepository(TelemetryRepository):
             if rec is not None:
                 values = {c: getattr(rec, c) for c in RECORD_COLUMNS}
                 conn.execute(pg_insert(telemetry_records).values(values).on_conflict_do_nothing())
+            if tag is not None:
+                values = {c: getattr(tag, c) for c in TAG_COLUMNS}
+                values["via"] = list(tag.via)
+                conn.execute(pg_insert(tag_sightings).values(values).on_conflict_do_nothing())
             if result.state is not None:
                 values = {c: getattr(result.state, c) for c in STATE_COLUMNS}
                 stmt = pg_insert(node_state).values(values)
@@ -219,6 +258,28 @@ class PostgresTelemetryRepository(TelemetryRepository):
             t.c.device_id == key.device_id, t.c.msg_type == key.msg_type,
             t.c.timestamp == key.timestamp, seq_cond).limit(1)
         return self._run(lambda c: c.execute(q).first() is not None)
+
+    def is_tag_replay(self, key: TagReplayKey) -> bool:
+        t = tag_sightings
+        q = sa.select(sa.literal(1)).where(
+            t.c.tag_id == key.tag_id, t.c.heard_by == key.heard_by, t.c.timestamp == key.timestamp,
+            t.c.seq_num == key.seq_num).limit(1)
+        return self._run(lambda c: c.execute(q).first() is not None)
+
+    def tag_sightings(self, since=None, until=None, tag_id=None, heard_by=None, latest=False) -> list[TagSighting]:
+        t = tag_sightings
+        q = sa.select(t)
+        if tag_id is not None:
+            q = q.where(t.c.tag_id == tag_id)
+        if heard_by is not None:
+            q = q.where(t.c.heard_by == heard_by)
+        q = _window(q, t.c.received_at, since, until)
+        if latest:
+            q = (q.distinct(t.c.tag_id)
+                 .order_by(t.c.tag_id, t.c.timestamp.desc(), t.c.received_at.desc(), t.c.id.desc()))
+        else:
+            q = q.order_by(t.c.received_at, t.c.id)
+        return [_row_to_tag(m) for m in self._run(lambda c: c.execute(q).mappings().all())]
 
     def get_node_state(self, device_id: str) -> NodeState | None:
         q = sa.select(node_state).where(node_state.c.device_id == device_id)
@@ -281,17 +342,25 @@ class PostgresTelemetryRepository(TelemetryRepository):
             sa.func.count().filter(t.c.seq_num.is_(None)).label("uncountable"),
         ).group_by(t.c.device_id)
         mq = sa.select(m.c.device_id, sa.func.sum(m.c.missing_count).label("missing")).group_by(m.c.device_id)
+        g = tag_sightings  # one TAG_REPORT frame counts once for the node that heard it
+        tq = (sa.select(g.c.heard_by, sa.func.count().label("received"))
+              .where(sa.not_(g.c.frame_repeat)).group_by(g.c.heard_by))
         if device_id is not None:
             rq = rq.where(t.c.device_id == device_id)
             mq = mq.where(m.c.device_id == device_id)
+            tq = tq.where(g.c.heard_by == device_id)
         rq = _window(rq, t.c.received_at, since, until)
         mq = _window(mq, m.c.detected_at, since, until)
+        tq = _window(tq, g.c.received_at, since, until)
 
         def run(conn):
-            return conn.execute(rq).all(), conn.execute(mq).all()
+            return conn.execute(rq).all(), conn.execute(mq).all(), conn.execute(tq).all()
 
-        rec_rows, miss_rows = self._run(run)
+        rec_rows, miss_rows, tag_rows = self._run(run)
         received = {r.device_id: (r.received, r.uncountable) for r in rec_rows}
+        for r in tag_rows:
+            rcv, unc = received.get(r.heard_by, (0, 0))
+            received[r.heard_by] = (rcv + r.received, unc)
         missing = {r.device_id: int(r.missing) for r in miss_rows}
         out = []
         for d in sorted(set(received) | set(missing)):

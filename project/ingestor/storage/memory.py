@@ -24,6 +24,8 @@ from ingestor.storage.base import (
     ReplayKey,
     Severity,
     StorageError,
+    TagReplayKey,
+    TagSighting,
     TelemetryRepository,
     TelemetryRow,
     delivery_ratio,
@@ -31,6 +33,7 @@ from ingestor.storage.base import (
 
 SEQ_MAX = 2**32 - 1
 MSG_TYPE_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
+TAG_ID_RE = re.compile(r"^[0-9a-f]{8}$")
 TIME_SOURCES = (None, "node", "gateway")
 ONLINE_STATES = (None, "online", "offline", "removed")
 
@@ -67,6 +70,20 @@ def _check_record(r: TelemetryRow) -> None:
         raise StorageError("extra_data must be a dict")
 
 
+def _check_tag(t: TagSighting) -> None:
+    if not TAG_ID_RE.match(t.tag_id or ""):
+        raise StorageError(f"bad tag_id {t.tag_id!r}")
+    _seq_ok(t.seq_num, "seq_num")
+    if t.seq_num is None:
+        raise StorageError("tag seq_num is required")
+    for name in ("timestamp", "received_at", "gw_received_at"):
+        _aware(getattr(t, name), name)
+    if not t.via or not all(isinstance(v, str) for v in t.via):
+        raise StorageError("via must be a non-empty list of strings")
+    if not isinstance(t.extra_data, dict):
+        raise StorageError("extra_data must be a dict")
+
+
 def _check_state(s: NodeState) -> None:
     _seq_ok(s.last_seq, "last_seq")
     if s.last_time_source not in TIME_SOURCES:
@@ -99,12 +116,16 @@ class InMemoryTelemetryRepository(TelemetryRepository):
         self._audits: list[AuditEntry] = []
         self._missing: list[MissingDataEvent] = []
         self._states: dict[str, NodeState] = {}
+        self._tags: list[TagSighting] = []
+        self._tag_keys: set[TagReplayKey] = set()
 
     # --- write ---------------------------------------------------------------------------------
     def save(self, result: IngestResult) -> None:
         # Validate everything first, then apply: a failed save stores nothing (rule 1).
         if result.record is not None:
             _check_record(result.record)
+        if result.tag is not None:
+            _check_tag(result.tag)
         if result.state is not None:
             _check_state(result.state)
         for a in result.audits:
@@ -135,6 +156,11 @@ class InMemoryTelemetryRepository(TelemetryRepository):
                 if rec.replay_key not in self._keys:
                     self._keys.add(rec.replay_key)
                     self._records.append(replace(rec, extra_data=copy.deepcopy(rec.extra_data)))
+            if result.tag is not None:
+                tag = _utc(result.tag, "timestamp", "received_at", "gw_received_at")
+                if tag.replay_key not in self._tag_keys:
+                    self._tag_keys.add(tag.replay_key)
+                    self._tags.append(replace(tag, via=tuple(tag.via), extra_data=copy.deepcopy(tag.extra_data)))
             if result.state is not None:
                 self._states[result.state.device_id] = _utc(result.state, "updated_at", "first_seen",
                                                             "last_seq_at")
@@ -143,6 +169,25 @@ class InMemoryTelemetryRepository(TelemetryRepository):
     def is_replay(self, key: ReplayKey) -> bool:
         with self._lock:
             return key in self._keys
+
+    def is_tag_replay(self, key: TagReplayKey) -> bool:
+        with self._lock:
+            return key in self._tag_keys
+
+    def tag_sightings(self, since=None, until=None, tag_id=None, heard_by=None, latest=False) -> list[TagSighting]:
+        with self._lock:
+            rows = [copy.deepcopy(t) for t in self._tags
+                    if (tag_id is None or t.tag_id == tag_id) and (heard_by is None or t.heard_by == heard_by)
+                    and _in(since, until, t.received_at)]
+        rows.sort(key=lambda t: t.received_at)
+        if not latest:
+            return rows
+        newest: dict[str, TagSighting] = {}
+        for t in rows:
+            cur = newest.get(t.tag_id)
+            if cur is None or (t.timestamp, t.received_at) >= (cur.timestamp, cur.received_at):
+                newest[t.tag_id] = t
+        return [newest[k] for k in sorted(newest)]
 
     def get_node_state(self, device_id: str) -> NodeState | None:
         with self._lock:
@@ -195,6 +240,10 @@ class InMemoryTelemetryRepository(TelemetryRepository):
                     uncountable[r.device_id] = uncountable.get(r.device_id, 0) + 1
                 elif not r.is_duplicate:
                     received[r.device_id] = received.get(r.device_id, 0) + 1
+            for t in self._tags:  # one TAG_REPORT frame counts once for the node that heard it
+                if (device_id is None or t.heard_by == device_id) and _in(since, until, t.received_at) \
+                        and not t.frame_repeat:
+                    received[t.heard_by] = received.get(t.heard_by, 0) + 1
             for m in self._missing:
                 if (device_id is None or m.device_id == device_id) and _in(since, until, m.detected_at):
                     missing[m.device_id] = missing.get(m.device_id, 0) + m.missing_count

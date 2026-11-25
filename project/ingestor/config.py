@@ -26,6 +26,7 @@ PAYLOAD_EXCERPT_CHARS = 200
 # --- MQTT (research R12) --------------------------------------------------------------------------
 MQTT_CLIENT_ID = "solaris-ingestor"
 TELEMETRY_SUBSCRIPTION = "solaris/nodes/+/+"
+TAG_SUBSCRIPTION = "solaris/tags/+/location"    # contract v0.1 section 3.5 (field test)
 ONLINE_SUBSCRIPTION = "solaris/ha/nodes/+/online"
 
 

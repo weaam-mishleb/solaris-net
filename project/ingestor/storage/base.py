@@ -1,7 +1,8 @@
 """Storage boundary: the abstract ``TelemetryRepository`` and the dataclasses that cross it.
 
 Contract: specs/003-data-management-service/contracts/repository.md. Field definitions:
-data-model.md sections 3-7. Nothing here imports a storage library (spec FR-026).
+data-model.md sections 3-7; tag sightings: specs/005-ha-dashboard-telemetry/data-model.md section 10.
+Nothing here imports a storage library (spec FR-026).
 """
 
 from __future__ import annotations
@@ -83,6 +84,43 @@ class TelemetryRow:
 
 
 @dataclass(frozen=True)
+class TagSighting:
+    """One tag message (contract section 3.5), stored as one row of ``tag_sightings``."""
+
+    tag_id: str
+    timestamp: datetime
+    received_at: datetime
+    heard_by: str
+    lat: float
+    lon: float
+    accuracy_m: float
+    rssi: int
+    via: tuple[str, ...]
+    seq_num: int
+    hops: int | None = None
+    gw_received_at: datetime | None = None
+    frame_repeat: bool = False
+    """True when the frame's seq_num was already counted for ``heard_by`` (another tag of it)."""
+    extra_data: dict = field(default_factory=dict)
+
+    @property
+    def replay_key(self) -> "TagReplayKey":
+        return TagReplayKey(self.tag_id, self.heard_by, self.timestamp, self.seq_num)
+
+    @property
+    def path(self) -> str:
+        return " › ".join(self.via)
+
+
+@dataclass(frozen=True)
+class TagReplayKey:
+    tag_id: str
+    heard_by: str
+    timestamp: datetime
+    seq_num: int
+
+
+@dataclass(frozen=True)
 class AuditEntry:
     event_type: AuditEvent
     device_id: str | None
@@ -132,6 +170,8 @@ class IngestResult:
     audits: list[AuditEntry] = field(default_factory=list)
     missing: MissingDataEvent | None = None
     state: NodeState | None = None
+    tag: TagSighting | None = None
+    """A tag message (skipped if its replay key exists). ``record`` and ``tag`` are never both set."""
 
 
 @dataclass(frozen=True)
@@ -169,6 +209,16 @@ class TelemetryRepository(ABC):
     def is_replay(self, key: ReplayKey) -> bool: ...
 
     @abstractmethod
+    def is_tag_replay(self, key: TagReplayKey) -> bool: ...
+
+    @abstractmethod
+    def tag_sightings(self, since: datetime | None = None, until: datetime | None = None,
+                      tag_id: str | None = None, heard_by: str | None = None,
+                      latest: bool = False) -> list[TagSighting]:
+        """Window ``[since, until)`` on ``received_at``, ordered by ``received_at``. ``latest``: only
+        the newest sighting (by ``timestamp``, then ``received_at``) of each tag, ordered by tag."""
+
+    @abstractmethod
     def get_node_state(self, device_id: str) -> NodeState | None: ...
 
     @abstractmethod
@@ -195,7 +245,9 @@ class TelemetryRepository(ABC):
 
     @abstractmethod
     def delivery_counts(self, since: datetime, until: datetime,
-                        device_id: str | None = None) -> list[DeliveryCounts]: ...
+                        device_id: str | None = None) -> list[DeliveryCounts]:
+        """Per node. ``received`` also counts the node's tag sightings that are not
+        ``frame_repeat``, so each TAG_REPORT frame counts once for its ``heard_by``."""
 
     @abstractmethod
     def latency_values(self, since: datetime, until: datetime,

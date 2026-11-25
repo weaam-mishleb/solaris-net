@@ -3,7 +3,8 @@
 Run inside the stack:
     docker compose -f docker/docker-compose.yml exec data-ingestor python -m ingestor.report <command> ...
 
-Commands: delivery (Packet Delivery Ratio), latency (p50/p95), stats (rolling window), audit.
+Commands: delivery (Packet Delivery Ratio), latency (p50/p95), stats (rolling window), audit,
+tags (tag sightings for the field-test KPIs, spec 005 FR-045).
 Exit codes: 0 success, 2 bad arguments, 3 database unreachable.
 """
 
@@ -62,6 +63,10 @@ def build_parser() -> _Parser:
     p = sub.add_parser("audit", help="audit trail entries")
     common(p)
     p.add_argument("--type", dest="event_type", choices=[e.value for e in AuditEvent])
+    p = sub.add_parser("tags", help="tag sightings (every message, or --latest per tag)")
+    common(p)
+    p.add_argument("--tag", default=None, help="one tag_id (8 hex digits)")
+    p.add_argument("--latest", action="store_true", help="only the newest sighting of each tag")
     return ap
 
 
@@ -127,7 +132,21 @@ def cmd_audit(repo: TelemetryRepository, a) -> str:
                   numeric_from=99)
 
 
-COMMANDS = {"delivery": cmd_delivery, "latency": cmd_latency, "stats": cmd_stats, "audit": cmd_audit}
+TAG_HEADER = ["received_at", "timestamp", "tag_id", "heard_by", "lat", "lon", "accuracy_m", "rssi", "hops",
+              "path", "seq_num", "gw_received_at", "frame_repeat"]
+
+
+def cmd_tags(repo: TelemetryRepository, a) -> str:
+    """Tag detection and placement KPIs (spec 004): --device filters on the hearing node."""
+    rows = [[iso(t.received_at), iso(t.timestamp), t.tag_id, t.heard_by, t.lat, t.lon, t.accuracy_m, t.rssi,
+             t.hops, t.path, t.seq_num, iso(t.gw_received_at) if t.gw_received_at else None,
+             "true" if t.frame_repeat else "false"]
+            for t in repo.tag_sightings(a.since, a.until, tag_id=a.tag, heard_by=a.device, latest=a.latest)]
+    return render(TAG_HEADER, rows, a.format, numeric_from=99)
+
+
+COMMANDS = {"delivery": cmd_delivery, "latency": cmd_latency, "stats": cmd_stats, "audit": cmd_audit,
+            "tags": cmd_tags}
 
 
 def main(argv: list[str] | None = None, repo: TelemetryRepository | None = None) -> int:

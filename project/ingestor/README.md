@@ -49,6 +49,14 @@ Dependencies point one way: `worker → models, analytics, storage.base`;
 Home Assistant's `solaris/ha/nodes/<id>/online` state gives `node_online`, `node_offline` or
 `node_removed`, only when it changes. Restarts are therefore silent.
 
+**Tag messages** (`solaris/tags/<tag_id>/location`, contract §3.5, specs/005 US0) are validated
+the same way and stored one row each in `tag_sightings` (migration `0002_tag_sightings`); only an
+exact re-delivery (same tag, node, timestamp, `seq_num`) is skipped. Their `seq_num` is the
+TAG_REPORT frame's and counts for the node in `heard_by`: the first tag of a frame advances the
+node's sequence (gaps and resets as above), the other tags of that frame are stored with
+`frame_repeat = true`, raise no audit and are not counted again, so the node's delivery ratio
+counts each frame once.
+
 ## Run
 
 It starts with the stack (from `project/`):
@@ -82,7 +90,11 @@ $R delivery --since 2026-11-23T10:00Z [--until …] [--device sim-01] [--format 
 $R latency  --since 2026-11-23T10:00Z            # needs contract v0.2 data
 $R stats    --device sim-01                      # the live window: mean, min, max, std, latest
 $R audit    --since 2026-11-23T10:00Z [--type sequence_gap]
+$R tags     --since 2026-11-27T08:00Z [--tag 0000a1b2] [--device sm-1] [--latest] [--format csv]
 ```
+
+`tags` lists tag sightings (field test, contract §3.5): every stored message, or with `--latest`
+the newest per tag, which gives the tag detection and placement KPIs of spec 004.
 
 Times are ISO-8601, UTC when no offset is given. Exit codes: 0 ok, 2 bad arguments,
 3 database unreachable. Full description: `../specs/003-data-management-service/contracts/cli.md`.

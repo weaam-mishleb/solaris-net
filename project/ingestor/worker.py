@@ -39,6 +39,8 @@ from ingestor.storage.base import (
     Severity,
     StorageError,
     StorageUnavailable,
+    TagReplayKey,
+    TagSighting,
     TelemetryRepository,
     TelemetryRow,
 )
@@ -47,7 +49,13 @@ from ingestor.storage.base import (
 CONTRACTS_DIR = Path(__file__).resolve().parent.parent / "contracts"
 if str(CONTRACTS_DIR) not in sys.path:
     sys.path.insert(0, str(CONTRACTS_DIR))
-from validate_examples import RESERVED_TOPIC_RES, TOPIC_RE, load_schema, validate_message  # noqa: E402
+from validate_examples import (  # noqa: E402
+    RESERVED_TOPIC_RES,
+    TAG_TOPIC_RE,
+    TOPIC_RE,
+    load_schema,
+    validate_message,
+)
 
 log = logging.getLogger("ingestor")
 
@@ -134,6 +142,8 @@ class Handler:
         if any(r.match(topic) for r in RESERVED_TOPIC_RES):
             log.debug("ignoring reserved topic %s", topic)
             return None
+        if TAG_TOPIC_RE.match(topic):
+            return self.handle_tag(topic, body, received_at)
         return self.handle_message(topic, body, received_at)
 
     # --- node telemetry ---------------------------------------------------------------------------
@@ -175,23 +185,9 @@ class Handler:
                                      {"seq_num": msg.seq_num}))
         state = replace(state, last_time_source=source)
 
-        missing = None
-        seq = classify_seq(state.last_seq, msg.seq_num)
-        if seq.kind == "gap":
-            missing = MissingDataEvent(msg.device_id, received_at, seq.expected, seq.received, seq.missing)
-            audits.append(AuditEntry(AuditEvent.SEQUENCE_GAP, msg.device_id, received_at, Severity.WARNING, {
-                "expected_seq": seq.expected, "received_seq": seq.received, "missing_count": seq.missing,
-                "epoch": epoch_of(seq.received)}))
-        elif seq.kind == "reset":
-            severity = Severity.WARNING if seq.reason == "forward_jump" else Severity.INFO
-            audits.append(AuditEntry(AuditEvent.SEQUENCE_RESET, msg.device_id, received_at, severity, {
-                "previous_seq": state.last_seq, "received_seq": msg.seq_num, "reason": seq.reason,
-                **({"previous_epoch": seq.previous_epoch, "new_epoch": seq.new_epoch}
-                   if seq.reason == "reboot" else {})}))
-        elif seq.kind == "duplicate":
+        seq, state, missing = self._sequence(msg.device_id, state, msg.seq_num, received_at, audits)
+        if seq.kind == "duplicate":
             extra[INGEST_MARKER] = {"duplicate": True}
-        if seq.kind in ("baseline", "next", "gap", "reset"):
-            state = replace(state, last_seq=seq.last, last_seq_at=received_at)
 
         record = TelemetryRow(
             device_id=msg.device_id, msg_type=msg.type, timestamp=msg.timestamp, received_at=received_at,
@@ -215,9 +211,85 @@ class Handler:
             self.windows.append(msg.device_id, metric, value)
         return result
 
+    def _sequence(self, device_id: str, state: NodeState, seq_num: int | None, received_at: datetime,
+                  audits: list[AuditEntry]) -> tuple[SeqResult, NodeState, MissingDataEvent | None]:
+        """Classify ``seq_num`` against the node's last one (research R7) and add the audits.
+
+        Shared by node messages and tag messages (the TAG_REPORT frame's seq_num, counted for the
+        node that heard the tags; spec 005 FR-044).
+        """
+        missing = None
+        seq = classify_seq(state.last_seq, seq_num)
+        if seq.kind == "gap":
+            missing = MissingDataEvent(device_id, received_at, seq.expected, seq.received, seq.missing)
+            audits.append(AuditEntry(AuditEvent.SEQUENCE_GAP, device_id, received_at, Severity.WARNING, {
+                "expected_seq": seq.expected, "received_seq": seq.received, "missing_count": seq.missing,
+                "epoch": epoch_of(seq.received)}))
+        elif seq.kind == "reset":
+            severity = Severity.WARNING if seq.reason == "forward_jump" else Severity.INFO
+            audits.append(AuditEntry(AuditEvent.SEQUENCE_RESET, device_id, received_at, severity, {
+                "previous_seq": state.last_seq, "received_seq": seq_num, "reason": seq.reason,
+                **({"previous_epoch": seq.previous_epoch, "new_epoch": seq.new_epoch}
+                   if seq.reason == "reboot" else {})}))
+        if seq.kind in ("baseline", "next", "gap", "reset"):
+            state = replace(state, last_seq=seq.last, last_seq_at=received_at)
+        return seq, state, missing
+
+    # --- tag sightings (contract v0.1 section 3.5, spec 005 US0) ---------------------------------
+    def handle_tag(self, topic: str, body: bytes, received_at: datetime) -> IngestResult | None:
+        """Store every valid tag message; feed its frame's seq_num into the hearing node's sequence.
+
+        Repeats of one frame's seq_num (one message per tag of a TAG_REPORT frame) classify as
+        ``duplicate``: stored with ``frame_repeat``, no audit, not counted again for delivery.
+        """
+        if not body:
+            log.debug("retained tag message cleared: %s", topic)
+            return None
+        try:
+            payload = _decode(body)
+            errors = validate_message(topic, payload, retain=True, root=self.schema)
+            if errors:
+                raise Rejected(errors)
+        except Rejected as exc:
+            return self._reject(topic, body, received_at, exc.errors)
+
+        known = {"tag_id", "type", "timestamp", "lat", "lon", "accuracy_m", "heard_by", "rssi", "via",
+                 "seq_num", "hops", "gw_received_at"}
+        sighting = TagSighting(
+            tag_id=payload["tag_id"], timestamp=_utc_time(payload["timestamp"]), received_at=received_at,
+            heard_by=payload["heard_by"], lat=float(payload["lat"]), lon=float(payload["lon"]),
+            accuracy_m=float(payload["accuracy_m"]), rssi=int(payload["rssi"]), via=tuple(payload["via"]),
+            seq_num=int(payload["seq_num"]), hops=payload.get("hops"),
+            gw_received_at=_utc_time(payload["gw_received_at"]) if payload.get("gw_received_at") else None,
+            extra_data={k: v for k, v in payload.items() if k not in known})
+        if self.repo.is_tag_replay(TagReplayKey(sighting.tag_id, sighting.heard_by, sighting.timestamp,
+                                                sighting.seq_num)):
+            log.debug("tag replay dropped: %s seq=%s", topic, sighting.seq_num)
+            return None
+
+        node = sighting.heard_by
+        state = self.repo.get_node_state(node) or NodeState(node, updated_at=received_at)
+        audits: list[AuditEntry] = []
+        if state.first_seen is None:
+            audits.append(AuditEntry(AuditEvent.NODE_ONBOARDED, node, received_at, Severity.INFO,
+                                     {"msg_type": "tag_location", "seq_num": sighting.seq_num}))
+            state = replace(state, first_seen=received_at)
+        seq, state, missing = self._sequence(node, state, sighting.seq_num, received_at, audits)
+        sighting = replace(sighting, frame_repeat=seq.kind == "duplicate")
+        result = IngestResult(tag=sighting, audits=audits, missing=missing,
+                              state=replace(state, updated_at=received_at))
+        self.repo.save(result)
+        return result
+
     def _reject(self, topic, body, received_at, errors) -> IngestResult:
         m = TOPIC_RE.match(topic) or ONLINE_TOPIC_RE.match(topic)
         device_id = m.group("device_id") if m else None
+        if m is None and TAG_TOPIC_RE.match(topic):  # tags are not nodes: name the hearing node if known
+            try:
+                heard_by = json.loads(body.decode("utf-8")).get("heard_by")
+                device_id = heard_by if isinstance(heard_by, str) and len(heard_by) <= 32 else None
+            except (UnicodeDecodeError, json.JSONDecodeError, AttributeError):
+                device_id = None
         details = {
             "topic": topic,
             "errors": [{"field": f, "message": msg} for f, msg in errors],
@@ -264,6 +336,11 @@ def _decode(body: bytes):
     if not isinstance(payload, dict):
         raise Rejected([("(root)", "payload must be a JSON object")])
     return payload
+
+
+def _utc_time(text: str) -> datetime:
+    """Contract timestamp (already validated) -> aware UTC datetime."""
+    return datetime.fromisoformat(text.replace("Z", "+00:00")).astimezone(timezone.utc)
 
 
 def _parse(payload: dict) -> TelemetryBase:
@@ -406,7 +483,8 @@ def main() -> int:
         if reason_code.is_failure:
             log.error("broker refused connection: %s", reason_code)
             return
-        c.subscribe([(config.TELEMETRY_SUBSCRIPTION, 1), (config.ONLINE_SUBSCRIPTION, 1)])
+        c.subscribe([(config.TELEMETRY_SUBSCRIPTION, 1), (config.TAG_SUBSCRIPTION, 1),
+                     (config.ONLINE_SUBSCRIPTION, 1)])
         worker.mqtt_connected.set()
         log.info("connected to %s:%d as %s", settings.mqtt_host, settings.mqtt_port, settings.mqtt_user)
 
