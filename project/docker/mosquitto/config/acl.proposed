@@ -1,6 +1,7 @@
 # Solaris Net - DEV-ONLY broker ACL: `acl` plus topics proposed to the MQTT contract reviewers but
 # not merged yet. Select with MOSQUITTO_ACL=acl.proposed in docker/.env; never the default.
-# Proposed now: the network KPI topic `solaris/data/network/stats` (specs/005
+# Proposed now: node sensor readings `solaris/nodes/+/sensors` (contract section 3.6, branch
+# contract/mqtt-v0.1-sensors) and the network KPI topic `solaris/data/network/stats` (specs/005
 # contracts/kpi-topic.md): user `datapublisher` and `homeassistant` read on solaris/data/#. (The tag
 # topic, section 3.5, was merged with #24 and is in `acl`.) When a proposal is merged, its lines move to `acl`.
 #
@@ -13,6 +14,7 @@ user publisher
 topic write solaris/nodes/+/battery
 topic write solaris/nodes/+/heartbeat
 topic write solaris/nodes/+/location
+topic write solaris/nodes/+/sensors
 topic write solaris/tags/+/location
 
 # Home Assistant: reads node traffic, owns discovery and solaris/ha/#.

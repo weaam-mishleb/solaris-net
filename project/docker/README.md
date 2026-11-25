@@ -137,7 +137,8 @@ PostgreSQL is published on `127.0.0.1` only, never on the LAN.
 The ACL is `mosquitto/config/acl`, which is committed and contains no secrets.
 `MOSQUITTO_ACL` in `docker/.env` picks the file (default `acl`). `acl.proposed` is a dev-only
 copy that also allows topics proposed to the MQTT contract reviewers but not merged yet (now:
-none; the tag topic `solaris/tags/+/location`, contract §3.5, is in `acl` since #24). Use it only to test such a proposal, then set
+`publisher` may write `solaris/nodes/+/sensors`, contract §3.6, branch `contract/mqtt-v0.1-sensors`,
+and `datapublisher` its KPI topic; the tag topic `solaris/tags/+/location`, contract §3.5, is in `acl` since #24). Use it only to test such a proposal, then set
 it back; after `docker compose -f docker/docker-compose.yml up -d mosquitto` the change is active.
 
 | User | Can publish | Can subscribe |
