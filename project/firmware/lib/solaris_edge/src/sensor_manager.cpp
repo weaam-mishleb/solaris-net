@@ -54,6 +54,7 @@ SensorReport SensorManager::collect() {
         r.dropped++;
         continue;
       }
+      uint8_t bit = r.data.count < 8 ? (uint8_t)(1u << r.data.count) : 0;
       proto::SensorRecord& rec = r.data.records[r.data.count++];
       rec.sensor_id = m[i].sensor_id;
       rec.sensor_type = m[i].sensor_type;
@@ -64,6 +65,7 @@ SensorReport SensorManager::collect() {
         rec.value = proto::kSensorReadFailure;
         r.failed++;
         r.status |= proto::kStatusSensorFault;
+        r.fault_mask |= bit;
         continue;
       }
       rec.value = scaled;
@@ -72,6 +74,7 @@ SensorReport SensorManager::collect() {
       if (!inValidRange(m[i].sensor_type, m[i].value)) {
         r.out_of_range++;
         r.status |= proto::kStatusSensorFault;
+        r.fault_mask |= bit;
       }
     }
   }

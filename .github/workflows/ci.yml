@@ -89,6 +89,12 @@ jobs:
       - name: Binary protocol, Python codec against the golden frames
         run: python tools/tests/test_proto_vectors.py
 
+      - name: Link report (range and delivery KPIs from the Gateway's USB log)
+        run: python tools/tests/test_link_report.py
+
+      - name: Frame budget (bytes, airtime and uplink cost per day)
+        run: python tools/tests/test_frame_budget.py
+
       # Radio, flood, tags and frames of the mesh simulation (SCRUM-29).
       - name: Mesh simulation
         run: python tools/tests/test_mesh_sim.py
@@ -100,3 +106,9 @@ jobs:
       # against the contract schema.
       - name: Gateway translator, golden frames to MQTT v0.1
         run: python gateway/tests/test_translate.py
+
+      - name: Gateway publishing loop, against a fake broker
+        run: python gateway/tests/test_publish.py
+
+      - name: Gateway fake nodes, every frame passes the Gateway
+        run: python gateway/tests/test_fake_nodes.py

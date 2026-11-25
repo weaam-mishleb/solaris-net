@@ -19,9 +19,13 @@ from ingestor.models.telemetry import (
 
 VALID = Path(__file__).resolve().parents[2] / "contracts" / "examples" / "v0.1" / "valid"
 CLASSES = {"battery": BatteryMessage, "heartbeat": HeartbeatMessage, "location": LocationMessage}
+# Node fixtures only: tag messages (solaris/tags/..., contract section 3.5) go through
+# Handler.handle_tag, not the node models (test_tags.py).
+NODE_FIXTURES = [p for p in sorted(VALID.glob("*.json"))
+                 if json.loads(p.read_text(encoding="utf-8"))["topic"].startswith("solaris/nodes/")]
 
 
-@pytest.mark.parametrize("path", sorted(VALID.glob("*.json")), ids=lambda p: p.stem)
+@pytest.mark.parametrize("path", NODE_FIXTURES, ids=lambda p: p.stem)
 def test_every_valid_fixture_parses(path):
     payload = json.loads(path.read_text(encoding="utf-8"))["payload"]
     msg = parse_message(payload)

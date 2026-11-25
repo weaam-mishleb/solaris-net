@@ -10,6 +10,7 @@ void run_power_policy_tests();
 void run_config_update_tests();
 void run_duty_cycle_tests();
 void run_downlink_tests();
+void run_diagnostics_tests();
 
 int main(int, char**) {
   UNITY_BEGIN();
@@ -19,5 +20,6 @@ int main(int, char**) {
   run_config_update_tests();
   run_duty_cycle_tests();
   run_downlink_tests();
+  run_diagnostics_tests();
   return UNITY_END();
 }

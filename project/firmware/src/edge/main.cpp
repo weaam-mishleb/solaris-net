@@ -5,6 +5,8 @@
 //   Health      battery from the AXP2101, low-battery mode
 //   Read        BME280 through the Sensor Manager (rail on only while reading)
 //   Thresholds  planWake(): alert on a crossing, battery/device status when due
+//   Diagnostics checkFaults(): ERROR when a sensor or hardware fault appears;
+//               NETWORK_STATUS with BATTERY_STATUS (diagnostics.h)
 //   TX          sendWake(): frames through the Mesh Comm API (MeshCoreComm)
 //   RX window   run the mesh for rx_window_ms after the last frame left: ACKs,
 //               the Gateway's clock, CONFIG_UPDATE and COMMAND (downlink.h).
@@ -15,7 +17,8 @@
 //
 // What survives what:
 //   RTC memory (deep sleep): wake count, low-battery mode, epoch, seq, which
-//     thresholds were out of range, and the last command gw_seq.
+//     thresholds were out of range, the last command gw_seq, which faults were
+//     reported, and the link to the Gateway.
 //   NVS (power cut, reset): the node configuration, the MeshCore identity (the
 //     device_id comes from its public key), the boot counter (epoch) and the
 //     last command gw_seq.
@@ -55,6 +58,7 @@
 #include "config_store.h"
 #include "solaris/device_setup.h"
 #include "solaris/edge/config_update.h"
+#include "solaris/edge/diagnostics.h"
 #include "solaris/edge/downlink.h"
 #include "solaris/edge/duty_cycle.h"
 #include "solaris/edge/node_config.h"
@@ -80,7 +84,8 @@ static const uint32_t kAckWaitMs = 25000;
 static const uint32_t kMaxRadioMs = 40000;
 // IDENTIFY keeps the node awake, blinking, this long.
 static const uint32_t kIdentifyMs = 10000;
-static const uint32_t kRtcMagic = 0x534F4C34;  // "SOL4": RTC memory holds this layout
+static const uint32_t kRtcMagic = 0x534F4C35;  // "SOL5": RTC memory holds this layout
+static const uint32_t kNeighborWindowMs = SOLARIS_NEIGHBOR_WINDOW_S * 1000UL;
 
 // Survives deep sleep (not a power cut, a reset or a flash).
 struct RtcState {
@@ -92,6 +97,8 @@ struct RtcState {
   uint8_t outside_mask;   // thresholds out of range at the last wake-up
   uint16_t mask_version;  // config_version the mask belongs to
   uint32_t last_gw_seq;   // last COMMAND accepted (copy of NVS, see downlink.h)
+  FaultMemory faults;     // faults already reported (diagnostics.h)
+  LinkMemory link;        // link to the Gateway, for NETWORK_STATUS
 };
 RTC_DATA_ATTR static RtcState rtc;
 
@@ -114,6 +121,9 @@ static solaris::edge::SensorManager sensor_mgr;
 static bool pmu_ok = false;
 static bool radio_ok = false;
 static uint32_t delivered = 0, delivery_failed = 0;
+// Mesh counters already added to rtc.link. In bench mode the mesh keeps running
+// between wake-ups, so each wake-up adds only what is new.
+static uint32_t counted_retries = 0, counted_failures = 0;
 
 // Downlinks arrive inside comm->loop(); they are handled right after it, outside
 // the Mesh Comm API's receive path. The Gateway sends at most one per ACK.
@@ -160,11 +170,16 @@ static void printStatus() {
   Serial.printf(
       "{\"event\":\"status\",\"device_id\":\"%08lx\",\"epoch\":%u,\"next_seq\":%u,\"tx\":%lu,"
       "\"retries\":%lu,\"tx_errors\":%lu,\"acks_received\":%lu,\"delivered\":%lu,"
-      "\"delivery_failures\":%lu,\"rx\":%lu,\"rx_auth_fail\":%lu,\"rssi\":%.1f,\"snr\":%.1f}\n",
+      "\"delivery_failures\":%lu,\"rx\":%lu,\"rx_auth_fail\":%lu,\"rssi\":%.1f,\"snr\":%.1f,"
+      "\"faults\":{\"hw\":%u,\"sensors\":%u},\"link\":{\"gateway_heard\":%s,\"hops\":%u,\"rssi\":%d,"
+      "\"snr_q4\":%d,\"neighbors\":%u,\"tx_retries\":%lu,\"tx_drops\":%lu}}\n",
       (unsigned long)device_id, comm->epoch(), comm->nextSeq(), (unsigned long)s.tx_frames,
       (unsigned long)s.tx_retries, (unsigned long)s.tx_errors, (unsigned long)s.acks_received,
       (unsigned long)s.delivered, (unsigned long)s.delivery_failures, (unsigned long)s.rx_frames,
-      (unsigned long)s.rx_auth_fail, s.last_rssi_dbm, s.last_snr_db);
+      (unsigned long)s.rx_auth_fail, s.last_rssi_dbm, s.last_snr_db, rtc.faults.hw_active,
+      rtc.faults.sensor_active, rtc.link.gateway_heard ? "true" : "false", rtc.link.hops, rtc.link.rssi,
+      rtc.link.snr_q4, rtc.link.neighbor_count, (unsigned long)rtc.link.tx_retries,
+      (unsigned long)rtc.link.tx_drops);
 }
 
 // ---- sensors -----------------------------------------------------------------------
@@ -185,6 +200,17 @@ static DeviceInfo deviceInfo() {
   dev.uptime_s = millis() / 1000;
   dev.free_heap = ESP.getFreeHeap();
   return dev;
+}
+
+static ResetKind resetKind() {
+  switch (esp_reset_reason()) {
+    case ESP_RST_BROWNOUT: return RESET_BROWNOUT;
+    case ESP_RST_PANIC:
+    case ESP_RST_INT_WDT:
+    case ESP_RST_TASK_WDT:
+    case ESP_RST_WDT: return RESET_CRASH;
+    default: return RESET_NORMAL;
+  }
 }
 
 // ---- radio -----------------------------------------------------------------------
@@ -339,6 +365,21 @@ static uint32_t runRxWindow() {
   }
   rtc.seq = comm->nextSeq();
   rtc.epoch = comm->epoch();
+
+  // What this window saw of the link, for the next NETWORK_STATUS.
+  const LinkStats& s = comm->stats();
+  const NeighborTable::GatewayLink& gw = comm->neighbors().gatewayLink();
+  WakeLink w;
+  w.tx_retries = s.tx_retries - counted_retries;
+  w.delivery_failures = s.delivery_failures - counted_failures;
+  w.gateway_heard = gw.heard && (int32_t)(gw.last_ms - start) >= 0;
+  w.hops = gw.hops;
+  w.rssi_dbm = gw.rssi_dbm;
+  w.snr_db = gw.snr_db;
+  w.neighbor_count = comm->neighbors().count(millis(), kNeighborWindowMs);
+  recordWakeLink(rtc.link, w);
+  counted_retries = s.tx_retries;
+  counted_failures = s.delivery_failures;
   return millis() - start;
 }
 
@@ -346,7 +387,7 @@ static uint32_t runRxWindow() {
 
 static void printReading(const SensorReport& r, const BatteryReading& b, const WakePlan& plan,
                          const SendResult& sent, size_t sensors_found, uint32_t radio_ms,
-                         uint32_t awake_ms) {
+                         uint32_t awake_ms, const FaultReport& faults, bool network_sent) {
   proto::Frame f;
   proto::initFrame(f, proto::MSG_SENSOR_DATA);
   f.header.device_id = device_id;
@@ -359,14 +400,15 @@ static void printReading(const SensorReport& r, const BatteryReading& b, const W
       "{\"event\":\"wake\",\"wake\":%lu,\"awake_ms\":%lu,\"radio_ms\":%lu,\"battery\":{\"present\":%s,"
       "\"mv\":%u,\"percent\":%u,\"charging\":%s,\"low\":%s},\"sensors_found\":%u,\"failed\":%u,"
       "\"out_of_range\":%u,\"sent\":{\"sensor_data\":%s,\"alert\":%s,\"battery\":%s,"
-      "\"device\":%s,\"heartbeat\":%s,\"ok\":%u,\"refused\":%u},\"delivered\":%lu,"
-      "\"delivery_failed\":%lu,\"downlinks\":%lu,\"reading\":%s}\n",
+      "\"device\":%s,\"heartbeat\":%s,\"network\":%s,\"errors\":%u,\"ok\":%u,\"refused\":%u},"
+      "\"delivered\":%lu,\"delivery_failed\":%lu,\"downlinks\":%lu,\"reading\":%s}\n",
       (unsigned long)rtc.wake_count, (unsigned long)awake_ms, (unsigned long)radio_ms,
       b.present ? "true" : "false", b.mv, b.percent, b.charging ? "true" : "false",
       rtc.low_battery ? "true" : "false", (unsigned)sensors_found, r.failed, r.out_of_range,
       plan.sensor_data ? "true" : "false", plan.alert ? "true" : "false",
       plan.battery_status ? "true" : "false", plan.device_status ? "true" : "false",
-      plan.heartbeat ? "true" : "false", sent.sent, sent.refused, (unsigned long)delivered,
+      plan.heartbeat ? "true" : "false", network_sent ? "true" : "false", faults.count, sent.sent,
+      sent.refused, (unsigned long)delivered,
       (unsigned long)delivery_failed, (unsigned long)downlinks, json[0] ? json : "null");
 }
 
@@ -395,17 +437,36 @@ static uint64_t wakeCycle() {
   WakePlan plan = planWake(config, report, ctx);
   rtc.outside_mask = plan.outside_mask;
 
-  // TX and RX window
+  // TX (with diagnostics) and RX window. Faults are checked only when they can
+  // be sent, so none is marked "reported" without going out.
   SendResult sent = {0, 0};
+  FaultReport faults;
+  memset(&faults, 0, sizeof(faults));
+  bool network_sent = false;
   uint32_t radio_ms = 0;
   if (radio_ok) {
+    HealthInput health;
+    health.cold_boot = ctx.cold_boot;
+    health.reset = resetKind();
+    health.pmu_ok = pmu_ok;
+    health.sensors_expected = (uint8_t)sensor_mgr.driverCount();
+    health.sensors_found = (uint8_t)found;
+    faults = checkFaults(health, report, rtc.faults);
+
     sent = sendWake(*comm, plan, report, battery, rtc.low_battery, deviceInfo());
-    wait_for_ack = plan.alert;
+    if (networkStatusDue(plan, rtc.link)) {
+      network_sent = sendNetworkStatus(*comm, rtc.link) >= 0;
+      network_sent ? sent.sent++ : sent.refused++;
+    }
+    uint8_t errors_sent = sendFaultErrors(*comm, faults);
+    sent.sent += errors_sent;
+    sent.refused += (uint8_t)(faults.count - errors_sent);
+    wait_for_ack = plan.alert || errors_sent > 0;
     radio_ms = runRxWindow();
   }
 
   uint32_t awake_ms = millis() - started;
-  printReading(report, battery, plan, sent, found, radio_ms, awake_ms);
+  printReading(report, battery, plan, sent, found, radio_ms, awake_ms, faults, network_sent);
   return sleepTimeUs(config, rtc.low_battery, awake_ms);
 }
 

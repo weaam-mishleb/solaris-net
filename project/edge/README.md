@@ -10,7 +10,7 @@ the Edge folders are still `TODO(LAYER_FOLDERS)`:
 |---|---|
 | `edge/` | Layer documents and PC tools (this folder) |
 | `firmware/src/edge/` | Edge firmware (PlatformIO env `edge`): board power, BME280 driver, wake-up cycle |
-| `firmware/lib/solaris_edge/` | Edge logic without Arduino: node config, Sensor Manager, power policy, duty cycle, CONFIG_UPDATE/COMMAND handling |
+| `firmware/lib/solaris_edge/` | Edge logic without Arduino: node config, Sensor Manager, power policy, duty cycle, CONFIG_UPDATE/COMMAND handling, diagnostics |
 | `firmware/test/native/test_edge/` | Edge unit tests on the PC |
 
 The edge firmware talks to the radio **only** through the Mesh Comm API
@@ -22,7 +22,9 @@ The edge firmware talks to the radio **only** through the Mesh Comm API
 Phase A design proposals are below. Phase B firmware: the full duty cycle (battery, BME280,
 thresholds, send through the mesh, RX window, deep sleep). In the RX window the node applies
 CONFIG_UPDATE and runs COMMAND (REPORT_NOW, IDENTIFY, REBOOT, FACTORY_RESET) and replies ERROR to
-what it rejects; over the air this waits for the security layer's auth tag. How to flash and test it: `../firmware/README.md`.
+what it rejects; over the air this waits for the security layer's auth tag. Diagnostics: an ERROR
+when a sensor or hardware fault appears (once, until it clears), and NETWORK_STATUS with each
+battery report. How to flash and test it: `../firmware/README.md`.
 
 | Path | What |
 |---|---|
