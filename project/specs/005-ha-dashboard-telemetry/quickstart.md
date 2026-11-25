@@ -67,6 +67,16 @@ requests even where no area file matches): set `SOLARIS_CONSOLE_PROFILE=field-te
 `docker/.env` and restart HA (`docker compose -f docker/docker-compose.yml restart homeassistant`).
 Development keeps `dev` (the default): online tiles as the fallback where no area file matches.
 
+Also before leaving (field-test checklist, T115):
+- **Report interval**: nodes report every 60 s (SCRUM-21). The console's field-test profile already
+  uses it (stale after 150 s); in HA set the interval helper of the field-test nodes' kind to 1 min
+  (Settings → Devices & services → Helpers → "Solaris interval <kind>"; `unknown` for ids without a
+  known prefix), so HA's offline alerts follow the same cycle.
+- **Broker**: the default `acl` has the tag topic since #24; set `MOSQUITTO_ACL=acl` in `docker/.env`.
+- **Delivery KPI**: keep the Gateway's USB log (`gateway/publish.py --serial COM<n> --log usb-<date>.jsonl`);
+  the PDR comes from `python tools/kpi/link_report.py usb-<date>.jsonl --points points.csv`.
+  `report delivery --interval-s 60` gives the reporting rate at HQ.
+
 ## User Story 0: field test (do these first; deadline Thu 2026-11-26)
 
 Until the tags contract PR is merged, start Mosquitto with `MOSQUITTO_ACL=acl.proposed` (Q0b).

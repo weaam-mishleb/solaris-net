@@ -10,7 +10,10 @@ Gateway (USB to the HQ laptop), BLE tags · **Spec**: 004 (PR #23) "Fri 27 bench
 
 | Step | Command / action | Done |
 |---|---|---|
-| Tags contract | PR #24 rebased on main (§7 keeps Q2–Q5 and Q6) and merged; then the default `acl` gets the tag lines (T073-style). Until then: `MOSQUITTO_ACL=acl.proposed` in `docker/.env` | ☐ |
+| Tags contract | #24 merged 2026-11-25; the default `acl` has the tag lines (T111): `MOSQUITTO_ACL=acl` in `docker/.env` | ☐ |
+| Console profile | `SOLARIS_CONSOLE_PROFILE=field-test` in `docker/.env`, restart HA (no tiles, no live fetch, stale after 150 s) | ☐ |
+| HA interval | interval helper of the field-test kind = 1 min (nodes report every 60 s) | ☐ |
+| Gateway log | `gateway/publish.py --serial COM<n> --log raw/usb.jsonl` (PDR source) | ☐ |
 | Stack | `docker compose -f docker/docker-compose.yml up -d --build`; all 4 services `healthy` | ☐ |
 | Clean HA | `python simulator/ha_tidy.py --apply --nodes '*' --tags '*'` → 0 Solaris devices | ☐ |
 | Area file | spec 004 Q4 site: `python simulator/tools/fetch_area.py --lat … --lon … --radius-km 2 --gateway LAT,LON --name "…"` (bench: the building's position is enough); on the day, once the nodes report, `--from-ha` makes it from where they are; raise `?v=` of the panel | ☐ |

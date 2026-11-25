@@ -423,11 +423,11 @@ closed before the deadline, and the console's online map follows the OSM decisio
 
 ### US0 leftovers (deadline Thu 2026-11-26)
 
-- [ ] T111 [US0] #24 is merged: copy the tag lines of `docker/mosquitto/config/acl.proposed` into the default `acl` (T073's step for tags) and switch `docker/.env.example` back to `MOSQUITTO_ACL=acl`.
-- [ ] T112 [P] [US0] Field-test profile: `report_interval_s: 60` in `ha/www/solaris/console/profiles/field-test.json`; HaSource uses it for node and tag staleness (150 s) when set (FR-073).
-- [ ] T113 [P] [US0] Sensor keys follow the binary list (FR-072): `ha/dashboards/console.yaml` (`air_temp` → `temperature`, `rh` → `humidity`, `illuminance` in lx, `voltage`), the console translations, `data-model.md §5` (with `INT32_MIN` → null and the v0.2 proposals marked); regenerate the catalog.
+- [X] T111 [US0] **Done 2026-11-26**: broker restarted on `acl`; `map_demo.py --tags 3` stored by the data service (tag topic allowed for `publisher`, read by `homeassistant`). #24 is merged: copy the tag lines of `docker/mosquitto/config/acl.proposed` into the default `acl` (T073's step for tags) and switch `docker/.env.example` back to `MOSQUITTO_ACL=acl`.
+- [X] T112 [P] [US0] **Done 2026-11-26**. Field-test profile: `report_interval_s: 60` in `ha/www/solaris/console/profiles/field-test.json`; HaSource uses it for node and tag staleness (150 s) when set (FR-073).
+- [X] T113 [P] [US0] **Done 2026-11-26**: catalog regenerated; the design simulation shows temperature, humidity, pressure and illuminance (lx) on a weather station. Sensor keys follow the binary list (FR-072): `ha/dashboards/console.yaml` (`air_temp` → `temperature`, `rh` → `humidity`, `illuminance` in lx, `voltage`), the console translations, `data-model.md §5` (with `INT32_MIN` → null and the v0.2 proposals marked); regenerate the catalog.
 - [X] T114 [P] [US0] **Done 2026-11-26** (with B): `test_held_frames_arrive_late_in_order_without_alarm`, `test_burst_after_an_outage_and_a_lost_hold_is_only_info`; console log (80 rows) and packet cap (60) unchanged. Gateway hold/outbox: an ingestor test for a held batch and an outage burst in order (no `seq_gap`, latency from `gw_received_at`, cycles by timestamp); the console log cap and packet cap checked; findings in research R18 (FR-074).
-- [ ] T115 [US0] Quickstart "before leaving": set the field-test profile, the area file, and the HA interval helper of the field-test kind to 1 min; bench runbook KPI rows (`link_report.py` for PDR and range, `report delivery` for the reporting rate).
+- [X] T115 [US0] **Done 2026-11-26**: also `docker/README.md`, `simulator/README.md`, `map_demo.py` say the tag topic is in `acl`. Quickstart "before leaving": set the field-test profile, the area file, and the HA interval helper of the field-test kind to 1 min; bench runbook KPI rows (`link_report.py` for PDR and range, `report delivery` for the reporting rate).
 
 ### C: OpenStreetMap online, OSM data offline
 
