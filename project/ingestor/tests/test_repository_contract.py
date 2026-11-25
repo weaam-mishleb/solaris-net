@@ -240,6 +240,28 @@ def test_delivery_counts(repo, device_id):
     assert (w.received, w.missing, w.ratio) == (1, 0, 1.0)
 
 
+def test_late_count(repo, device_id):
+    """Store and forward (spec 005 data-model §7): HQ arrival more than threshold after gw_received_at.
+    late_count covers all nodes, so this test uses a window of its own (the test database is shared)."""
+    base = datetime(2031, 1, 1, tzinfo=timezone.utc) + timedelta(minutes=sum(map(ord, device_id)) * 7 % 400000)
+
+    def t(s):
+        return base + timedelta(seconds=s)
+
+    def rec(seq, received, gw):
+        return IngestResult(record=TelemetryRow(device_id, "battery", t(received - 200), t(received), seq_num=seq,
+                                                gw_received_at=t(gw) if gw is not None else None,
+                                                voltage=3.7, percentage=60.0))
+    repo.save(rec(1, 100, None))        # no gw_received_at: never late
+    repo.save(rec(2, 200, 110))         # exactly 90 s: not late (strictly above)
+    repo.save(rec(3, 300, 209))         # 91 s: late
+    repo.save(rec(4, 900, 100))         # late, but outside the window below
+    assert repo.late_count(t(0), t(600), 90) == 1
+    assert repo.late_count(t(0), t(1000), 90) == 2
+    assert repo.late_count(t(0), t(1000), 1000) == 0
+    assert repo.late_count(t(301), t(800), 90) == 0
+
+
 def test_latency_values(repo, device_id):
     repo.save(IngestResult(record=row(device_id, sec=0, seq=1, latency_sec=1.5, received_at=at(0))))
     repo.save(IngestResult(record=row(device_id, sec=10, seq=2, msg_type="heartbeat", latency_sec=0.5,

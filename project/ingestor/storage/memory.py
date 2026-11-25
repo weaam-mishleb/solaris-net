@@ -258,6 +258,10 @@ class InMemoryTelemetryRepository(TelemetryRepository):
                 out.setdefault(r.device_id, []).append(float(r.latency_sec))
         return out
 
+    def late_count(self, since, until, threshold_s) -> int:
+        return sum(1 for r in self.records(since=since, until=until)
+                   if r.gw_received_at is not None and (r.received_at - r.gw_received_at).total_seconds() > threshold_s)
+
     def health(self) -> bool:
         return True
 

@@ -261,6 +261,11 @@ class TelemetryRepository(ABC):
                        device_id: str | None = None) -> dict[str, list[float]]: ...
 
     @abstractmethod
+    def late_count(self, since: datetime, until: datetime, threshold_s: float) -> int:
+        """Records in ``[since, until)`` on ``received_at`` with ``gw_received_at`` set and
+        ``received_at - gw_received_at > threshold_s`` (store and forward; spec 005 data-model §7)."""
+
+    @abstractmethod
     def health(self) -> bool: ...
 
     def close(self) -> None:  # optional resource cleanup

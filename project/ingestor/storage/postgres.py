@@ -379,6 +379,14 @@ class PostgresTelemetryRepository(TelemetryRepository):
             out.setdefault(d, []).append(float(v))
         return out
 
+    def late_count(self, since, until, threshold_s) -> int:
+        t = telemetry_records
+        q = sa.select(sa.func.count()).select_from(t).where(
+            t.c.gw_received_at.is_not(None),
+            (sa.extract("epoch", t.c.received_at) - sa.extract("epoch", t.c.gw_received_at)) > float(threshold_s))
+        q = _window(q, t.c.received_at, since, until)
+        return int(self._run(lambda c: c.execute(q).scalar_one()))
+
     def health(self) -> bool:
         try:
             return self._run(lambda c: c.execute(sa.text("SELECT 1")).scalar_one() == 1)
