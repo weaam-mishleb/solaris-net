@@ -1018,19 +1018,25 @@ script:
 # HA serves /local/ with a 31-day browser cache: raise ?v= whenever a module or data file changes
 # (field-console.js passes it on to the modules it loads).
 # `config` picks the data source (data-model §11): source ha = live from HA (this panel); source
-# sim = the simulation (scenario: console/scenarios/*.json). area = the site file. Nothing in the
-# code names a site or a node; the standalone page /local/solaris/console.html runs the simulation.
+# sim = the simulation (scenario: console/scenarios/*.json). The map follows the devices (FR-066);
+# areas = the index of area files, of which the one containing the devices' centre is the base map
+# (FR-067; make one with simulator/tools/fetch_area.py). Optional: gateway: "LAT,LON" (else the
+# shown area's), area: <file> to pin one area. Nothing in the code names a site or a node; the
+# standalone page /local/solaris/console.html runs the simulation.
 # ----------------------------------------------------------------------------------------------
 panel_custom:
   - name: solaris-field-console
     sidebar_title: "Field Console"
     sidebar_icon: mdi:access-point-network
     url_path: field-console
-    module_url: /local/solaris/field-console.js?v=5
+    module_url: /local/solaris/field-console.js?v=9
     require_admin: false
     config:
       source: ha
-      area: area.json
+      areas: areas/index.json
+      # dev = online map tiles where no area file covers the devices; field-test = never online
+      # (console/profiles/*.json). Set SOLARIS_CONSOLE_PROFILE=field-test in docker/.env.
+      profile: !env_var SOLARIS_CONSOLE_PROFILE dev
   - name: solaris-network-design
     sidebar_title: "Network design (simulated)"
     sidebar_icon: mdi:graph-outline

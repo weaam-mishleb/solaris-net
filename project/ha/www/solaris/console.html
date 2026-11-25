@@ -1,22 +1,26 @@
 <!doctype html>
 <!-- Field Console, standalone (specs/005 US9): the same view outside Home Assistant, for the
      simulation and for tests. Served by HA at /local/solaris/console.html or by any static server
-     from ha/www/solaris/. URL parameters: source=sim (default here) | ha (needs HA), area=<site
-     file>, scenario=<scenario file>, lang=en|he, theme=light|dark, hq_label=<text>.
+     from ha/www/solaris/. URL parameters: source=sim (default here) | ha (needs HA),
+     center=gateway|home|LAT,LON (where the simulation is generated; default the default area's
+     Gateway), gateway=LAT,LON, areas=<index of area files>, area=<pin one area file>,
+     scenario=<scenario file>, profile=dev|field-test, online_fallback=false, lang=en|he, theme=light|dark, hq_label=<text>.
      Examples:
-       console.html                                         full design on area.json
-       console.html?scenario=console/scenarios/field-test.json&area=console/areas/field-test-demo.json
+       console.html                                                   full design, default area
+       console.html?scenario=console/scenarios/field-test.json&area=areas/field-test-demo.json
+       console.html?scenario=console/scenarios/field-test.json&center=32.1054,35.1742
 -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Field Console</title>
+<link rel="icon" href="data:,">
 <style>html, body { margin: 0; height: 100%; } solaris-field-console { min-height: 100%; }</style>
 <script type="module">
   import './field-console.js';
   const q = new URLSearchParams(location.search), config = { source: 'sim' };
-  for (const k of ['source', 'area', 'scenario', 'lang', 'theme', 'hq_label']) if (q.get(k)) config[k] = q.get(k);
+  for (const k of ['source', 'profile', 'areas', 'area', 'center', 'gateway', 'scenario', 'online_fallback', 'lang', 'theme', 'hq_label']) if (q.get(k)) config[k] = q.get(k);
   document.documentElement.lang = (config.lang || navigator.language || 'en').slice(0, 2);
   const el = document.createElement('solaris-field-console');
   el.panel = { config };

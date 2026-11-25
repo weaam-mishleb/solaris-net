@@ -23,4 +23,12 @@ export function projection(center) {
   };
 }
 
+// a position from configuration: "lat,lon", [lat, lon] or {lat, lon}; null when absent or invalid
+export function parseLatLon(v) {
+  if (v === null || v === undefined || v === '') return null;
+  const p = Array.isArray(v) ? v : typeof v === 'object' ? [v.lat, v.lon] : String(v).split(',');
+  const lat = Number(p[0]), lon = Number(p[1]);
+  return p.length === 2 && Number.isFinite(lat) && Number.isFinite(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180 ? [lat, lon] : null;
+}
+
 export const getJson = (base, path) => fetch(new URL(path, base).href, { cache: 'no-cache' }).then(r => (r.ok ? r.json() : null)).catch(() => null);

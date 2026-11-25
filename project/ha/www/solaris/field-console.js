@@ -7,23 +7,36 @@
 //   source: ha   HaSource (console/ha-source.js): live, from the `hass` object HA gives every panel
 //   source: sim  SimSource (console/sim-source.js): the design simulator's engine, on a scenario
 // Configuration: the panel_custom `config` (ha/packages/solaris.yaml), or URL parameters on the
-// standalone page console.html. Keys: source, area (site file), scenario (sim), hq_label, lang,
-// theme. Site- and demo-specific data lives in data files: the site map (area.json), device kinds
-// and sensors (console/catalog.json), scenarios (console/scenarios/*.json), labels (i18n.json).
-// Leaflet and the fonts are vendored, so the page works without internet. Nothing here is
-// configured per node or per tag (constitution VII).
+// standalone page console.html. Keys: source, areas (index of area files), area (pin one area file),
+// center (sim: gateway | home | lat,lon), gateway (lat,lon), scenario (sim), online_fallback,
+// hq_label, lang, theme. Site- and demo-specific data lives in data files: site maps
+// (areas/*.json), device kinds and sensors (console/catalog.json), scenarios
+// (console/scenarios/*.json), labels (i18n.json). Leaflet and the fonts are vendored, so the page
+// works without internet. Nothing here is configured per node or per tag (constitution VII).
+//
+// The map follows the devices (FR-066, FR-067): it frames every current position (console/fit.js),
+// and the base map is the area file whose circle contains the devices' centre.
 
 // HA serves /local/ with a 31-day browser cache: the ?v= of this module's URL (panel_custom
 // module_url) is passed on to every module and data file it loads.
 const VER = new URL(import.meta.url).search;
-const { esc, iso, hms, getJson } = await import(`./console/util.js${VER}`);
+const { esc, iso, hms, getJson, parseLatLon } = await import(`./console/util.js${VER}`);
+const { fitPoints, pickArea, distM, FIT } = await import(`./console/fit.js${VER}`);
 
 const BASE = new URL('.', import.meta.url).href;
 const LEAFLET = 'vendor/leaflet-1.9.4/';
-const DEFAULTS = { source: null, area: 'area.json', scenario: 'console/scenarios/design.json' };
-// Optional online layers (FR-058): used only when the operator picks them and the tiles load.
+const DEFAULTS = { source: null, profile: null, areas: 'areas/index.json', area: null, center: null, gateway: null,
+  scenario: 'console/scenarios/design.json', online_fallback: true };
+const AREA_RECHECK_M = 500;    // look for another area file when the devices' centre moved this far
+const WORLD = [[20, 0], 2];    // nothing known at all: the whole map
+// Optional online layers (FR-058): used when the operator picks them, or as the fallback when no
+// area file covers the devices, and only while the tiles load. "Map" is CARTO's basemap, the one
+// HA's own map card uses (OpenStreetMap's tile servers are not for apps and block requests without
+// a Referer), light or dark with the theme. Every tile request sends the page's origin as Referer.
+const TILE_OPTS = { referrerPolicy: 'strict-origin-when-cross-origin' };
 const TILES = {
-  osm: { url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', opts: { maxZoom: 19, attribution: 'Map tiles © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' } },
+  osm: { url: { light: 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', dark: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png' },
+    opts: { subdomains: 'abcd', maxZoom: 20, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors © <a href="https://carto.com/attributions">CARTO</a>' } },
   sat: { url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', opts: { maxZoom: 18, attribution: 'Imagery © Esri, Maxar, Earthstar Geographics, and the GIS User Community' } },
 };
 const reduceMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -152,6 +165,7 @@ button.fault[aria-pressed="true"] { background: var(--crit); border-color: var(-
 .dev-icon .db { position: absolute; left: 2px; top: -26px; min-width: 18px; padding: 1px 4px; border-radius: 9px; background: var(--warn); color: var(--on-strong); font: 600 10px/1.3 var(--font-data); text-align: center; }
 .tag-icon { background: var(--muted); border: 1px solid var(--panel); border-radius: 2px; }
 .tag-icon.sel { background: var(--c915); outline: 2px solid var(--c915); outline-offset: 2px; }
+.dev-icon.stale svg, .dev-icon.stale .dl { opacity: .45; } .tag-icon.stale { opacity: .45; } .tagcirc.stale { opacity: .4; }
 .place-icon { background: none; border: 0; font: 500 11.5px/1 var(--font-head); color: var(--muted); white-space: nowrap; text-transform: uppercase; letter-spacing: .06em; text-shadow: 0 0 3px var(--panel), 0 0 3px var(--panel); }
 .sat .place-icon, .sat .dev-icon .dl { color: #FFFFFF; text-shadow: 0 0 3px #000, 0 0 3px #000; }
 .hqbox { background: var(--panel); border: 2px solid var(--ink); border-radius: 8px; padding: 6px 10px; font-family: var(--font-ui); color: var(--ink); box-shadow: 0 1px 4px rgba(0, 0, 0, .25); }
@@ -258,8 +272,10 @@ class SolarisFieldConsole extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({ mode: 'open' });
-    this.S = { selected: null, filter: 'all', base: 'fields', fitted: false };
+    // auto: the map frames the devices until the operator pans or zooms (FR-066)
+    this.S = { selected: null, filter: 'all', base: 'fields', auto: true };
     this._markers = {}; this._tagLayers = {}; this._links = {}; this._cov = {}; this._up = {}; this._pkts = [];
+    this._framed = new Set(); this._areaCache = {}; this._areaFile = undefined;
   }
 
   // ----- HA panel API (also used by the standalone page console.html) -----
@@ -295,18 +311,30 @@ class SolarisFieldConsole extends HTMLElement {
   // a source chosen by configuration, not inferred (the standalone page sets source: sim)
   _explicit() { const c = (this._panel && this._panel.config) || {}; return !!(c.source || (c.config && c.config.source)); }
 
+  // defaults < profile (console/profiles/<name>.json: dev, field-test) < the panel's own keys
   config() {
     const c = (this._panel && this._panel.config) || {};
-    const out = { ...DEFAULTS, ...c, ...(c.config || {}) };
-    delete out._panel_custom; delete out.config;
+    const raw = { ...c, ...(c.config || {}) };
+    delete raw._panel_custom; delete raw.config;
+    for (const k of Object.keys(raw)) if (raw[k] === null || raw[k] === undefined || raw[k] === '') delete raw[k];
+    const out = { ...DEFAULTS, ...(this._profile || {}), ...raw };
     if (!out.source) out.source = this._hass ? 'ha' : 'sim';
     return out;
+  }
+  async _loadProfile() {
+    const name = String(this.config().profile || '');
+    if (!name) return;
+    if (!/^[a-z0-9-]+$/.test(name)) { console.warn(`Field Console: profile "${name}" is not a file name`); return; }
+    this._profile = await getJson(BASE, `console/profiles/${name}.json`);
+    if (!this._profile) console.warn(`Field Console: profile console/profiles/${name}.json could not be loaded`);
   }
 
   _applyTheme() {
     const c = this.config(), h = this._hass;
     const dark = c.theme ? c.theme === 'dark' : h && h.themes ? !!h.themes.darkMode : matchMedia('(prefers-color-scheme: dark)').matches;
     this.setAttribute('data-theme', dark ? 'dark' : 'light');
+    // the Map layer follows the theme (CARTO light_all / dark_all)
+    if (this._tile && this.S.base === 'osm' && this._tileTheme !== (dark ? 'dark' : 'light')) this._setBase('osm', this._autoBase);
     const raw = c.lang || (h && ((h.locale && h.locale.language) || h.language)) || navigator.language || 'en';
     const lang = String(raw).toLowerCase().startsWith('he') ? 'he' : 'en';
     if (lang !== this.lang) { this.lang = lang; this.setAttribute('dir', lang === 'he' ? 'rtl' : 'ltr'); if (this._ready) this._applyStatic(); }
@@ -332,22 +360,40 @@ class SolarisFieldConsole extends HTMLElement {
     this._applyTheme();
     matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => this._applyTheme());
     this.shadowRoot.innerHTML = `<link rel="stylesheet" href="${BASE}${LEAFLET}leaflet.css"><style>${CSS}</style><div class="wrap"><p class="note">…</p></div>`;
+    await this._loadProfile();
     const c = this.cfg = this.config();
     const fail = msg => { this.shadowRoot.querySelector('.wrap').innerHTML = `<p class="err">Field Console: ${esc(msg)}</p>`; };
     let Source;
     try {
-      const [L, i18n, catalog, area, mod] = await Promise.all([
-        loadLeaflet(), getJson(BASE, 'i18n.json'), getJson(BASE, 'console/catalog.json'), c.area ? getJson(BASE, c.area) : null,
+      const [L, i18n, catalog, index, pinned, mod] = await Promise.all([
+        loadLeaflet(), getJson(BASE, 'i18n.json'), getJson(BASE, 'console/catalog.json'),
+        c.areas ? getJson(BASE, c.areas) : null, c.area ? getJson(BASE, c.area) : null,
         c.source === 'sim' ? import(`./console/sim-source.js${VER}`) : c.source === 'ha' ? import(`./console/ha-source.js${VER}`) : null,
       ]);
-      this.L = L; this.I18N = i18n || { en: {}, he: {} }; this.AREA = area && area.center ? area : null;
+      this.L = L; this.I18N = i18n || { en: {}, he: {} };
+      // the area files the console may show; `area` pins one (its circle is then the only one)
+      this._indexBase = new URL(c.areas || '.', BASE).href;
+      this.INDEX = (index && Array.isArray(index.areas) ? index.areas : []).filter(a => a && a.file && a.center);
+      if (c.area && pinned && pinned.center) {
+        const file = new URL(c.area, BASE).href;
+        this._areaCache[file] = pinned;
+        this.PIN = { file, name: pinned.name, center: pinned.center, radius_m: pinned.radius_m, gateway: pinned.gateway };
+      } else if (c.area) console.warn(`Field Console: area file ${c.area} could not be loaded`);
+      this.DEFAULT_AREA = this.PIN || this.INDEX.find(a => a.file === (index && index.default)) || this.INDEX[0] || null;
       if (!mod) return fail(this.t('console.no_source', { source: c.source }));
       if (!catalog) return fail('console/catalog.json could not be loaded');
       Source = mod.SimSource || mod.HaSource;
-      const scenario = c.source === 'sim' ? await getJson(BASE, c.scenario) : null;
-      if (c.source === 'sim' && !scenario) return fail(`scenario ${c.scenario} could not be loaded`);
+      const ctx = { t: (k, v) => this.t(k, v), get lang() { return view.lang; }, catalog, config: c };
+      if (c.source === 'sim') {
+        ctx.scenario = await getJson(BASE, c.scenario);
+        if (!ctx.scenario) return fail(`scenario ${c.scenario} could not be loaded`);
+        ctx.center = this._simCenter();
+        if (!ctx.center) return fail(this.t('console.sim.no_center'));
+        const entry = this.PIN || pickArea(this.INDEX, ctx.center);
+        ctx.area = entry ? await this._loadArea(entry) : null;
+      }
       this.source = new Source();
-      await this.source.start({ t: (k, v) => this.t(k, v), get lang() { return view.lang; }, catalog, area: this.AREA, scenario, config: c });
+      await this.source.start(ctx);
     } catch (e) {
       return fail(e.message);
     }
@@ -358,6 +404,38 @@ class SolarisFieldConsole extends HTMLElement {
     if (this.source.initialSelection) this.S.selected = this.source.initialSelection();
     this._render();
     this._loop();
+  }
+
+  // ----- where the map is (FR-066, FR-067, FR-069) -----
+  _homeLL() {
+    const cf = this._hass && this._hass.config;
+    return cf && Number.isFinite(cf.latitude) && Number.isFinite(cf.longitude) ? [cf.latitude, cf.longitude] : null;
+  }
+  // the simulation's centre: config center = gateway | home | lat,lon; default the default area's
+  // Gateway (or its centre)
+  _simCenter() {
+    const c = this.cfg, home = this._homeLL(), gw = parseLatLon(c.gateway);
+    const mode = String(c.center || '').trim().toLowerCase();
+    if (mode === 'home') { if (home) return home; console.warn('Field Console: center=home needs HA\'s home location; using the default area'); }
+    else if (mode === 'gateway') { if (gw) return gw; }
+    else if (mode) { const p = parseLatLon(c.center); if (p) return p; console.warn(`Field Console: center "${c.center}" is not lat,lon; using the default area`); }
+    const A = this.DEFAULT_AREA;
+    return (A && (A.gateway ? [A.gateway.lat, A.gateway.lon] : A.center)) || gw || home;
+  }
+  // with no device position: the Gateway if known, else HA's home location (else the sim's centre)
+  _fallback() {
+    const s = this.source;
+    return [s.gateway ? s.gateway() : parseLatLon(this.cfg.gateway), s.home ? s.home() : this._homeLL(), s.center ? s.center() : null];
+  }
+  _fallbackKind() { const [gw, home] = this._fallback(); return gw ? 'gateway' : home ? 'home' : 'center'; }
+  async _loadArea(entry) {
+    const url = new URL(entry.file, this._indexBase).href;
+    if (!(url in this._areaCache)) {
+      const a = await getJson(this._indexBase, entry.file);
+      this._areaCache[url] = a && a.center ? a : null;
+      if (!this._areaCache[url]) console.warn(`Field Console: area file ${url} could not be loaded`);
+    }
+    return this._areaCache[url];
   }
 
   _onSource(ev) {
@@ -390,9 +468,11 @@ class SolarisFieldConsole extends HTMLElement {
   <div class="main">
     <section class="panel">
       <header><h2 id="h-map"></h2>
-        <div class="seg" role="group" id="bases">${['fields', 'osm', 'sat'].map(b => `<button type="button" data-base="${b}" aria-pressed="${b === 'fields'}"></button>`).join('')}</div>
+        <div class="controls"><button type="button" id="fit" aria-pressed="true"></button>
+        <div class="seg" role="group" id="bases">${['fields', 'osm', 'sat'].map(b => `<button type="button" data-base="${b}" aria-pressed="${b === 'fields'}"></button>`).join('')}</div></div>
       </header>
       <div class="map-note" id="map-note" hidden></div>
+      <div class="map-note" id="fit-note" hidden></div>
       <div id="map" dir="ltr" role="application"></div>
       <div class="legend" id="legend"></div>
     </section>
@@ -415,7 +495,9 @@ class SolarisFieldConsole extends HTMLElement {
       this._menu.hass = this._hass; this._menu.narrow = this._narrow; this._menu.hidden = !this._narrow;
       this.$('menu').appendChild(this._menu);
     }
-    this.$('bases').addEventListener('click', e => { const b = e.target.closest('[data-base]'); if (b) this._setBase(b.dataset.base); });
+    this.$('bases').addEventListener('click', e => { const b = e.target.closest('[data-base]'); if (b) { this._userBase = true; this._setBase(b.dataset.base); } });
+    if (this._offline()) this.shadowRoot.querySelectorAll('[data-base="osm"], [data-base="sat"]').forEach(b => { b.hidden = true; });
+    this.$('fit').addEventListener('click', () => { this._setAuto(true); if (this._m) this._frame(this._m, true); });
     this.$('filters').addEventListener('click', e => {
       const b = e.target.closest('[data-filter]'); if (!b) return;
       this.S.filter = b.dataset.filter;
@@ -442,7 +524,8 @@ class SolarisFieldConsole extends HTMLElement {
     this._sigReset();
     this._buildMap();
     this._applyStatic();
-    new ResizeObserver(() => this.map && this.map.invalidateSize()).observe(this.$('map'));
+    // a panel that was hidden or resized: keep the devices framed while auto-fit is on
+    new ResizeObserver(() => { if (!this.map) return; this.map.invalidateSize(); if (this.S.auto && this._fit) this._fitMap(this._fit); }).observe(this.$('map'));
   }
 
   _applyStatic() {
@@ -461,7 +544,10 @@ class SolarisFieldConsole extends HTMLElement {
     this._legendKey = '';
     this._renderLegend();
     if (this._hqCtl) this._hqCtl.getContainer().querySelector('b').textContent = this._hqLabel();
-    if (!this.AREA) { this.$('map-note').textContent = t('console.no_area'); this.$('map-note').hidden = false; }
+    this.$('fit').textContent = t('console.fit');
+    this.$('fit').title = t('console.fit_hint');
+    this._areaNote();
+    this._fitNoteKey = null;
     if (src.controls) {
       this.$('cov').textContent = t('console.sim.coverage');
       this.$('speeds').setAttribute('aria-label', t('console.sim.speed'));
@@ -509,6 +595,7 @@ class SolarisFieldConsole extends HTMLElement {
     const HQ = L.Control.extend({ onAdd() { const d = L.DomUtil.create('div', 'hqbox'); d.innerHTML = `<b>${esc(self._hqLabel())}</b><span id="hq-count">–</span>`; return d; } });
     this._hqCtl = new HQ({ position: 'topright' }).addTo(map);
     this.gArea = L.layerGroup().addTo(map);
+    this._ring = L.circle([0, 0], { radius: 1, className: 'area-ring', interactive: false });   // the devices' extent
     this.gCov = L.layerGroup().addTo(map);
     this.gLinks = L.layerGroup().addTo(map);
     this.gUp = L.layerGroup().addTo(map);
@@ -516,23 +603,130 @@ class SolarisFieldConsole extends HTMLElement {
     this.gTags = L.layerGroup().addTo(map);
     this.gDevs = L.layerGroup().addTo(map);
     this.gPkt = L.layerGroup().addTo(map);
-    const A = this.AREA;
-    if (A) {
-      const [lat0, lon0] = A.center, cosl = Math.cos(lat0 * Math.PI / 180);
-      const ll = (x, y) => [lat0 - y / 111320, lon0 + x / (111320 * cosl)];
-      map.setView(A.center, 13, { animate: false });
-      for (const w of A.water || []) L.polygon(w.map(([x, y]) => ll(x, y)), { className: 'wtr', interactive: false }).addTo(this.gArea);
-      for (const f of A.fields || []) L.polygon(f.p.map(([x, y]) => ll(x, y)), { className: `fld fld-${f.c}`, interactive: false }).addTo(this.gArea);
-      for (const r of A.roads || []) L.polyline(r.p.map(([x, y]) => ll(x, y)), { className: `rd rd-${r.c}`, interactive: false }).addTo(this.gArea);
-      this._ring = L.circle(A.center, { radius: A.radius_m, className: 'area-ring', interactive: false }).addTo(this.gArea);
-      for (const p of A.places || []) L.marker(ll(p.x, p.y), { icon: L.divIcon({ className: 'place-icon', html: esc(p.n), iconSize: null }), interactive: false, keyboard: false }).addTo(this.gArea);
-      if (A.attribution) map.attributionControl.addAttribution(esc(A.attribution));
-      map.fitBounds(this._ring.getBounds(), { padding: [10, 10] });
-      this.S.fitted = true;
-    } else {
-      map.setView([31.5, 34.9], 8, { animate: false });
-    }
+    this._fitting = true;
+    map.setView(...WORLD, { animate: false });   // until the first frame (_frame)
+    this._fitting = false;
+    // a pan or zoom by the operator (drag, wheel, keys, zoom buttons, a pan to a selected device)
+    // ends auto-fit; the console's own fits are flagged by _fitting
+    map.on('movestart', () => { if (!this._fitting) this._setAuto(false); });
     map.on('moveend zoomend resize', () => { this._drawUplinks(); this._drawPath(); });
+  }
+
+  // ----- the base map: the area file whose circle contains the devices' centre (FR-067) -----
+  _drawArea(A) {
+    const L = this.L, map = this.map;
+    this.gArea.clearLayers();
+    if (this._attr) { map.attributionControl.removeAttribution(this._attr); this._attr = null; }
+    if (!A) return;
+    const [lat0, lon0] = A.center, cosl = Math.cos(lat0 * Math.PI / 180);
+    const ll = (x, y) => [lat0 - y / 111320, lon0 + x / (111320 * cosl)];
+    for (const w of A.water || []) L.polygon(w.map(([x, y]) => ll(x, y)), { className: 'wtr', interactive: false }).addTo(this.gArea);
+    for (const f of A.fields || []) L.polygon(f.p.map(([x, y]) => ll(x, y)), { className: `fld fld-${f.c}`, interactive: false }).addTo(this.gArea);
+    for (const r of A.roads || []) L.polyline(r.p.map(([x, y]) => ll(x, y)), { className: `rd rd-${r.c}`, interactive: false }).addTo(this.gArea);
+    for (const p of A.places || []) L.marker(ll(p.x, p.y), { icon: L.divIcon({ className: 'place-icon', html: esc(p.n), iconSize: null }), interactive: false, keyboard: false }).addTo(this.gArea);
+    if (A.attribution) { this._attr = esc(A.attribution); map.attributionControl.addAttribution(this._attr); }
+    if (map.hasLayer(this._ring)) this._ring.bringToFront();   // the ring above the fields
+  }
+  // pick (or keep) the area file for this centre; loads it once, redraws only when it changes
+  _checkArea(center) {
+    if (!center) return;
+    if (this._areaAt && distM(center, this._areaAt) < AREA_RECHECK_M) return;
+    this._areaAt = center;
+    const entry = this.PIN || pickArea(this.INDEX, center);
+    const file = entry ? new URL(entry.file, this._indexBase).href : null;
+    if (file === this._areaFile) return;
+    this._areaFile = file;
+    const token = this._areaToken = (this._areaToken || 0) + 1;
+    (entry ? this._loadArea(entry) : Promise.resolve(null)).then(A => {
+      if (token !== this._areaToken) return;   // a newer choice was made meanwhile
+      this.AREA = A;
+      this._drawArea(A);
+      if (this.source.setArea) this.source.setArea(A);
+      this.$('subtitle').textContent = this.source.subtitle();
+      this._areaNote();
+      // no area file here: Map, else Satellite, else the plain background (never with
+      // online_fallback off: the field-test profile requests no tile at all)
+      if (!A && !this._offline() && !this._triedTiles && this.S.base === 'fields') {
+        this._triedTiles = true;
+        this._autoFallback();
+      }
+      // an area file matches now: back to Fields if the online map was only the fallback
+      if (A && this._autoBase && this.S.base !== 'fields') this._setBase('fields');
+      this._sigReset(); this._render();
+    });
+  }
+  // online_fallback off (field-test profile): no tile is ever requested, the online bases are hidden
+  _offline() { return this.cfg.online_fallback === false || String(this.cfg.online_fallback) === 'false'; }
+  async _autoFallback() {
+    for (const name of ['osm', 'sat']) {
+      const ok = await this._probe(name);
+      if (this.AREA || this.S.base !== 'fields' || this._userBase) return;   // an area matched, or the operator chose
+      if (ok) { this._setBase(name, true); return; }
+    }
+  }
+  _areaNote() {
+    const note = this.$('map-note');
+    if (!note) return;
+    if (this.AREA || this._areaFile === undefined) { if (note.dataset.kind === 'area') note.hidden = true; return; }
+    if (this._tile && this._tileOk) return;   // online tiles are showing
+    note.dataset.kind = 'area';
+    note.textContent = this.t('console.no_area');
+    note.hidden = false;
+  }
+
+  // ----- framing (FR-066) -----
+  _setAuto(on) {
+    if (this.S.auto === on) return;
+    this.S.auto = on;
+    const b = this.$('fit'); if (b) b.setAttribute('aria-pressed', String(on));
+  }
+  _fitMap(f) {
+    const map = this.map;
+    if (!f || !map) return false;
+    const size = map.getSize();
+    if (!size.x || !size.y) return false;   // no size yet (panel hidden or still laid out): retried
+    this._fitting = true;
+    try {
+      if (f.source === 'devices' && f.single) map.setView(f.center, FIT.singleZoom, { animate: false });
+      else if (f.source === 'devices') map.fitBounds(f.bounds, { padding: [40, 40], maxZoom: 17, animate: false });
+      else if (f.center) map.setView(f.center, 13, { animate: false });
+      else map.setView(...WORLD, { animate: false });
+    } finally { this._fitting = false; }
+    return true;
+  }
+  // every render: framing, the ring, the outlier note, the area file
+  _frame(m, force) {
+    const items = [...m.devices, ...m.tags].filter(d => d.lat !== null && d.lon !== null && d.lat !== undefined)
+      .map(d => ({ id: d.key || d.id, lat: d.lat, lon: d.lon, stale: !!d.stale }));
+    const f = this._fit = fitPoints(items, { fallback: this._fallback() });
+    // refit on a device not framed before (or when the fallback changes), while auto-fit is on
+    const fresh = f.ids.filter(id => !this._framed.has(id));
+    const key = f.source + (f.source === 'devices' ? '' : String(f.center));
+    const need = force || (this.S.auto && (fresh.length || key !== this._fitKey));
+    // a fit skipped for lack of a map size is not recorded: the next render tries again
+    if (!need || this._fitMap(f)) { this._fitKey = key; for (const id of f.ids) this._framed.add(id); }
+    // the dashed ring: the devices' extent plus a margin
+    if (f.source === 'devices') {
+      const c = this._ring.getLatLng();
+      if (!this.map.hasLayer(this._ring)) { this._ring.addTo(this.map); this._ring.bringToFront(); }
+      if (Math.abs(c.lat - f.center[0]) > 1e-6 || Math.abs(c.lng - f.center[1]) > 1e-6) this._ring.setLatLng(f.center);
+      if (this._ring.getRadius() !== f.ringM) this._ring.setRadius(f.ringM);
+    } else if (this.map.hasLayer(this._ring)) this.map.removeLayer(this._ring);
+    // positions far from the others: named in a note and in the browser log, once per set
+    const ok = f.outliers.map(o => o.id).sort().join(','), noteKey = ok || (f.source === 'devices' ? '' : `none:${f.source}:${this._fallbackKind()}`);
+    if (noteKey !== this._fitNoteKey) {
+      this._fitNoteKey = noteKey;
+      const note = this.$('fit-note');
+      if (!ok && noteKey) {   // no device yet: say what the map shows instead
+        note.textContent = this.t(`console.no_devices_${f.source === 'none' ? 'none' : this._fallbackKind()}`);
+        note.hidden = false;
+      } else if (ok) {
+        for (const o of f.outliers) console.warn(`Field Console: ${o.id} at ${o.lat}, ${o.lon} is ${(o.distM / 1000).toFixed(1)} km from the others; left out of the framing`);
+        note.textContent = this.t('console.fit_outliers', { n: f.outliers.length, ids: iso(f.outliers.map(o => o.id).join(', ')), km: FIT.maxDistM / 1000 });
+        note.hidden = false;
+      } else note.hidden = true;
+    }
+    this._checkArea(f.center);
   }
 
   _clearMap() {
@@ -540,24 +734,65 @@ class SolarisFieldConsole extends HTMLElement {
     this._markers = {}; this._tagLayers = {}; this._links = {}; this._cov = {}; this._up = {}; this._pkts = [];
   }
 
-  _setBase(name) {
+  // A tile server can answer 200 with a placeholder for every tile (CARTO without an API key:
+  // "API KEY REQUIRED"). Two different world tiles with the same bytes mean the layer is unusable.
+  // Checked once, when the layer is first wanted (never with online_fallback off and Fields shown).
+  async _probe(name) {
+    this._usable = this._usable || {};
+    if (name in this._usable) return this._usable[name];
+    const def = TILES[name], tpl = (typeof def.url === 'string' ? def.url : def.url.light).replace('{s}', 'a').replace('{r}', '');
+    const get = (z, x, y) => fetch(tpl.replace('{z}', z).replace('{x}', x).replace('{y}', y), { referrerPolicy: TILE_OPTS.referrerPolicy })
+      .then(r => (r.ok ? r.arrayBuffer() : null));
+    let ok = false;
+    try {
+      const [a, b] = await Promise.all([get(0, 0, 0), get(1, 1, 0)]);
+      const ua = a && new Uint8Array(a), ub = b && new Uint8Array(b);
+      ok = !!(ua && ub) && (ua.length !== ub.length || ua.some((v, i) => v !== ub[i]));
+    } catch (e) { ok = false; }
+    if (!ok) {
+      console.warn(`Field Console: the ${name} tile layer answers with a placeholder or not at all; hidden`);
+      const btn = this.shadowRoot.querySelector(`[data-base="${name}"]`); if (btn) btn.hidden = true;   // only failed bases
+    }
+    return (this._usable[name] = ok);
+  }
+
+  // auto: chosen by the console (no area file here), not by the operator; Fields comes back by
+  // itself when an area file matches the devices (FR-067)
+  _setBase(name, auto = false) {
+    this._wantBase = name;
+    if (name !== 'fields' && !(this._usable && name in this._usable)) {
+      // decide once, then come back (unless another layer was picked meanwhile)
+      this._probe(name).then(() => { if (this._wantBase === name) this._setBase(name, auto); });
+      return;
+    }
+    if (name !== 'fields' && !this._usable[name]) {
+      const btn = this.shadowRoot.querySelector(`[data-base="${name}"]`); if (btn) btn.hidden = true;
+      if (this.S.base !== 'fields' || !auto) this._setBase('fields');
+      if (!auto) { const n = this.$('map-note'); n.textContent = this.t('console.tiles_unavailable'); n.dataset.kind = 'tiles'; n.hidden = false; }
+      return;
+    }
     const L = this.L;
     if (this._tile) { this.map.removeLayer(this._tile); this._tile = null; }
-    this.S.base = name;
+    this.S.base = name; this._autoBase = auto;
     const c = this.map.getContainer();
     c.classList.toggle('tiles', name !== 'fields');
     c.classList.toggle('sat', name === 'sat');
     this.shadowRoot.querySelectorAll('[data-base]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.base === name)));
-    if (name === 'fields') { if (this.AREA) this.$('map-note').hidden = true; return; }
+    this._tileOk = false;
+    if (name === 'fields') { this.$('map-note').hidden = true; this._areaNote(); return; }
     const def = TILES[name];
     let ok = 0, err = 0;
-    this._tile = L.tileLayer(def.url, def.opts);
-    this._tile.on('tileload', () => { ok++; this.$('map-note').hidden = true; });
-    this._tile.on('tileerror', () => {
+    this._tileTheme = this.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+    const url = typeof def.url === 'string' ? def.url : def.url[this._tileTheme];
+    this._tile = L.tileLayer(url, { ...TILE_OPTS, ...def.opts });
+    this._tile.on('tileload', () => { ok++; this._tileOk = true; this.$('map-note').hidden = true; });
+    this._tile.on('tileerror', e => {
+      if (e.tile) e.tile.style.visibility = 'hidden';   // never a wall of error tiles
       err++;
       if (err >= 4 && ok === 0 && this.S.base === name) {
         this._setBase('fields');   // first: switching to Fields hides the note
         this.$('map-note').textContent = this.t('console.tiles_unavailable') + (this.AREA ? '' : ' ' + this.t('console.no_area'));
+        this.$('map-note').dataset.kind = 'tiles';
         this.$('map-note').hidden = false;
       }
     });
@@ -569,7 +804,7 @@ class SolarisFieldConsole extends HTMLElement {
     return this.map.containerPointToLatLng([r.left - mr.left + r.width / 2, r.bottom - mr.top]);
   }
 
-  _icon({ id, shape, ring, sel, label, badge }) {
+  _icon({ id, shape, ring, sel, label, badge, stale }) {
     let body;
     if (shape === 'an' || shape === 'gw') body = '<rect class="body" x="-7" y="-7" width="14" height="14"/>';
     else if (shape === 'r') body = '<path class="body" d="M0 -8 L8 0 L0 8 L-8 0Z"/>';
@@ -579,7 +814,7 @@ class SolarisFieldConsole extends HTMLElement {
     const b = badge > 0 ? `<span class="db">${badge > 99 ? '99+' : badge}</span>` : '';
     const html = `<svg width="36" height="36" viewBox="-18 -18 36 36">${sel ? '<circle class="halo" r="16"/>' : ''}<circle class="ring ${ring}" r="10.5"/>${body}</svg><span class="dl${shape === 'gw' ? ' below' : ''}">${esc(label || id)}</span>${b}`;
     const rep = shape === 'an' || shape === 'r' || shape === 'gw';
-    return this.L.divIcon({ className: 'dev-icon' + (rep ? ' rep' : '') + (shape === 'mule' ? ' mule' : ''), html, iconSize: [0, 0], iconAnchor: [0, 0] });
+    return this.L.divIcon({ className: 'dev-icon' + (rep ? ' rep' : '') + (shape === 'mule' ? ' mule' : '') + (stale ? ' stale' : ''), html, iconSize: [0, 0], iconAnchor: [0, 0] });
   }
 
   // ----- the model the view draws: whatever the source returns -----
@@ -653,18 +888,18 @@ class SolarisFieldConsole extends HTMLElement {
     for (const n of m.devices) {
       if (n.lat === null || n.lon === null) continue;
       seen.add(n.id);
-      const sel = this.S.selected === n.id, badge = n.badge || 0;
-      const sig = `${n.ring}|${n.shape}|${sel}|${badge}|${n.label || ''}`;
+      const sel = this.S.selected === n.id, badge = n.badge || 0, stale = !!n.stale;
+      const sig = `${n.ring}|${n.shape}|${sel}|${badge}|${n.label || ''}|${stale}`;
       let mk = this._markers[n.id];
       if (!mk) {
-        mk = L.marker([n.lat, n.lon], { icon: this._icon({ id: n.id, shape: n.shape, ring: n.ring, sel, label: n.label, badge }), title: `${n.label || n.id} · ${this._kindName(n.kind)}`, riseOnHover: true }).addTo(this.gDevs);
+        mk = L.marker([n.lat, n.lon], { icon: this._icon({ id: n.id, shape: n.shape, ring: n.ring, sel, label: n.label, badge, stale }), title: `${n.label || n.id} · ${this._kindName(n.kind)}`, riseOnHover: true }).addTo(this.gDevs);
         mk.on('click', () => this._select(n.id));
         mk.on('keypress', e => { if (e.originalEvent.key === 'Enter') this._select(n.id); });
         mk._sig = sig; this._markers[n.id] = mk;
       } else {
         const p = mk.getLatLng();
         if (p.lat !== n.lat || p.lng !== n.lon) mk.setLatLng([n.lat, n.lon]);
-        if (mk._sig !== sig) { mk._sig = sig; mk.setIcon(this._icon({ id: n.id, shape: n.shape, ring: n.ring, sel, label: n.label, badge })); }
+        if (mk._sig !== sig) { mk._sig = sig; mk.setIcon(this._icon({ id: n.id, shape: n.shape, ring: n.ring, sel, label: n.label, badge, stale })); }
       }
     }
     for (const id of Object.keys(this._markers)) if (!seen.has(id)) { this.gDevs.removeLayer(this._markers[id]); delete this._markers[id]; }
@@ -688,28 +923,25 @@ class SolarisFieldConsole extends HTMLElement {
     for (const g of m.tags) {
       if (g.lat === null || g.lon === null) continue;
       const key = g.key; seenTags.add(key);
-      const sel = this.S.selected === key;
+      const sel = this.S.selected === key, stale = !!g.stale;
+      const cls = base => base + (sel ? ' sel' : '') + (stale ? ' stale' : '');
       let ly = this._tagLayers[key];
       if (!ly) {
-        const circ = L.circle([g.lat, g.lon], { radius: Math.max(g.acc || 0, 1), className: 'tagcirc' + (sel ? ' sel' : ''), interactive: false }).addTo(this.gTags);
-        const dot = L.marker([g.lat, g.lon], { icon: L.divIcon({ className: 'tag-icon' + (sel ? ' sel' : ''), iconSize: [8, 8] }), title: `tag ${g.id}${g.name ? ' · ' + g.name : ''}`, keyboard: false }).addTo(this.gTags);
+        const circ = L.circle([g.lat, g.lon], { radius: Math.max(g.acc || 0, 1), className: cls('tagcirc'), interactive: false }).addTo(this.gTags);
+        const dot = L.marker([g.lat, g.lon], { icon: L.divIcon({ className: cls('tag-icon'), iconSize: [8, 8] }), title: `tag ${g.id}${g.name ? ' · ' + g.name : ''}`, keyboard: false }).addTo(this.gTags);
         dot.on('click', () => this._select(key));
-        ly = this._tagLayers[key] = { circ, dot, sel };
+        ly = this._tagLayers[key] = { circ, dot, sel, stale };
       } else {
         ly.circ.setLatLng([g.lat, g.lon]); ly.circ.setRadius(Math.max(g.acc || 0, 1)); ly.dot.setLatLng([g.lat, g.lon]);
-        if (ly.sel !== sel) {
-          ly.sel = sel;
-          ly.dot.setIcon(L.divIcon({ className: 'tag-icon' + (sel ? ' sel' : ''), iconSize: [8, 8] }));
-          const el = ly.circ.getElement(); if (el) el.classList.toggle('sel', sel);
+        if (ly.sel !== sel || ly.stale !== stale) {
+          ly.sel = sel; ly.stale = stale;
+          ly.dot.setIcon(L.divIcon({ className: cls('tag-icon'), iconSize: [8, 8] }));
+          const el = ly.circ.getElement(); if (el) { el.classList.toggle('sel', sel); el.classList.toggle('stale', stale); }
         }
       }
     }
     for (const k of Object.keys(this._tagLayers)) if (!seenTags.has(k)) { this.gTags.removeLayer(this._tagLayers[k].circ); this.gTags.removeLayer(this._tagLayers[k].dot); delete this._tagLayers[k]; }
-    // no site map: frame the devices once they exist
-    if (!this.S.fitted) {
-      const pts = [...m.devices, ...m.tags].filter(d => d.lat !== null && d.lon !== null).map(d => [d.lat, d.lon]);
-      if (pts.length) { this.map.fitBounds(this.L.latLngBounds(pts).pad(0.3), { maxZoom: 17 }); this.S.fitted = true; }
-    }
+    this._frame(m);
     this._drawUplinks();
     this._drawPath();
   }

@@ -7,11 +7,14 @@
 // Interface (shared with SimSource): start(ctx), stop(), devices(), tags(), kpis(), links(),
 // coverage(), uplinks(), log(), area(), now(), on(fn) -> events {type: 'change' | 'packet'}.
 
-const { esc, num, iso, dur, hms, toDate } = await import(`./util.js${new URL(import.meta.url).search}`);   // same ?v= as this module
+const { esc, num, iso, dur, hms, toDate, parseLatLon } = await import(`./util.js${new URL(import.meta.url).search}`);   // same ?v= as this module
 
 const STALE_INTERVALS = 2.5;          // ring turns "stale" after 2.5 report intervals (FR-057)
 const LOG_ROWS = 80;                  // ingest log length (FR-056)
 const TAG_RECENT_MS = 15 * 60e3;      // "Tags seen" KPI: heard in the last 15 min
+// a tag's position is stale (faded, left out of the framing) after 2.5 × the default node report
+// interval (15 min, spec Defaults): tags are reported in the frames of the nodes that hear them
+const TAG_STALE_MS = STALE_INTERVALS * 15 * 60e3;
 const REGISTRY = 'sensor.solaris_node_registry';
 const KPI = id => `sensor.solaris_kpi_${id}`;   // data-model §6
 const usable = st => st && st.state !== 'unavailable' && st.state !== 'unknown';
@@ -27,18 +30,29 @@ export class HaSource {
     this._log = []; this._updates = 0; this._lastUpdate = null;
   }
 
-  // ctx: {t, lang, catalog, area, config}
+  // ctx: {t, lang, catalog, config}. The view picks the area file from the devices' centre and
+  // hands it over with setArea(); the Gateway is the configured one, else the shown area's (FR-067).
   async start(ctx) {
     this.ctx = ctx;
-    const A = ctx.area;
-    this.gw = A ? (A.gateway ? [A.gateway.lat, A.gateway.lon] : A.center.slice()) : null;
+    this.cfgGw = parseLatLon(ctx.config && ctx.config.gateway);
+    this.gw = this.cfgGw;
+    this._area = null;
+  }
+  setArea(area) {
+    this._area = area || null;
+    const g = area && area.gateway;
+    const gw = this.cfgGw || (g ? [g.lat, g.lon] : null);
+    if (String(gw) !== String(this.gw)) { this.gw = gw; this._model = null; this._emit({ type: 'change' }); }
   }
   stop() { if (this._unsub) { this._unsub.then(u => u && u()).catch(() => {}); this._unsub = null; } }
   on(fn) { this._fns.add(fn); return () => this._fns.delete(fn); }
   _emit(ev) { for (const f of this._fns) f(ev); }
   now() { return Date.now(); }
-  area() { return this.ctx.area; }
-  subtitle() { return this.ctx.t('console.ha.subtitle', { site: iso((this.ctx.area && this.ctx.area.name) || '—') }); }
+  area() { return this._area; }
+  gateway() { return this.gw; }
+  // HA's home location (Settings → System → General), the last fallback for the map's centre
+  home() { const c = this.h && this.h.config; return c && num(c.latitude) !== null && num(c.longitude) !== null ? [num(c.latitude), num(c.longitude)] : null; }
+  subtitle() { return this.ctx.t('console.ha.subtitle', { site: iso((this._area && this._area.name) || '—') }); }
   footnote() { return this.ctx.t('console.ha.footnote'); }
   ready() { return !!this.h; }
 
@@ -122,7 +136,7 @@ export class HaSource {
       const chip = status === 'offline' ? { cls: 'crit', text: t('console.status.offline') } : status === 'stale' ? { cls: 'warn', text: t('console.status.stale') } : { cls: 'ok', text: t('console.status.ok') };
       const an = rec.an_id || null;
       nodes.push({ id, kind, shape: K.shape || 'node', mobile: !!K.mobile, infra: !!K.infra, list: true, interval, status, chip,
-        ring: status === 'offline' ? 'crit' : status === 'stale' ? 'warn' : 'ok', lat, lon, battery, rssi, readings,
+        ring: status === 'offline' ? 'crit' : status === 'stale' ? 'warn' : 'ok', lat, lon, stale: status !== 'ok', battery, rssi, readings,
         lastRx: lastRx ? lastRx.getTime() : null, an, inRegistry: !!reg[id], route: [id, ...(an ? [an] : []), 'gateway', 'HQ'] });
     }
     for (const it of Object.values(ix.items)) {
@@ -135,7 +149,9 @@ export class HaSource {
       if (!route.includes('gateway') && this.gw) route.push('gateway');
       route = [...route, 'HQ'];
       const time = toDate(a.timestamp), updated = tr ? toDate(tr.last_updated) : null;
+      const seen = (time || updated) ? (time || updated).getTime() : null;
       tags.push({ id: it.id, key: `tag:${it.id}`, lat: num(a.latitude), lon: num(a.longitude), acc: num(a.gps_accuracy), heardBy,
+        stale: seen === null || now - seen > TAG_STALE_MS,
         rssi: num(a.rssi), hops: num(a.hops), time: time ? time.getTime() : null, updated: updated ? updated.getTime() : null, route,
         chip: { cls: 'relay', text: heardBy ? t('console.status.heard', { node: heardBy }) : t('console.kind.tag') } });
     }

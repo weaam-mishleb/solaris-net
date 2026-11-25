@@ -25,10 +25,13 @@ WWW = PROJECT / "ha" / "www" / "solaris"
 VENDOR = WWW / "vendor"
 SIMULATOR_HTML = PROJECT / "docs" / "design" / "mesh-field-console.html"
 SIMULATOR_SHA256 = "efefa1ec761f05fb8aec5058be5dc43d9d3e7ea123bdd325f9347db24a5c4e25"   # as received 2026-11-24
-MODULES = ("field-console.js", "network-design.js", "console/util.js", "console/ha-source.js", "console/sim-source.js")
+MODULES = ("field-console.js", "network-design.js", "console/util.js", "console/fit.js", "console/ha-source.js",
+           "console/sim-source.js")
+AREAS = WWW / "areas"
+AREA_FILES = sorted(p for p in AREAS.glob("*.json") if p.name != "index.json")
 SCENARIOS = sorted((WWW / "console" / "scenarios").glob("*.json"))
 # Only the optional online layers may name an outside host (FR-058).
-ALLOWED_HOSTS = {"tile.openstreetmap.org", "server.arcgisonline.com", "www.openstreetmap.org"}
+ALLOWED_HOSTS = {"{s}.basemaps.cartocdn.com", "server.arcgisonline.com", "www.openstreetmap.org", "carto.com"}
 
 spec = importlib.util.spec_from_file_location("fetch_osm_area", PROJECT / "simulator" / "fetch_osm_area.py")
 osm = importlib.util.module_from_spec(spec)
@@ -66,6 +69,8 @@ def test_modules_load_nothing_from_outside(module):
     hosts = set(re.findall(r"https?://([^/'\"`\s]+)", text))
     assert hosts <= ALLOWED_HOSTS, hosts - ALLOWED_HOSTS
     assert "fonts.googleapis" not in text and "cdnjs" not in text and "unpkg" not in text
+    # OpenStreetMap's tile servers block apps (403 without a Referer): the Map layer is CARTO's
+    assert "tile.openstreetmap.org" not in text
 
 
 def test_console_uses_vendored_files_that_exist():
@@ -76,8 +81,9 @@ def test_console_uses_vendored_files_that_exist():
         assert (VENDOR / "fonts" / font).is_file(), font
 
 
-def test_site_file_is_valid():
-    area = json.loads((WWW / "area.json").read_text(encoding="utf-8"))
+@pytest.mark.parametrize("path", AREA_FILES, ids=lambda p: p.name)
+def test_area_files_are_valid(path):
+    area = json.loads(path.read_text(encoding="utf-8"))
     assert osm.check(area) == []
     assert area["fields"] and "OpenStreetMap" in area["attribution"]
 
@@ -219,12 +225,12 @@ def test_scenarios_are_complete(path):
 
 
 def test_crop_cuts_a_smaller_site_offline():
-    area = json.loads((WWW / "area.json").read_text(encoding="utf-8"))
+    area = json.loads((AREAS / "western-negev.json").read_text(encoding="utf-8"))
     lat, lon = area["center"]
     small = osm.crop(area, lat, lon, 2000, "Small")
     assert osm.check(small) == []
     assert 0 < len(small["fields"]) < len(area["fields"])
-    demo = json.loads((WWW / "console" / "areas" / "field-test-demo.json").read_text(encoding="utf-8"))
+    demo = json.loads((AREAS / "field-test-demo.json").read_text(encoding="utf-8"))
     assert osm.check(demo) == [] and "gateway" in demo
 
 
@@ -238,4 +244,21 @@ def test_standalone_page_and_panel_config():
     HALoader.add_multi_constructor("!", lambda loader, suffix, node: None)
     pkg = yaml.load((PROJECT / "ha" / "packages" / "solaris.yaml").read_text(encoding="utf-8"), Loader=HALoader)
     fc = {p["name"]: p for p in pkg["panel_custom"]}["solaris-field-console"]
-    assert fc["config"]["source"] == "ha" and (WWW / fc["config"]["area"]).is_file()
+    assert fc["config"]["source"] == "ha" and (WWW / fc["config"]["areas"]).is_file()
+    assert "area" not in fc["config"], "the live console picks the area from the devices (FR-067)"
+    assert "profile" in fc["config"] and "!env_var SOLARIS_CONSOLE_PROFILE dev" in (PROJECT / "ha" / "packages" / "solaris.yaml").read_text(encoding="utf-8")
+    for key in ("center", "gateway", "areas", "area"):   # the standalone page passes them on
+        assert f"'{key}'" in page
+
+
+def test_tile_layers_send_a_referrer_and_follow_the_theme():
+    text = (WWW / "field-console.js").read_text(encoding="utf-8")
+    assert "referrerPolicy: 'strict-origin-when-cross-origin'" in text
+    assert "basemaps.cartocdn.com/light_all/" in text and "basemaps.cartocdn.com/dark_all/" in text
+    assert "subdomains: 'abcd'" in text and "© <a href=\"https://carto.com/attributions\">CARTO</a>" in text
+
+
+def test_profiles_dev_online_field_test_offline():
+    prof = {p.stem: json.loads(p.read_text(encoding="utf-8")) for p in (WWW / "console" / "profiles").glob("*.json")}
+    assert prof["dev"]["online_fallback"] is True and prof["field-test"]["online_fallback"] is False
+    assert "SOLARIS_CONSOLE_PROFILE=dev" in (PROJECT / "docker" / ".env.example").read_text(encoding="utf-8")
