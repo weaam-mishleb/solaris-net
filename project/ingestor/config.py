@@ -16,7 +16,18 @@ WINDOW_SIZE = 50          # values kept per (device, metric) sliding window
 MIN_SAMPLES = 10          # no anomaly verdict before this many values
 Z_THRESHOLD = 2.5         # |z| above this is an anomaly
 RESET_THRESHOLD = 1000    # sequence jump treated as a counter reset, not a gap
-LOCATION_INTERVAL_S = float(os.getenv("LOCATION_INTERVAL_S", "60"))  # report delivery cycles (field test: 60 s, spec 005 FR-071)
+LOCATION_INTERVAL_S = float(os.getenv("LOCATION_INTERVAL_S", "60"))
+
+# --- Live network KPIs (spec 005 US1, data-model §2 and §6; contracts/kpi-topic.md) ----------------
+KPI_TOPIC = "solaris/data/network/stats"     # the one place the topic name lives (constitution III)
+KPI_CLIENT_ID = "solaris-data-kpi"
+KPI_VERSION = "1"
+KPI_PERIOD_S = int(os.getenv("KPI_PERIOD_S", "60"))            # MUST be <= 60: HA expires the sensors after 120 s
+KPI_PERIOD_MAX_S = 60
+KPI_WINDOW_MIN = int(os.getenv("KPI_WINDOW_MIN", "60"))        # window [now - KPI_WINDOW_MIN, now)
+KPI_LATE_THRESHOLD_S = float(os.getenv("KPI_LATE_THRESHOLD_S", "90"))   # store and forward: arrival > 90 s after gw
+KPI_HEARTBEAT_FILE = "/tmp/kpi-alive"       # touched only after the broker acknowledged a publish
+KPI_PUBACK_TIMEOUT_S = 10  # report delivery cycles (field test: 60 s, spec 005 FR-071)
 QUEUE_MAX = 10_000        # messages buffered in memory during a storage outage
 HEALTH_FILE = "/tmp/ingestor-alive"
 HEALTH_INTERVAL_SEC = 10  # touch the health file at least this often
