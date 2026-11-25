@@ -17,7 +17,7 @@ Zalman (Edge Node), Weaam Mishleb (Mesh)
 `contracts/examples/v0.1/` · check `python contracts/validate_examples.py`
 **Amended 2026-11-24** (pending this change's review): tag locations, a second topic family
 `solaris/tags/<tag_id>/location` (§1, §3.5, §6, Q6), for the field test (spec 004 FR-008).
-**Amended 2026-11-26** (pending this change's review): node sensor readings
+**Amended 2026-11-25** (pending this change's review): node sensor readings
 `solaris/nodes/<device_id>/sensors` (§1, §2, §3.6, §4, §5.5, §6, Q7), one message per SENSOR_DATA
 frame, names and units from the binary sensor registry. Additive. Needed for Sunday's demo
 (2026-11-29, Edge `edge_demo` build).
@@ -282,8 +282,8 @@ Passwords are never in the repository. Each developer creates them locally (see
 | Q3 | Ron | 2026-11-23 | In the extended network (Advanced Node, store & forward over cellular), what does `gw_received_at` mean? | **ANSWERED 2026-11-23** (Yair): the time the first device off the mesh received the frame, not arrival at HQ. Latency = `gw_received_at − timestamp` is mesh latency only. An HQ arrival time may become a separate field later |
 | Q4 | Yair | 2026-11-23 | How is the receiving device's clock (Gateway, Advanced Node) synchronized? | **ANSWERED 2026-11-23** (Yair): GPS (T-Beam L76K) and NTP over cellular when available. Unsynced: no time to nodes and no published times; frames are held with their monotonic receive time and published once synced (§5.5 clock rule; revised 2026-11-24 in the PR review) |
 | Q5 | Yair | 2026-11-23 | (downlink, v0.2+) How is command execution reported? | **ANSWERED 2026-11-23** (Yair): there is no execution report. A node sends ERROR when a command fails; success shows in its next report (e.g. REPORT_NOW reports at once). Command states: queued → delivered (ACK) → failed (ERROR), never "executed", unless the Edge layer adds an execution report later |
-| Q7 | Ron (Boaz's demo request, SCRUM-19, Edge #36) | 2026-11-26 | How do SENSOR_DATA readings reach Data & HA (Sunday's demo shows every on-board sensor)? | §3.6: `solaris/nodes/<device_id>/sensors`, one retained message per SENSOR_DATA frame, `readings[]` with `sensor_id`, registry `name` and `unit`, scaled `value`, `null` for a failed read. DEVICE_STATUS, NETWORK_STATUS and ERROR stay without a topic until after the demo. Open until every reviewer approves this change |
-| Q6 | Ron (spec 004 FR-008, Yair) | 2026-11-24 | How do tag sightings reach Data & HA for the field test? | §3.5: `solaris/tags/<tag_id>/location`, one retained message per tag, newest wins; `type` is `location` (the last topic level, as for nodes); `seq_num` is the TAG_REPORT frame's. Open until every reviewer approves this change |
+| Q6 | Ron (spec 004 FR-008, Yair) | 2026-11-24 | How do tag sightings reach Data & HA for the field test? | **ANSWERED 2026-11-25** (Yair, Weaam, PR #24): §3.5: `solaris/tags/<tag_id>/location`, one retained message per tag, newest wins; `type` is `location` (the last topic level, as for nodes); `seq_num` is the TAG_REPORT frame's |
+| Q7 | Ron (Boaz's demo request, SCRUM-19, Edge #36) | 2026-11-25 | How do SENSOR_DATA readings reach Data & HA (Sunday's demo shows every on-board sensor)? | §3.6: `solaris/nodes/<device_id>/sensors`, one retained message per SENSOR_DATA frame, `readings[]` with `sensor_id`, registry `name` and `unit`, scaled `value`, `null` for a failed read. DEVICE_STATUS, NETWORK_STATUS and ERROR stay without a topic until after the demo. Open until every reviewer approves this change |
 
 ## 8. Sign-off
 
