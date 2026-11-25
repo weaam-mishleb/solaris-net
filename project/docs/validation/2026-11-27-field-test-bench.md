@@ -1,0 +1,52 @@
+# Validation: field test bench test (spec 004), Data & HA side
+
+> **Status: PREPARED, NOT RUN.** This is the runbook and the empty record for T019 (specs/005, US0,
+> SC-012). Fill it in on Fri 2026-11-27; until then no value below is a measurement.
+
+**Date**: 2026-11-27 · **By**: Ron (Data & HA) with Yair, Oshri, Weaam · **Hardware**: 3 nodes,
+Gateway (USB to the HQ laptop), BLE tags · **Spec**: 004 (PR #23) "Fri 27 bench test: go / no-go"
+
+## Before the bench test (Thu 26)
+
+| Step | Command / action | Done |
+|---|---|---|
+| Tags contract | PR #24 rebased on main (§7 keeps Q2–Q5 and Q6) and merged; then the default `acl` gets the tag lines (T073-style). Until then: `MOSQUITTO_ACL=acl.proposed` in `docker/.env` | ☐ |
+| Stack | `docker compose -f docker/docker-compose.yml up -d --build`; all 4 services `healthy` | ☐ |
+| Clean HA | `python simulator/ha_tidy.py --apply --nodes '*' --tags '*'` → 0 Solaris devices | ☐ |
+| Site file | spec 004 Q4 site: `python simulator/fetch_osm_area.py --lat … --lon … --radius-km 2 --gateway LAT,LON --name "…" --out ha/www/solaris/area.json` (bench: the building's position is enough); raise `?v=` of the panel | ☐ |
+| Field Console | opens as the first page; Map/Satellite fall back to Fields offline | ☐ |
+
+## During (record the clock times, UTC)
+
+| Item | Value |
+|---|---|
+| Start / end | |
+| Gateway / HQ position (phone GPS) | |
+| Nodes: id, true position (phone), distance to the Gateway | |
+| Tags: write `truth.csv` (`tag_id,placed_next_to,lat,lon,note`) as they are placed | |
+| Moved node / moved tag (time, from, to) | |
+| Screenshots: Field Console, HA Map, device table | `docs/validation/2026-11-27-field-test-bench/` |
+
+## After: raw data and KPIs (spec 004 "KPIs for the field test")
+
+```bash
+R="docker compose -f docker/docker-compose.yml exec -T data-ingestor python -m ingestor.report"
+$R tags --since <start> --until <end> --format csv          > raw/tags.csv
+$R tags --since <start> --until <end> --latest --format csv > raw/tags_latest.csv
+$R delivery --since <start> --until <end>                   > raw/delivery.txt
+$R latency --since <start> --until <end>                    > raw/latency.txt   # if gw_received_at is sent
+python simulator/tag_kpis.py --truth truth.csv --latest raw/tags_latest.csv --csv raw/tag_kpis.csv
+```
+
+Keep with the raw data: Gateway USB log, `publish.py` summary, the ingestor database export
+(`pg_dump`), `truth.csv`. Raw files go to the team share (not git), their location below.
+
+| KPI (owner) | How | Value |
+|---|---|---|
+| Node position delivery (Ron) | `report delivery`: received ÷ (received + missing) per node | |
+| Latency (Ron, Yair) | `report latency` (gw_received_at − timestamp) | |
+| Tag detection rate (Yair) | `tag_kpis.py` | |
+| Tag placement (Yair) | `tag_kpis.py` | |
+| Node position error (Oshri) | reported vs phone position | |
+
+Raw data location: … · Go / no-go for the field: …

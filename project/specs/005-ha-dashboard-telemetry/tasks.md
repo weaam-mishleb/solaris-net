@@ -80,6 +80,7 @@ test. Fields: `data-model.md §10`; design: research R15.
 
 - [X] T017 [US0] Run on the stack with `acl.proposed`: validator, `ingestor/tests` in the stack (both back ends), `map_demo.py --tags 50 --walk-tag 30`, HA Map check, `report tags` CSV. Record raw outputs in `docs/validation/2026-11-24-field-test-us0-sim.md` (quickstart F1–F8) and update `docs/STATUS.md`.
 - [X] T018 [P] [US0] Update `ingestor/README.md` (tags pipeline, `report tags`), `ha/README.md` (tags on the Map, `solaris_remove_tag`) and `docker/README.md` (`MOSQUITTO_ACL`).
+- [X] T094 [P] [US0] **Done 2026-11-25** Create `simulator/tag_kpis.py` and `simulator/test_tag_kpis.py`: tag detection rate and tag placement (spec 004 KPI table) from a `truth.csv` written on the day and `report tags --latest --format csv`, plus true-vs-shown distance per tag; stdlib only. Re-ran F1–F8 on the rebased branch: all PASS (`docs/validation/2026-11-25-field-test-us0-rerun.md`); prepared the T019 runbook and empty record `docs/validation/2026-11-27-field-test-bench.md`.
 - [ ] T019 [US0] After the Friday 2026-11-27 bench test (spec 004): record setup, true positions, raw data location and the tag detection and placement numbers from `report tags --latest` in `docs/validation/2026-11-27-field-test-bench.md` (SC-012). Needs the real hardware.
 
 **Checkpoint**: F1–F8 pass on the simulator; the contract PR is merged; the default `acl` has the tag lines.

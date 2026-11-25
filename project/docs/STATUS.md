@@ -1,4 +1,4 @@
-# Status: Ron's layer (Data & Home Assistant), updated 2026-11-24 (feature 005 US0: field-test tags)
+# Status: Ron's layer (Data & Home Assistant), updated 2026-11-25 (005 committed locally, rebased)
 
 Handoff note so a new session starts with the same context. Read this first, then the files it
 links. Paths are relative to `project/` unless they start with `../`.
@@ -7,38 +7,31 @@ links. Paths are relative to `project/` unless they start with `../`.
 
 | | |
 |---|---|
-| Git | **Phase B merged into `main` as PR #20** (merge commit `76cadcc`, 2026-11-24). Branch `003-data-management-service` is done; start new work on a fresh branch from `origin/main` |
-| Older branches | `Ron` and `002-phase-a-mqtt-mvp`: fully merged into `main`, nothing pending |
+| Git | `main` = `babd6d5` (PR #21 merged 2026-11-25, after #17, #18, #19, #25). Branch **`005-ha-dashboard-telemetry`**: 13 local commits on `babd6d5`, **not pushed**, no PR yet |
 | Constitution | v2.0.2 (`.specify/memory/constitution.md`): `ingestor/` is Ron's folder |
-| Spec Kit feature | **`specs/005-ha-dashboard-telemetry/`** (`.specify/feature.json` points at it), branch `005-ha-dashboard-telemetry` (local; fast-forwarded to `origin/main` f537eca on 2026-11-24 night, work still uncommitted). Renumbered from 004 because Yair's PR #23 uses `specs/004-field-test-locations`. **Priority: User Story 0** = spec 004's Data & HA rows (FR-008 tags contract, FR-009 HA map, FR-010 ingestor), deadline Thu 2026-11-26; the dashboard stories come after it |
+| Spec Kit feature | **`specs/005-ha-dashboard-telemetry/`** (`.specify/feature.json` points at it). US0 (field test) first, deadline Thu 2026-11-26; US9 Field Console and the operator view done early (T074–T093) |
 | Field test (spec 004, Yair, PR #23) | Contracts merged Wed 25, layers done against mocks Thu 26, bench test Fri 27, field test Sat/Sun, results Mon 30 |
-| Contract change in review | **PR #24** (branch `contract/mqtt-v0.1-tags`, from `origin/main` 2382242; commits `d56b6cd` contract, `26a38b4` test fix; **2026-11-24 night: local commit adds optional `timestamp_source` (Yair's review), not pushed: see `docs/pr/overnight-2026-11-24.md`**): §3.5 `solaris/tags/<tag_id>/location`, schema `$defs/tag_location`, 8 examples, validator topic-family dispatch, §6, Q6, plus `ingestor/tests/test_models.py` (node fixtures only). Needed by Wed 25; merge after #21 (one §7 table conflict, I rebase). Reviewers Yair, Weaam, Oshri. Body: `docs/pr/contract-tags-pr-body.md` |
-| Contract change in review | **PR #21** (branch `contract/mqtt-v0.1-seq-and-an-clock`, commit `f278b15`): contract v0.1 §5.5 `seq_num` = epoch × 65 536 + seq, `gw_received_at` = first device off the mesh, Advanced Node clock rule; §7 Q2–Q5 answered. Open, reviewers Yair, Weaam, Oshri |
+| Contract change in review | **PR #24** (`contract/mqtt-v0.1-tags`, head `2a3b495` pushed 2026-11-25 with Yair's optional `timestamp_source`): §3.5 tag topic, schema, examples, validator, `ingestor/tests/test_models.py`. **Now conflicts with main in §7** (after #21): rebase or merge main, keeping Q2–Q5 then Q6 (Ron to ask). Body: `docs/pr/contract-tags-pr-body.md` (paste the "Review change" section) |
+| Merged | PR #21 (seq_num epoch rule, `gw_received_at`, AN clock) |
 
-### Uncommitted work (nothing committed yet; commit only when Ron says)
+### Working copy
 
-Two changes share the working tree; split them by path when committing:
+PR #24's files (`contracts/*`, `contracts/examples/v0.1/*/tag_location__*.json`,
+`ingestor/tests/test_models.py`) are **uncommitted** on 005, merged over #21's text (§7 both rows):
+they belong to #24 and disappear once #24 is in `main`. Everything else is committed. Backups:
+`backup/wip-2026-11-25`, `backup/005-ha-dashboard-telemetry-2026-11-25` (and the 2026-11-24 ones).
+Local-only: `docs/pr/`; `docker/.env` has `MOSQUITTO_ACL=acl.proposed` until #24 is merged.
 
-| Goes to | Files |
-|---|---|
-| **Already in PR #24** (identical copies stay here; they disappear from the diff once #24 is in `main` and this branch is rebased) | `contracts/mqtt-v0.1.md`, `contracts/schemas/mqtt-v0.1.schema.json`, `contracts/validate_examples.py`, `contracts/README.md`, `contracts/examples/v0.1/{valid,invalid}/tag_location__*.json`, `ingestor/tests/test_models.py` |
-| **Feature 005 PR** (`005-ha-dashboard-telemetry`, opened only after the contracts PR is merged) | `specs/005-ha-dashboard-telemetry/`, `docs/design/mesh-field-console.html`, `ha/www/solaris/`, `ha/tests/test_console.py`, `simulator/fetch_osm_area.py`, `docs/validation/2026-11-24-field-console*`, `docs/design/ha-integration-proposal.md`, `ingestor/` (tag pipeline, migration 0002, `report tags`, `tests/test_tags.py`), `ha/packages/solaris.yaml` (tag trackers, node pin icon), `simulator/map_demo.py`, `docker/` (selectable ACL, `acl.proposed`, `.env.example`), READMEs, `docs/validation/2026-11-24-field-test-us0-sim.md`, this file |
+## Feature 005, User Story 0 (field test): done on the simulator, re-run after the rebase
 
-Local-only: `docs/pr/` (PR body drafts, excluded via `.git/info/exclude`); `docker/.env` has
-`MOSQUITTO_ACL=acl.proposed` for testing the tag topic, set it back to `acl` (or remove it) after
-the contracts PR is merged and the tag lines are in `acl`.
-
-## Feature 005, User Story 0 (field test): done on the simulator
-
-- Tasks T001–T018 of `specs/005-ha-dashboard-telemetry/tasks.md` done; T019 (bench test record)
-  waits for Fri 27.
-- Validation `docs/validation/2026-11-24-field-test-us0-sim.md`: F1–F8 pass (contract validator OK;
-  170 ingestor tests in the stack; 21 tag trackers on the HA Map; walking tag; no node/tag clash;
-  32 sightings stored, each frame counted once, PDR 1.0; invalid tag message rejected).
-- Run: `python simulator/map_demo.py --nodes 3 --tags 20 --walk-tag 20` (needs `acl.proposed`
-  until the contracts PR is merged), then `python -m ingestor.report tags --since … [--latest]`.
-- Next: PR #24 merged by Wed (after #21); then rebase this branch on `main`, copy the 2 tag
-  lines from `acl.proposed` into `acl` (T014) and open the feature PR; bench test Fri 27 (T019).
+- T001–T018 and T094 done; T019 (bench test record) waits for Fri 27: runbook and empty record in
+  `docs/validation/2026-11-27-field-test-bench.md`.
+- F1–F8 pass, first `docs/validation/2026-11-24-field-test-us0-sim.md`, again on the rebased branch
+  `docs/validation/2026-11-25-field-test-us0-rerun.md` (41 sightings, PDR 1.0, invalid rejected).
+- Tag KPIs on the day: `python simulator/tag_kpis.py --truth truth.csv --latest latest.csv`.
+- HA is empty and tidy (`simulator/ha_tidy.py`): Field Console is the default page, operator sidebar.
+- Next: PR #24 rebased and merged; copy the 2 tag lines from `acl.proposed` into `acl` (T073);
+  regenerate `area.json` for the real site (`fetch_osm_area.py --gateway`); open the 005 PR.
 
 ## Feature 005 after US0: Setup, Foundational and US2 done (2026-11-24, uncommitted)
 
