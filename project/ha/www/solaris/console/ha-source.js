@@ -12,6 +12,9 @@ const { esc, num, iso, dur, hms, toDate, parseLatLon } = await import(`./util.js
 const STALE_INTERVALS = 2.5;          // ring turns "stale" after 2.5 report intervals (FR-057)
 const LOG_ROWS = 80;                  // ingest log length (FR-056)
 const TAG_RECENT_MS = 15 * 60e3;      // "Tags seen" KPI: heard in the last 15 min
+const HIST_MS = 6 * 3600e3;           // sparkline history loaded from HA for a reading (US11, FR-085)
+const HIST_POINTS = 60;               // ... thinned to this many points, then live values appended
+const MAX_TILES = 12;                 // sensor tiles in the device panel
 // a tag's position is stale (faded, left out of the framing) after 2.5 × the default node report
 // interval (15 min, spec Defaults): tags are reported in the frames of the nodes that hear them
 const TAG_STALE_MS = STALE_INTERVALS * 15 * 60e3;
@@ -28,6 +31,7 @@ export class HaSource {
     this.controls = null;
     this._fns = new Set();
     this._log = []; this._updates = 0; this._lastUpdate = null;
+    this._hist = {}; this._histPending = new Set();
   }
 
   // ctx: {t, lang, catalog, config}. The view picks the area file from the devices' centre and
@@ -124,10 +128,15 @@ export class HaSource {
         const dc = st.attributes.device_class, diag = ix.byEntity[eid] && ix.byEntity[eid].category;
         if (dc === 'battery' && usable(st)) battery = num(st.state);
         else if (dc === 'signal_strength' && usable(st)) rssi = num(st.state);
-        if (!diag && dc !== 'timestamp' && usable(st) && num(st.state) !== null) {
-          readings.push({ label: String(st.attributes.friendly_name || eid).replace(/^Solaris \S+ /, ''), value: num(st.state), unit: st.attributes.unit_of_measurement || '' });
+        // every non-diagnostic reading, also a failed one (unknown -> value null, shown as "—")
+        if (!diag && dc !== 'timestamp' && st.state !== 'unavailable' && dc !== 'battery' && dc !== 'signal_strength') {
+          const label = String(st.attributes.friendly_name || eid).replace(/^Solaris \S+ /, '');
+          const order = Number((/(\d+)$/.exec(label) || [0, 9999])[1]);   // "Temperature 1" .. "Heading 33"
+          readings.push({ eid, label, order, value: num(st.state), unit: st.attributes.unit_of_measurement || '',
+            hist: this._hist[eid] ? this._hist[eid].slice() : null });
         }
       }
+      readings.sort((a, b) => a.order - b.order || a.label.localeCompare(b.label));
       // the profile's report interval (field test: 30 s, FR-073) wins over the kind's helper (minutes)
       const ivState = h.states[`input_number.solaris_interval_${kind}_min`];
       const interval = this.ivMin || (ivState ? num(ivState.state) : null);
@@ -192,7 +201,7 @@ export class HaSource {
       if (d.an) facts.push([t('console.fact.via'), esc(d.an)]);
       if (d.tagsHeard.length) facts.push([t('console.fact.tags'), `<span class="ltr">${d.tagsHeard.map(esc).join(', ')}</span>`]);
     }
-    return { sub: `${fmt.kindName(d.kind)} · ${t(d.mobile ? 'console.mobility.mobile' : 'console.mobility.fixed')}`, hint: t('console.hint_node'), facts, readings: d.readings.slice(0, 6) };
+    return { sub: `${fmt.kindName(d.kind)} · ${t(d.mobile ? 'console.mobility.mobile' : 'console.mobility.fixed')}`, hint: t('console.hint_node'), facts, readings: this._withHistory(d.readings.slice(0, MAX_TILES)) };
   }
 
   kpis() {
@@ -287,9 +296,31 @@ export class HaSource {
     if (rows.length) this._lastUpdate = rows[0].t;
   }
 
+  // ----- sparklines: HA's recorded history of a reading, loaded once when it is first shown -----
+  _withHistory(readings) {
+    const missing = readings.map(r => r.eid).filter(e => e && !(e in this._hist) && !this._histPending.has(e));
+    if (missing.length && this.h && this.h.callWS) {
+      missing.forEach(e => this._histPending.add(e));
+      this.h.callWS({ type: 'history/history_during_period', start_time: new Date(Date.now() - HIST_MS).toISOString(),
+        entity_ids: missing, minimal_response: true, no_attributes: true, significant_changes_only: false })
+        .then(res => {
+          for (const e of missing) {
+            const vals = ((res && res[e]) || []).map(x => num(x.s)).filter(v => v !== null);
+            const step = Math.max(1, Math.ceil(vals.length / HIST_POINTS));
+            this._hist[e] = vals.filter((_, i) => i % step === 0 || i === vals.length - 1);
+          }
+        })
+        .catch(() => { for (const e of missing) this._hist[e] = []; })
+        .finally(() => { missing.forEach(e => this._histPending.delete(e)); this._model = null; this._emit({ type: 'change' }); });
+    }
+    return readings;
+  }
+
   _onState(data) {
     if (!data || !data.new_state) return;
     this._model = null;
+    const hist = this._hist[data.entity_id];
+    if (hist) { const v = num(data.new_state.state); if (v !== null) { hist.push(v); if (hist.length > 2 * HIST_POINTS) hist.shift(); } }
     const r = this._row(data.entity_id, data.new_state, data.old_state, new Date());
     if (!r) return;
     this._log.unshift(r);

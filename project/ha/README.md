@@ -13,6 +13,7 @@ It does everything for contract v0.1, and **no per-node YAML is ever needed**:
 | **Settings** | 8 `input_number.solaris_*` helpers (battery thresholds, recovery margins, missed reports, reporting interval). Defaults are seeded once on first start and then remembered. Edit them in *Settings → Devices & services → Helpers*. |
 | **Node registry** | `sensor.solaris_node_registry`. Its state is the number of known nodes, and its `nodes` attribute holds per-node `first_seen`, `last_rx`, `battery_severity` and `offline`. Excluded from the recorder. |
 | **Ingest** (`automation.solaris_ingest`) | Receives `solaris/nodes/+/battery\|heartbeat\|location` and ignores invalid messages (contract §3.4). On a node's first message it publishes 5 MQTT Discovery configs, so the device appears with voltage, battery %, last seen, a map pin and online. It also runs the battery check and clears the offline state. |
+| **Sensor readings** (`script.solaris_publish_sensor_discovery`, specs/005 US11) | `solaris/nodes/+/sensors` (contract §3.6): one sensor entity per node, `name` and `sensor_id`, unique_id `solaris_<id>_<name>_<sensor_id>`, registered the first time that reading arrives. One mapping gives device class and unit for temperature, humidity, pressure, voltage, illuminance and altitude (distance); other names get the message's unit and no class. Chip voltages and temperatures (ids 10–13, 27) are diagnostic. A `null` value (failed reading) shows *unknown*; a reading missing from a message keeps its last value. No per-type code. |
 | **Battery alerts** (`script.solaris_evaluate_battery`) | Warning/critical with a recovery margin. One notification per node, `solaris_low_battery_<id>`. |
 | **Offline alerts** (`automation.solaris_offline_sweep`) | Runs every minute. Marks a node offline after `missed_reports × interval` with no message, raises `solaris_offline_<id>`, and turns its `Online` sensor off. |
 | **Remove node** (`script.solaris_remove_node`) | Deletes a node's device, entities, alerts and registry entry. The node re-registers if it publishes again. |
@@ -36,7 +37,7 @@ Clear them first with the `publisher` account (run from `project/`; the credenti
 `docker/.mqtt-credentials`):
 
 ```sh
-for t in battery heartbeat location; do
+for t in battery heartbeat location sensors; do
   docker exec solaris-mosquitto mosquitto_pub -u publisher -P '<SOLARIS_MQTT_PASSWORD>' \
     -q 1 -r -n -t "solaris/nodes/node-01/$t"
 done

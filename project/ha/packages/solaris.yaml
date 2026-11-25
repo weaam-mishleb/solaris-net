@@ -488,6 +488,8 @@ automation:
         topic: "solaris/nodes/+/heartbeat"
       - trigger: mqtt
         topic: "solaris/nodes/+/location"
+      - trigger: mqtt   # node sensor readings (contract section 3.6; specs/005 US11)
+        topic: "solaris/nodes/+/sensors"
     variables:
       kinds: *solaris_kinds
       device_id: "{{ trigger.topic.split('/')[2] }}"
@@ -512,6 +514,20 @@ automation:
         {%- elif ok and mtype == 'heartbeat' and 'uptime_sec' in p -%}
           {%- set u = p.get('uptime_sec') -%}
           {%- set ok = u is integer and u is not boolean and u >= 0 -%}
+        {%- elif ok and mtype == 'sensors' -%}
+          {#- section 3.6: 1-64 readings {sensor_id 0-255, name, unit <= 16, value number or null}, unique ids -#}
+          {%- set rs = p.get('readings') -%}
+          {%- set ns = namespace(ok=(rs is list and 1 <= rs | count <= 64), ids=[]) -%}
+          {%- for r in (rs if rs is list else []) -%}
+            {%- if not (r is mapping and r.get('sensor_id') is integer and r.get('sensor_id') is not boolean
+                        and 0 <= r.get('sensor_id') <= 255 and r.get('sensor_id') not in ns.ids
+                        and r.get('name') is string and r.get('name') is match('^[a-z][a-z0-9_]{0,31}$')
+                        and r.get('unit') is string and r.get('unit') | length <= 16
+                        and (r.get('value') is none or (r.get('value') is number and r.get('value') is not boolean))) -%}
+              {%- set ns.ok = false -%}
+            {%- else -%}{%- set ns.ids = ns.ids + [r.get('sensor_id')] -%}{%- endif -%}
+          {%- endfor -%}
+          {%- set ok = ns.ok -%}
         {%- endif -%}
         {{ ok }}
     conditions:
@@ -527,6 +543,18 @@ automation:
           # specs/005 R1: the ONLY prefix lookup. Stored in the registry (NodeRecord.kind) on the
           # first message; nodes registered before specs/005 get it (and new discovery) once.
           needs_kind: "{{ is_new or rec.kind is not defined }}"
+          # section 3.6: readings HA has not registered yet for this node, as `<name>_<sensor_id>`
+          new_readings: >-
+            {%- set known = (rec.get('readings') if rec else none) or [] -%}
+            {%- set ns = namespace(out=[]) -%}
+            {%- if mtype == 'sensors' -%}
+              {%- for r in p.get('readings') if (r.name ~ '_' ~ r.sensor_id) not in known -%}
+                {%- set ns.out = ns.out + [{'sensor_id': r.sensor_id, 'name': r.name, 'unit': r.unit}] -%}
+              {%- endfor -%}
+            {%- endif -%}{{ ns.out }}
+          new_keys: >-
+            {%- set ns = namespace(out=[]) -%}
+            {%- for r in new_readings -%}{%- set ns.out = ns.out + [r.name ~ '_' ~ r.sensor_id] -%}{%- endfor -%}{{ ns.out }}
           kind: >-
             {%- if not needs_kind -%}{{ rec.kind }}
             {%- else -%}
@@ -554,6 +582,16 @@ automation:
               payload: "online"
               retain: true
               qos: 1
+      # --- Sensor readings HA has not seen yet: one sensor each, via one script (FR-084) -------
+      - if:
+          - condition: template
+            value_template: "{{ new_readings | count > 0 }}"
+        then:
+          - action: script.solaris_publish_sensor_discovery
+            data:
+              device_id: "{{ device_id }}"
+              kind: "{{ kind }}"
+              readings: "{{ new_readings }}"
 
       # --- Offline -> online (D8, FR-022) ---------------------------------------------------
       - if:
@@ -602,6 +640,8 @@ automation:
               device_id: "{{ device_id }}"
               rx: "{{ rx }}"
               kind: "{{ kind }}"
+              # registered sensor readings (NodeRecord.readings), merged by the registry
+              reading_keys: "{{ new_keys }}"
 
       # Wait until the registry shows this message, so the next queued message reads fresh
       # state (no duplicate discovery, no stale battery severity).
@@ -854,6 +894,71 @@ script:
                 retain: true
                 qos: 1
 
+  # One HA sensor per node reading (contract section 3.6; specs/005 US11, FR-084, data-model
+  # section 12). No per-type code: device class and unit come from the one mapping below, the
+  # diagnostic category from one list of sensor_ids (Edge field-demo table: 10, 11 battery and USB
+  # voltage; 12, 13, 27 PMU, processor and IMU temperature). Unknown names: the message's unit,
+  # no class. The value template picks the reading by sensor_id and name; null -> unknown; a reading
+  # missing from a later message keeps its last value (contract: a frame may carry a subset).
+  solaris_publish_sensor_discovery:
+    alias: "Solaris: publish sensor discovery"
+    mode: queued
+    max: 200
+    fields:
+      device_id: { description: "Node id", required: true }
+      readings: { description: "List of {sensor_id, name, unit} to register", required: true }
+      kind: { description: "Kind key; default: from the registry", required: false }
+    variables:
+      kinds: *solaris_kinds
+      classes: &solaris_sensor_classes
+        temperature: { device_class: temperature, unit: "°C" }
+        humidity: { device_class: humidity, unit: "%" }
+        pressure: { device_class: atmospheric_pressure, unit: "hPa" }
+        voltage: { device_class: voltage, unit: "V" }
+        illuminance: { device_class: illuminance, unit: "lx" }
+        altitude: { device_class: distance, unit: "m" }
+      diagnostic_ids: &solaris_sensor_diagnostic_ids [10, 11, 12, 13, 27]
+    sequence:
+      - variables:
+          k: >-
+            {{ kind if kind is defined and kind else
+               (((state_attr('sensor.solaris_node_registry', 'nodes') or {}).get(device_id) or {}).get('kind') or 'unknown') }}
+          row: "{{ (kinds | selectattr('key', 'eq', k) | list + kinds | selectattr('key', 'eq', 'unknown') | list) | first }}"
+          timeout_s: >-
+            {{ ((states('input_number.solaris_offline_missed_reports') | float(3))
+                * (states('input_number.solaris_interval_' ~ row.key ~ '_min') | float(row.interval)) * 60) | int }}
+      - repeat:
+          for_each: "{{ readings }}"
+          sequence:
+            - variables:
+                key: "{{ repeat.item.name }}_{{ repeat.item.sensor_id }}"
+                config: >-
+                  {%- set r = repeat.item -%}
+                  {%- set cls = classes.get(r.name) -%}
+                  {%- set vt = "{% set r = (value_json.readings or []) | selectattr('sensor_id', 'eq', " ~ r.sensor_id
+                       ~ ") | selectattr('name', 'eq', '" ~ r.name ~ "') | list %}"
+                       ~ "{% if r %}{{ 'None' if r[0].value is none else r[0].value }}"
+                       ~ "{% elif this is defined and this.state not in ['unknown', 'unavailable'] %}{{ this.state }}"
+                       ~ "{% else %}None{% endif %}" -%}
+                  {%- set c = {
+                       'name': (r.name | replace('_', ' ') | capitalize) ~ ' ' ~ r.sensor_id,
+                       'unique_id': 'solaris_' ~ device_id ~ '_' ~ r.name ~ '_' ~ r.sensor_id,
+                       'state_topic': 'solaris/nodes/' ~ device_id ~ '/sensors', 'value_template': vt,
+                       'state_class': 'measurement', 'expire_after': timeout_s,
+                       'device': {'identifiers': ['solaris_' ~ device_id], 'name': 'Solaris ' ~ device_id,
+                                  'manufacturer': 'Solaris Net', 'model': 'node (contract v0.1)', 'suggested_area': row.area},
+                       'origin': {'name': 'Solaris Net HA package'}} -%}
+                  {%- if cls -%}{%- set c = dict(c, device_class=cls.device_class, unit_of_measurement=cls.unit) -%}
+                  {%- elif r.unit -%}{%- set c = dict(c, unit_of_measurement=r.unit) -%}{%- endif -%}
+                  {%- if r.sensor_id in diagnostic_ids -%}{%- set c = dict(c, entity_category='diagnostic') -%}{%- endif -%}
+                  {{ c }}
+            - action: mqtt.publish
+              data:
+                topic: "homeassistant/sensor/{{ device_id }}/{{ key }}/config"
+                payload: "{{ config | to_json }}"
+                retain: true
+                qos: 1
+
   # Battery severity with hysteresis (D7). Returns {"severity": "none"|"warning"|"critical"}.
   solaris_evaluate_battery:
     alias: "Solaris: evaluate battery"
@@ -963,6 +1068,17 @@ script:
     sequence:
       - variables:
           objects: *solaris_discovery_objects
+          # registered sensor readings (section 3.6): sensor/<name>_<sensor_id>
+          sensor_keys: "{{ (((state_attr('sensor.solaris_node_registry', 'nodes') or {}).get(device_id) or {}).get('readings')) or [] }}"
+      - repeat:
+          for_each: "{{ sensor_keys }}"
+          sequence:
+            - action: mqtt.publish
+              data:
+                topic: "homeassistant/sensor/{{ device_id }}/{{ repeat.item }}/config"
+                payload: ""
+                retain: true
+                qos: 1
       - repeat:
           for_each: "{{ objects }}"
           sequence:
@@ -1029,7 +1145,7 @@ panel_custom:
     sidebar_title: "Field Console"
     sidebar_icon: mdi:access-point-network
     url_path: field-console
-    module_url: /local/solaris/field-console.js?v=11
+    module_url: /local/solaris/field-console.js?v=12
     require_admin: false
     config:
       source: ha

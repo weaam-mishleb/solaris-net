@@ -26,7 +26,7 @@ spec.loader.exec_module(tidy)
 def discovery_entries() -> dict[str, str]:
     """component/object -> its config dict text, from script.solaris_publish_discovery."""
     start = PACKAGE.index("  solaris_publish_discovery:")
-    block = PACKAGE[start:PACKAGE.index("  solaris_evaluate_battery:", start)]
+    block = PACKAGE[start:PACKAGE.index("\n  solaris_", start + 10)]   # up to the next script
     parts = re.split(r"\n\s*'((?:sensor|binary_sensor|device_tracker)/[a-z_]+)': \{", block)
     return {parts[i]: parts[i + 1] for i in range(1, len(parts), 2)}
 
