@@ -8,7 +8,7 @@ Cases (spec 003 user stories):
    1. onboarding + reserved fields          US1  node_onboarded audit, rssi/snr/fw_ver in extra_data
    2. unknown sensor fields                 US1  temperature/solar_mv land in extra_data (JSONB)
    3. location                              US1  lat/lon columns
-   4. sequence gap 2 -> 5                   US2  missing_data_events (2 missing) + sequence_gap audit
+   4. seq gap 2 -> 5                        #29  seq gap row (2 skipped) + INFO seq_gap audit, not a loss
    5. late message (seq 4 after 5)          US2  stored, marked duplicate, no new gap
    6. retained replay (same message again)  US2  stored once only
    7. number sent as text                   US1  rejected, audit names `voltage`, nothing stored
@@ -18,7 +18,7 @@ Cases (spec 003 user stories):
   11. node reboot (seq back to 0)           US2  sequence_reset, reason zero
   12. counter jump > 1000                   US2  sequence_reset, reason forward_jump (warning)
   13. sudden voltage drop                   US5  anomaly audit (|z| > 2.5); HA shows a critical alert
-  14. delivery report                       KPI  python -m ingestor.report delivery
+  14. delivery report                       KPI  python -m ingestor.report delivery (reporting rate at HQ)
   15. boot counters (seq_num = epoch*65536+seq) US2  5:65535 -> 6:0 is next; 3:65000 -> 4:0 is a
       reboot (no missing); 5:10 -> 5:14 is a gap of 3 within one boot
   16. mesh latency and clock source         US3  latency = gw_received_at - timestamp; none without
@@ -152,21 +152,21 @@ def run(demo: Demo) -> None:
     demo.publish(demo.message("location", 2, age_sec=45, lat=32.1054, lon=35.1742))
     demo.check("lat/lon stored", f"select lat||','||lon from {rec} and msg_type='location'", "32.1054,35.1742")
 
-    print("\n4. Sequence gap: 2 -> 5 (messages 3 and 4 lost on the mesh)")
+    print("\n4. Seq gap: 2 -> 5 (values 3 and 4 skipped: not lost messages, contract section 5.5 after #29)")
     gap_msg = demo.publish(demo.message("heartbeat", 5, uptime_sec=420))
-    demo.check("missing_data_events: expected 3, received 5, missing 2",
+    demo.check("seq gap row: expected 3, received 5, skipped 2",
                f"select expected_seq||'/'||received_seq||'/'||missing_count from missing_data_events "
                f"where device_id='{d}'", "3/5/2")
-    demo.check("sequence_gap audit linked to the missing event",
-               f"select (a.details->>'missing_event_id')::bigint = m.id and m.audit_id = a.id "
+    demo.check("INFO seq_gap audit linked to the seq gap row",
+               f"select (a.details->>'seq_gap_id')::bigint = m.id and m.audit_id = a.id and a.severity = 'info' "
                f"from audit_logs a join missing_data_events m on m.device_id = a.device_id "
-               f"where a.device_id='{d}' and a.event_type='sequence_gap'", "t")
+               f"where a.device_id='{d}' and a.event_type='seq_gap'", "t")
 
     print("\n5. Late arrival: seq 4 shows up after 5")
     demo.publish(demo.message("heartbeat", 4, age_sec=30, uptime_sec=360))
     demo.check("stored and marked duplicate", f"select extra_data->'_ingest'->>'duplicate' from {rec} and seq_num=4",
                "true")
-    demo.check("no second gap recorded", f"select count(*) from missing_data_events where device_id='{d}'", 1)
+    demo.check("no second seq gap recorded", f"select count(*) from missing_data_events where device_id='{d}'", 1)
 
     print("\n6. Retained replay: the exact message from case 4 is delivered again")
     demo.publish(gap_msg)
@@ -203,7 +203,7 @@ def run(demo: Demo) -> None:
     demo.publish(demo.message("heartbeat", 3000, uptime_sec=123))
     demo.check("sequence_reset, reason forward_jump, severity warning",
                audits(d, "sequence_reset", "and details->>'reason'='forward_jump' and severity='warning'"), 1)
-    demo.check("no missing-data event for a jump", f"select count(*) from missing_data_events where device_id='{d}'", 1)
+    demo.check("no seq gap row for a jump", f"select count(*) from missing_data_events where device_id='{d}'", 1)
 
     print("\n13. Sudden voltage drop after a stable period")
     seq = 3001
@@ -215,12 +215,15 @@ def run(demo: Demo) -> None:
     z = scalar(f"select details->>'z' from audit_logs where device_id='{d}' and event_type='anomaly'")
     print(f"   {DIM}z = {z}; Home Assistant also shows a critical low-battery notification (6 %){RESET}")
 
-    print("\n14. Delivery report for this node (Packet Delivery Ratio KPI)")
+    print("\n14. Delivery report for this node (reporting rate at HQ; the radio PDR is tools/kpi/link_report.py)")
     out = subprocess.run([*COMPOSE, "exec", "-T", "data-ingestor", "python", "-m", "ingestor.report", "delivery",
                           "--since", iso(datetime.now(timezone.utc) - timedelta(hours=1)), "--device", d],
                          capture_output=True, text=True, cwd=PROJECT)
     print("   " + out.stdout.strip().replace("\n", "\n   "))
-    demo.check("report counts the 2 lost messages", f"select sum(missing_count) from missing_data_events "
+    demo.check("report header: LOCATION cycles, no PDR, no missing",
+               "select 1", 1 if ("cycles_expected" in out.stdout and "seq_skipped" in out.stdout
+                                 and "link_report.py" in out.stdout and "missing" not in out.stdout.lower()) else 0)
+    demo.check("seq values skipped kept for analysis (2)", f"select sum(missing_count) from missing_data_events "
                f"where device_id='{d}'", 2)
 
     def sn(epoch: int, seq: int) -> int:
@@ -236,7 +239,7 @@ def run(demo: Demo) -> None:
     demo.publish(on(wrap, demo.message("heartbeat", sn(6, 0))))
     demo.check("5:65535 -> 6:0 is the next message (no reset, no gap)",
                f"select count(*) from audit_logs where device_id='{wrap}' "
-               f"and event_type in ('sequence_reset','sequence_gap')", 0)
+               f"and event_type in ('sequence_reset','seq_gap')", 0)
     demo.check("... and both are stored", f"select count(*) from telemetry_records where device_id='{wrap}'", 2)
     demo.publish(on(boot, demo.message("heartbeat", sn(3, 65000))))
     demo.publish(on(boot, demo.message("heartbeat", sn(4, 0))))
@@ -246,9 +249,9 @@ def run(demo: Demo) -> None:
     demo.check("... and not a gap of 535", f"select count(*) from missing_data_events where device_id='{boot}'", 0)
     demo.publish(on(gapn, demo.message("heartbeat", sn(5, 10))))
     demo.publish(on(gapn, demo.message("heartbeat", sn(5, 14))))
-    demo.check("5:10 -> 5:14 is a gap of 3 within boot 5",
+    demo.check("5:10 -> 5:14 is a seq gap of 3 within boot 5 (INFO)",
                f"select missing_count||'/'||(select details->>'epoch' from audit_logs where device_id='{gapn}' "
-               f"and event_type='sequence_gap') from missing_data_events where device_id='{gapn}'", "3/5")
+               f"and event_type='seq_gap' and severity='info') from missing_data_events where device_id='{gapn}'", "3/5")
 
     print("\n16. Mesh latency and clock source (contract section 5.5)")
     lat = f"{d}-l"
