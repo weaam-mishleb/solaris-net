@@ -4,11 +4,6 @@
 `specs/001-sensor-mesh-network/contracts/mqtt-topics.md`.
 **Amended 2026-11-22**: reserved fields `gw_received_at` and `timestamp_source` (§5.5), from
 the Gateway review (Yair), agreed with Ron.
-**Amended 2026-11-23** (pending this change's review): §5.5 meaning of `seq_num` (boot counter ×
-65 536 + per-boot counter) and of `gw_received_at` (first device off the mesh), and the Advanced
-Node clock rule; answered questions Q2–Q5 in §7. From Yair's review of Phase B. Revised
-2026-11-24 after Yair's PR review: "cold boot" wording, and the clock rule for frames received
-before the receiving device is synced.
 **Author**: Ron Perelman (Data & HA) · **Reviewers**: Yair Cohen (Gateway & Security), Oshri
 Zalman (Edge Node), Weaam Mishleb (Mesh)
 **Machine-checkable form**: `contracts/schemas/mqtt-v0.1.schema.json` · examples
@@ -137,21 +132,12 @@ Example config (`battery_voltage` for `node-01`):
 
    | Field | Type | Meaning |
    |---|---|---|
-   | `seq_num` | integer 0 – 2³²−1 | per-node message number = **epoch × 65 536 + seq**, where epoch is the node's **cold-boot** counter (power-on or reset, **not** a deep-sleep wake-up: after a wake-up epoch and seq continue from RTC memory) and seq its per-boot counter from the binary frame. seq starts at 0 at every cold boot; when it passes 65 535, epoch goes up by 1 and seq restarts at 0, so `seq_num` rises by exactly 1 per message of any type, also across that wrap (5:65 535 → 6:0). Only a cold boot makes it jump. Optional: making it required would be a major change (§5.4). See Q2 |
+   | `seq_num` | integer 0 – 2³²−1 | per-node counter, +1 per message of any type. **Planned to become required in v0.2** (needed for delivery-ratio KPIs) |
    | `rssi` | integer, dBm | last-hop signal strength (Gateway-measured) |
    | `snr` | number, dB | last-hop signal-to-noise ratio |
    | `fw_ver` | string `M.m.p` | node firmware version |
-   | `gw_received_at` | string, same format as `timestamp` | when the **first device that received the frame from the mesh** got it: the Gateway, or an Advanced Node in the extended network (Mesh Comm API `RxInfo`). It is **not** the arrival time at HQ after store & forward or cellular transfer. Set by that receiving device only, and only from a synced clock (rule below). Expected to be at or after `timestamp`; an earlier value means the clocks disagree, and consumers MUST NOT reject the message for it. See Q3 |
-   | `timestamp_source` | `"node"` or `"gateway"` | which clock set `timestamp`. Absent means `"node"`. The Gateway sends `"gateway"` when the node's timestamp is 0 (unknown) or its `clock_unsynced` status bit is set; `timestamp` is then the receive time, from a synced clock only (rule below). The Gateway MUST NOT replace a node timestamp without this flag |
-
-   **Receiving-device clock rule** (Q4): the Gateway and Advanced Nodes sync their clocks from GPS
-   (T-Beam L76K) and from NTP over cellular when available. A receiving device MUST NOT publish
-   times from an unsynced clock, and MUST NOT send time to nodes while unsynced. It keeps each
-   frame received before sync with its monotonic receive time (`RxInfo.rx_millis`) and publishes
-   it once synced, with `gw_received_at` (and, for `timestamp_source: "gateway"`, `timestamp`)
-   computed as `now − (now_millis − rx_millis)`. Frames held across a restart of the receiving
-   device are dropped and counted. So `gw_received_at` is filled only from a synced clock.
-   Consumers treat a missing `gw_received_at` as "no latency for this message".
+   | `gw_received_at` | string, same format as `timestamp` | when the Gateway received the frame from the mesh (Mesh Comm API `RxInfo`). Set by the Gateway only. Expected to be at or after `timestamp`; an earlier value means the clocks disagree, and consumers MUST NOT reject the message for it |
+   | `timestamp_source` | `"node"` or `"gateway"` | which clock set `timestamp`. Absent means `"node"`. The Gateway sends `"gateway"` when the node's timestamp is 0 (unknown) or its `clock_unsynced` status bit is set; `timestamp` is then the Gateway receive time. The Gateway MUST NOT replace a node timestamp without this flag |
 
 6. **Reserved topics.** Nothing may publish on these in v0.1, and the broker ACL blocks them:
 
@@ -177,10 +163,6 @@ Passwords are never in the repository. Each developer creates them locally (see
 | # | Owner | Date | Question | Proposal |
 |---|---|---|---|---|
 | Q1 | Ron | 2026-11-21 | Should `last_seen` reflect any message, not only heartbeat? | v0.1: heartbeat only (spec US3). Offline detection already uses any message |
-| Q2 | Ron (raised by Yair, Gateway G2) | 2026-11-23 | The binary frame has `epoch` (cold-boot counter) and `seq` (per-boot counter), not a "+1 per message" counter. What is `seq_num`? | **ANSWERED 2026-11-23** (Yair, matching Weaam's firmware `MeshCommBase::takeSeq`, which has a test): `seq_num` = epoch × 65 536 + seq. seq wraps into epoch + 1 after 65 535, so the value is continuous; only a cold boot (power-on or reset, not a deep-sleep wake-up) jumps. Consumers count gaps within a boot and log a cold boot as a reset, not as lost messages. Messages lost exactly across a wrap look like a cold boot (accepted, once per 65 536 messages) |
-| Q3 | Ron | 2026-11-23 | In the extended network (Advanced Node, store & forward over cellular), what does `gw_received_at` mean? | **ANSWERED 2026-11-23** (Yair): the time the first device off the mesh received the frame, not arrival at HQ. Latency = `gw_received_at − timestamp` is mesh latency only. An HQ arrival time may become a separate field later |
-| Q4 | Yair | 2026-11-23 | How is the receiving device's clock (Gateway, Advanced Node) synchronized? | **ANSWERED 2026-11-23** (Yair): GPS (T-Beam L76K) and NTP over cellular when available. Unsynced: no time to nodes and no published times; frames are held with their monotonic receive time and published once synced (§5.5 clock rule; revised 2026-11-24 in the PR review) |
-| Q5 | Yair | 2026-11-23 | (downlink, v0.2+) How is command execution reported? | **ANSWERED 2026-11-23** (Yair): there is no execution report. A node sends ERROR when a command fails; success shows in its next report (e.g. REPORT_NOW reports at once). Command states: queued → delivered (ACK) → failed (ERROR), never "executed", unless the Edge layer adds an execution report later |
 
 ## 8. Sign-off
 
