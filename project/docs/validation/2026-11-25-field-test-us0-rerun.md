@@ -1,5 +1,10 @@
 # Validation: field test story (US0) re-run on the rebased branch
 
+> **Note 2026-11-26 (contract #29)**: the delivery figures below ("pdr", "missing") come from `seq_num`
+> gaps, which the contract no longer treats as lost messages. They are kept as recorded. Since then
+> `report delivery` shows LOCATION cycles received ÷ expected (the reporting rate at HQ) and seq gaps
+> as INFO `seq_gap`; the field-test PDR is `tools/kpi/link_report.py` on the Gateway USB log.
+
 **Date**: 2026-11-25, 09:08–09:10 UTC · **By**: Ron (Data & HA), run with Claude Code · **Branch**:
 `005-ha-dashboard-telemetry` rebased on `origin/main` `babd6d5` (PR #21 merged), with PR #24's
 contract files in the working copy (merged over #21, §7 both rows) · **Stack**: team dev stack,

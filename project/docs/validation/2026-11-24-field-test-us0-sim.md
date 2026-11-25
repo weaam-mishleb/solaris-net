@@ -1,5 +1,10 @@
 # Validation: field test User Story 0 on the simulator (2026-11-24)
 
+> **Note 2026-11-26 (contract #29)**: the delivery figures below ("pdr", "missing") come from `seq_num`
+> gaps, which the contract no longer treats as lost messages. They are kept as recorded. Since then
+> `report delivery` shows LOCATION cycles received ÷ expected (the reporting rate at HQ) and seq gaps
+> as INFO `seq_gap`; the field-test PDR is `tools/kpi/link_report.py` on the Gateway USB log.
+
 **Feature**: `specs/005-ha-dashboard-telemetry`, User Story 0 (spec 004 FR-008, FR-009, FR-010) ·
 **Scenarios**: quickstart F1–F8 · **Who**: Ron (Data & HA), run with Claude Code · **Hardware**:
 none (simulator). The bench test with real nodes and tags is a separate record (task T019, Fri

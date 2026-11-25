@@ -33,17 +33,18 @@ Gateway (USB to the HQ laptop), BLE tags · **Spec**: 004 (PR #23) "Fri 27 bench
 R="docker compose -f docker/docker-compose.yml exec -T data-ingestor python -m ingestor.report"
 $R tags --since <start> --until <end> --format csv          > raw/tags.csv
 $R tags --since <start> --until <end> --latest --format csv > raw/tags_latest.csv
-$R delivery --since <start> --until <end>                   > raw/delivery.txt
+$R delivery --since <start> --until <end> --interval-s 60  > raw/delivery.txt   # reporting rate at HQ
+python tools/kpi/link_report.py raw/usb.jsonl --points points.csv --csv raw/link.csv   # official PDR + range
 $R latency --since <start> --until <end>                    > raw/latency.txt   # if gw_received_at is sent
 python simulator/tag_kpis.py --truth truth.csv --latest raw/tags_latest.csv --csv raw/tag_kpis.csv
 ```
 
-Keep with the raw data: Gateway USB log, `publish.py` summary, the ingestor database export
+Keep with the raw data: Gateway USB log (`raw/usb.jsonl`, the PDR source), `publish.py` summary, the ingestor database export
 (`pg_dump`), `truth.csv`. Raw files go to the team share (not git), their location below.
 
 | KPI (owner) | How | Value |
 |---|---|---|
-| Node position delivery (Ron) | `report delivery`: received ÷ (received + missing) per node | |
+| Node position delivery (Ron) | radio, official: `tools/kpi/link_report.py` on the Gateway USB log (`publish.py --log`), per node and point; at HQ: `report delivery` LOCATION cycles received ÷ expected at 60 s. Not from `seq_num` gaps (contract #29) | |
 | Latency (Ron, Yair) | `report latency` (gw_received_at − timestamp) | |
 | Tag detection rate (Yair) | `tag_kpis.py` | |
 | Tag placement (Yair) | `tag_kpis.py` | |

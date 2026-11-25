@@ -4,7 +4,10 @@ Owner: Ron (Data & HA). Spec, plan and design: `../specs/003-data-management-ser
 
 `data-ingestor` is a Compose service. It listens to MQTT as the **read-only `observer`** user and
 keeps every node message as permanent history in PostgreSQL. It also:
-- counts missing messages per node from `seq_num` (the Packet Delivery Ratio KPI);
+- tracks each node's `seq_num` (order, duplicates, reboots) and keeps every **seq gap** for analysis:
+  a gap is **not** a lost message (contract v0.1 §5.5 after #29: seq also advances on frames with no
+  topic, retries and ACKs). The field-test PDR comes from `tools/kpi/link_report.py` on the Gateway
+  USB log; `report delivery` gives the **reporting rate at HQ** (LOCATION cycles received ÷ expected);
 - keeps an append-only, tamper-proof **audit trail**;
 - flags sudden voltage (and, after contract v0.2, latency) changes with a z-score on a sliding
   window;
@@ -40,11 +43,11 @@ Dependencies point one way: `worker → models, analytics, storage.base`;
    messages are re-delivered on every reconnect.
 4. Build the typed model. Unknown fields (`rssi`, `temperature`, …) go to `extra_data`.
 5. First message of a node → `node_onboarded`.
-6. Classify `seq_num` against the node's last one: next, gap (→ `missing_data_events` row and
-   `sequence_gap` audit), late/duplicate (stored, marked `"_ingest": {"duplicate": true}`), or
+6. Classify `seq_num` against the node's last one: next, gap (→ seq gap row in `missing_data_events`
+   and an INFO `seq_gap` audit with `skipped_count`; not a loss), late/duplicate (stored, marked `"_ingest": {"duplicate": true}`), or
    reset (0, or a jump of more than 1000 → `sequence_reset`).
 7. Score voltage (and latency) against the node's last 50 values; |z| > 2.5 → `anomaly`.
-8. Save record, audits, missing event and node state in **one transaction**.
+8. Save record, audits, seq gap row and node state in **one transaction**.
 
 Home Assistant's `solaris/ha/nodes/<id>/online` state gives `node_online`, `node_offline` or
 `node_removed`, only when it changes. Restarts are therefore silent.
@@ -54,8 +57,8 @@ the same way and stored one row each in `tag_sightings` (migration `0002_tag_sig
 exact re-delivery (same tag, node, timestamp, `seq_num`) is skipped. Their `seq_num` is the
 TAG_REPORT frame's and counts for the node in `heard_by`: the first tag of a frame advances the
 node's sequence (gaps and resets as above), the other tags of that frame are stored with
-`frame_repeat = true`, raise no audit and are not counted again, so the node's delivery ratio
-counts each frame once.
+`frame_repeat = true`, raise no audit and are not counted again, so each frame counts once for
+its `heard_by` (contract §3.5).
 
 ## Run
 
@@ -86,10 +89,12 @@ the database goes away, messages wait in memory (up to 10 000) and are retried. 
 
 ```bash
 R="docker compose -f docker/docker-compose.yml exec data-ingestor python -m ingestor.report"
-$R delivery --since 2026-11-23T10:00Z [--until …] [--device sim-01] [--format csv]
+$R delivery --since 2026-11-23T10:00Z [--until …] [--device sim-01] [--interval-s 60] [--format csv]
+                   # per node: LOCATION msgs, cycles received / expected, reporting_rate,
+                   # received, seq_skipped (not losses), uncountable; NOT the radio PDR
 $R latency  --since 2026-11-23T10:00Z            # needs contract v0.2 data
 $R stats    --device sim-01                      # the live window: mean, min, max, std, latest
-$R audit    --since 2026-11-23T10:00Z [--type sequence_gap]
+$R audit    --since 2026-11-23T10:00Z [--type seq_gap]
 $R tags     --since 2026-11-27T08:00Z [--tag 0000a1b2] [--device sm-1] [--latest] [--format csv]
 ```
 
@@ -110,7 +115,7 @@ docker compose -f docker/docker-compose.yml exec postgres psql -U solaris -d sol
 ```sql
 SELECT * FROM telemetry_records WHERE extra_data ? 'temperature';          -- by field name
 SELECT * FROM telemetry_records WHERE extra_data @> '{"rssi": -97}';       -- by name and value
-SELECT * FROM missing_data_events ORDER BY detected_at DESC LIMIT 20;
+SELECT * FROM missing_data_events ORDER BY detected_at DESC LIMIT 20;   -- seq gaps (missing_count = skipped)
 ```
 
 `audit_logs` and `missing_data_events` refuse `UPDATE`, `DELETE` and `TRUNCATE` (trigger
@@ -146,3 +151,15 @@ Nothing outside `storage/` changes:
 Add a migration in `migrations/versions/` (never edit an applied one), then add the column to
 `storage/postgres.py`, the field to the dataclass and to the model. New contract fields need no
 migration: they land in `extra_data` automatically.
+
+## Seq gaps and delivery (contract #29, 2026-11-26)
+
+A `seq_num` gap within a boot is recorded, never interpreted: one row in `missing_data_events`
+(the table keeps its name; read it as "seq gaps", `missing_count` = values skipped) and one INFO
+`seq_gap` audit (`previous_seq`, `received_seq`, `skipped_count`, `seq_gap_id`). Older rows may
+carry the former WARNING `sequence_gap`; migration `0003_seq_gap_audit` allows the new type.
+Delivery for the field test: `python tools/kpi/link_report.py usb-<date>.jsonl` (Gateway USB log,
+`gateway/publish.py --serial … --log …`). At HQ, `report delivery` counts LOCATION cycles by the
+node's own timestamp, so frames the Gateway held until its clock synced, or sent in a burst after an
+outage, land in their own cycle (`LOCATION_INTERVAL_S`, default 60 s, or `--interval-s`).
+
