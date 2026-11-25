@@ -16,7 +16,7 @@ sys.path.insert(0, str(GATEWAY))
 
 from clock import ManualClock  # noqa: E402
 from publish import run  # noqa: E402
-from serial_source import sink_to_frame_lines  # noqa: E402
+from serial_source import set_board_time, sink_to_frame_lines  # noqa: E402
 from translate import decode  # noqa: E402
 from datetime import datetime, timezone  # noqa: E402
 
@@ -90,6 +90,29 @@ def test_a_frame_that_does_not_encode_is_counted_not_fatal():
                 sent.append, clock=ManualClock(RX), log=quiet)
     assert stats.bad_frame == 1 and stats.published == 1
 
+
+
+class FakeLink:
+    def __init__(self):
+        self.written = b""
+
+    def write(self, data):
+        self.written += data
+
+    def flush(self):
+        pass
+
+
+def test_the_board_gets_the_pc_time_as_its_time_command():
+    link = FakeLink()
+    set_board_time(link, now=lambda: 1795642800.7)
+    assert link.written == b"time 1795642800\n"     # the sink's command: time <unix seconds>
+
+
+def test_the_board_confirming_its_clock_is_reported_not_published():
+    seen = []
+    out = list(sink_to_frame_lines(['{"event":"time","unix":1795642800}'], log=seen.append))
+    assert out == [] and "1795642800" in seen[0]
 
 if __name__ == "__main__":
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_")]

@@ -341,6 +341,8 @@ def main(argv: list[str] | None = None) -> int:
                      help="read the Gateway board over USB, e.g. COM5 (Windows) or /dev/ttyACM0")
     src.add_argument("--sink-log", metavar="FILE",
                      help="replay the board's JSON lines recorded with --log")
+    ap.add_argument("--no-set-time", action="store_true",
+                    help="with --serial: do not give the board the PC's time")
     ap.add_argument("--log", metavar="FILE",
                     help="with --serial: also append every raw line from the board to FILE")
     ap.add_argument("--dry-run", action="store_true", help="print messages, do not connect")
@@ -354,7 +356,8 @@ def main(argv: list[str] | None = None) -> int:
         lines = vector_lines()
     elif args.serial:
         keep = open(args.log, "a", encoding="utf-8") if args.log else None
-        lines = sink_to_frame_lines(serial_lines(args.serial), keep=keep)
+        lines = sink_to_frame_lines(serial_lines(args.serial, set_time=not args.no_set_time),
+                                    keep=keep)
         print(f"reading the Gateway board on {args.serial}. Ctrl+C to stop.")
     elif args.sink_log:
         lines = sink_to_frame_lines(Path(args.sink_log).read_text(encoding="utf-8").splitlines())
