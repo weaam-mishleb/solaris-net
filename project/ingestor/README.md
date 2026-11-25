@@ -163,3 +163,16 @@ Delivery for the field test: `python tools/kpi/link_report.py usb-<date>.jsonl` 
 node's own timestamp, so frames the Gateway held until its clock synced, or sent in a burst after an
 outage, land in their own cycle (`LOCATION_INTERVAL_S`, default 60 s, or `--interval-s`).
 
+## Live KPIs for Home Assistant (`python -m ingestor.kpi`, service `data-kpi`)
+
+Every `KPI_PERIOD_S` (60, at most 60: HA expires the sensors after 120 s) it publishes, retained,
+QoS 1, MQTT v5, as `datapublisher`, on `solaris/data/network/stats` (specs/005
+`contracts/kpi-topic.md`): `reporting_rate_pct` with `cycles_received`/`cycles_expected` (the TOTAL
+row of `report delivery` over `[now − KPI_WINDOW_MIN, now)`), `seq_gap_skipped` (diagnostic, not
+losses), `latency_p50_s`/`latency_p95_s`/`latency_samples` (as `report latency` ALL) and
+`store_forward_count` (HQ arrival more than `KPI_LATE_THRESHOLD_S` = 90 s after `gw_received_at`).
+It never computes delivery from `seq_num` gaps (contract #29); the official field-test PDR is
+`tools/kpi/link_report.py`. The heartbeat `/tmp/kpi-alive` is touched only after a successful
+PUBACK; an ACL denial (0x87) is logged as an error and the service turns unhealthy. Setup (the
+`datapublisher` password, the dev ACL): `docker/README.md`. Tests: `ingestor/tests/test_kpi.py`.
+

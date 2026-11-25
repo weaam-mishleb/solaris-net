@@ -121,6 +121,40 @@ services:
       retries: 3
       start_period: 30s
 
+  # Live network KPIs for HA (specs/005 US1; contracts/kpi-topic.md): `python -m ingestor.kpi`. Only with
+  # `--profile kpi`, because the broker user `datapublisher` is not in the default ACL until the KPI
+  # topic is agreed (acl.proposed has it). Reporting rate at HQ = LOCATION cycles received / expected
+  # (never from seq_num gaps, contract #29); the field-test PDR is tools/kpi/link_report.py.
+  data-kpi:
+    image: solaris-data-ingestor:local
+    container_name: solaris-data-kpi
+    profiles: [kpi]
+    restart: unless-stopped
+    command: ["python", "-m", "ingestor.kpi"]
+    environment:
+      TZ: UTC
+      MQTT_HOST: mosquitto
+      MQTT_PORT: "1883"
+      MQTT_USER: datapublisher
+      MQTT_PASS: ${MQTT_DATAPUBLISHER_PASSWORD:-}
+      DATABASE_URL: postgresql+psycopg://solaris:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in docker/.env}@postgres:5432/solaris
+      KPI_PERIOD_S: ${KPI_PERIOD_S:-60}
+      KPI_WINDOW_MIN: ${KPI_WINDOW_MIN:-60}
+      LOCATION_INTERVAL_S: ${LOCATION_INTERVAL_S:-60}
+      LOG_LEVEL: ${INGESTOR_LOG_LEVEL:-INFO}
+    networks: [solaris-net]
+    depends_on:
+      data-ingestor:
+        condition: service_healthy
+    healthcheck:
+      # Touched only after the broker acknowledged a publish (PUBACK < 0x80); an ACL denial (0x87)
+      # leaves it old, so the service turns unhealthy (quickstart V9b).
+      test: ["CMD-SHELL", "test -f /tmp/kpi-alive && test $$(( $$(date +%s) - $$(stat -c %Y /tmp/kpi-alive) )) -lt 150"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 90s
+
 secrets:
   # Build-time only: extra root certificate for HTTPS-scanning antivirus/proxies (docker/README.md).
   # Default is an empty file, which changes nothing.
