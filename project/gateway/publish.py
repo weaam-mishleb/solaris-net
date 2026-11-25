@@ -72,6 +72,7 @@ class Stats:
     queued: int = 0          # messages that had to wait for the broker (outage)
     dropped_outbox: int = 0  # queued messages dropped because the outage buffer was full
     unsent_at_exit: int = 0  # messages still waiting for the broker when the loop stopped
+    older_tags: int = 0      # tag sightings not published: an equal or newer one already was
     offline: bool = False    # the broker is unreachable right now
     reasons: dict = field(default_factory=dict)
 
@@ -135,6 +136,7 @@ def run(lines: Iterable[str], send: Callable[[MqttMessage], None],
     clock = clock if clock is not None else SystemClock()
     stats = stats if stats is not None else Stats()
     held: deque[Held] = deque()
+    newest_tag: dict[str, str] = {}      # tag_id -> timestamp of the newest sighting published
     outbox: deque[list] = deque()        # [line number, message, waited for the broker?]
 
     def queue(number: int, message: MqttMessage) -> None:
@@ -173,6 +175,10 @@ def run(lines: Iterable[str], send: Callable[[MqttMessage], None],
             stats.waiting_since = None
         while held and clock.synced():
             for number, message in translate_held(held.popleft(), clock, stats, log):
+                if older_tag_sighting(message, newest_tag):
+                    stats.older_tags += 1
+                    stats.count("tag sighting older than the one already published")
+                    continue
                 queue(number, message)
         drain()
 
@@ -218,6 +224,20 @@ def run(lines: Iterable[str], send: Callable[[MqttMessage], None],
             stats.unsent_at_exit += len(outbox)
             stats.count("unsent when stopped (broker unreachable)")
     return stats
+
+
+def older_tag_sighting(message: MqttMessage, newest: dict[str, str]) -> bool:
+    """Contract section 3.5 publisher rule: publish a tag only if its timestamp is newer than
+    the last one published for that tag, so the retained message is the newest sighting.
+    Records the timestamp when the sighting is newer. Node messages are never filtered."""
+    tag_id = message.payload.get("tag_id")
+    if tag_id is None:
+        return False
+    ts = message.payload["timestamp"]       # iso_utc(): same format, so text order = time order
+    if tag_id in newest and ts <= newest[tag_id]:
+        return True
+    newest[tag_id] = ts
+    return False
 
 
 def translate_held(item: Held, clock, stats: Stats,

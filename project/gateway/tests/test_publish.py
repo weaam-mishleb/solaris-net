@@ -15,6 +15,8 @@ sys.path.insert(0, str(GATEWAY))
 
 from clock import ManualClock  # noqa: E402
 from publish import SendFailed, parse_line, run, vector_lines  # noqa: E402
+from translate import translate  # noqa: E402
+from solaris_proto import encode  # noqa: E402
 
 VECTORS = json.loads((GATEWAY.parent / "firmware" / "test" / "vectors" / "frames.json")
                      .read_text())["vectors"]
@@ -67,8 +69,9 @@ def test_every_golden_frame_goes_through_without_a_contract_violation():
     invalid = [v for v in VECTORS if "error" in v]
     assert stats.contract == 0
     assert stats.bad_frame == len(invalid)
-    assert stats.published + stats.skipped == len(valid)
-    assert stats.published == len(sent) > 0
+    with_messages = sum(1 for v in valid if translate(bytes.fromhex(v["hex"]), RX).messages)
+    assert with_messages + stats.skipped == len(valid)   # every valid frame: messages or a reason
+    assert stats.published == len(sent) > with_messages  # a TAG_REPORT gives several messages
 
 
 
@@ -171,6 +174,23 @@ def test_full_outage_buffer_drops_the_oldest_and_counts_it():
                 outbox_capacity=2)
     assert stats.dropped_outbox == 1
     assert broker.got == ["2026-11-23T21:00:02.000Z", "2026-11-23T21:00:03.000Z"]  # oldest gone
+
+
+# --- tag publisher rule (contract section 3.5): only a newer sighting is published -------------
+
+def _tag_frame(age_s):
+    frame = next(v["frame"] for v in VECTORS if v.get("name") == "tag_report_three_tags")
+    frame = json.loads(json.dumps(frame))
+    frame["body"]["tags"] = [{"tag_id": "0000a1b2", "rssi": -50, "age_s": age_s}]
+    return encode(frame).hex()
+
+
+def test_an_older_tag_sighting_is_not_published_over_a_newer_one():
+    sent = []
+    # Same node time; the second report heard the tag 5 s earlier than the first one did.
+    stats = run([_tag_frame(0), _tag_frame(5), _tag_frame(0)], sent.append,
+                clock=ManualClock(RX), log=lambda _m: None)
+    assert len(sent) == 1 and stats.older_tags == 2
 
 if __name__ == "__main__":
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_")]

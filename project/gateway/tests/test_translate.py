@@ -51,12 +51,12 @@ def test_every_valid_frame_translates_or_is_skipped_with_a_reason():
     for v in VALID:
         result = translate(bytes.fromhex(v["hex"]), RX)
         mapped = v["frame"]["type"] in V01_TYPE_FOR_FRAME
-        if mapped:
-            assert len(result.messages) == 1, v["name"]
-            assert not result.skipped, v["name"]
-        else:
-            assert result.messages == [], v["name"]
+        # Exactly one of: messages, or a reason for none.
+        assert bool(result.messages) != bool(result.skipped), v["name"]
+        if not mapped:
             assert "no topic in MQTT contract v0.1" in result.skipped, v["name"]
+        elif v["frame"]["type"] != "TAG_REPORT":
+            assert len(result.messages) <= 1, v["name"]
 
 
 def test_every_message_passes_the_mqtt_contract():
@@ -128,6 +128,24 @@ def test_unmeasured_battery_is_not_published_as_zero_volts():
 
 # --- optional link fields ----------------------------------------------------------------------
 
+def test_seq_num_joins_epoch_and_seq():
+    # battery_status_charging: epoch 3, seq 42
+    msg = translate(bytes.fromhex(vector("battery_status_charging")["hex"]), RX).messages[0]
+    assert msg.payload["seq_num"] == 3 * 65536 + 42
+
+
+def test_seq_num_rises_by_one_across_a_seq_wrap():
+    # Firmware (MeshCommBase::takeSeq): after seq 0xFFFF comes epoch + 1, seq 0.
+    last = translate(frame_bytes("heartbeat_hand_checked", epoch=5, seq=0xFFFF), RX).messages[0]
+    first = translate(frame_bytes("heartbeat_hand_checked", epoch=6, seq=0), RX).messages[0]
+    assert first.payload["seq_num"] == last.payload["seq_num"] + 1
+
+
+def test_seq_num_fits_the_contract_at_its_maximum():
+    msg = translate(frame_bytes("heartbeat_hand_checked", epoch=0xFFFF, seq=0xFFFF), RX).messages[0]
+    assert msg.payload["seq_num"] == 2**32 - 1   # the contract's upper bound
+
+
 def test_rssi_and_snr_are_added_when_known():
     msg = translate(bytes.fromhex(vector("battery_status_charging")["hex"]), RX,
                     rssi=-97, snr=6.25).messages[0]
@@ -139,6 +157,65 @@ def test_rssi_and_snr_are_left_out_when_unknown():
     msg = translate(bytes.fromhex(vector("battery_status_charging")["hex"]), RX).messages[0]
     assert "rssi" not in msg.payload and "snr" not in msg.payload
 
+
+
+# --- LOCATION and TAG_REPORT (spec 004 FR-007, contract sections 3.3 and 3.5) ----------------
+
+def test_location_becomes_a_map_position_at_the_fix_time():
+    msg = translate(bytes.fromhex(vector("location_dead_sea_below_sea_level")["hex"]), RX).messages[0]
+    assert msg.topic == "solaris/nodes/a1b2c3d4/location"
+    assert msg.payload["lat"] == 31.559 and msg.payload["lon"] == 35.4732   # lat_e7 / 10^7
+    # Sent at 1764000000 (16:00:00) with fix_age_s = 2: the position is from 15:59:58.
+    assert msg.payload["timestamp"] == "2025-11-24T15:59:58.000Z"
+    assert msg.payload["timestamp_source"] == "node"
+
+
+def test_location_with_a_stale_fix_is_not_published():
+    result = translate(bytes.fromhex(vector("location_stale_southern_western")["hex"]), RX)
+    assert result.messages == [] and "stale fix" in result.skipped
+
+
+def test_location_fix_time_uses_the_gateway_clock_when_the_node_has_none():
+    msg = translate(frame_bytes("location_dead_sea_below_sea_level", timestamp=0), RX).messages[0]
+    assert msg.payload["timestamp_source"] == "gateway"
+    assert msg.payload["timestamp"] == "2026-11-22T20:15:00.400Z"     # RX minus fix_age_s = 2
+
+
+def test_every_tag_becomes_its_own_message_placed_at_the_hearing_node():
+    result = translate(bytes.fromhex(vector("tag_report_three_tags")["hex"]), RX)
+    tags = {m.payload["tag_id"]: m for m in result.messages}
+    assert set(tags) == {"0000a1b2", "0000a1b3", "deadbeef"}
+    first = tags["0000a1b2"]
+    assert first.topic == "solaris/tags/0000a1b2/location"
+    assert first.payload["heard_by"] == "a1b2c3d4"
+    assert first.payload["via"] == ["tag:0000a1b2", "a1b2c3d4", "gateway"]
+    assert (first.payload["lat"], first.payload["lon"]) == (31.559, 35.4732)
+    assert first.payload["rssi"] == -48                      # BLE at the node, not the LoRa link
+    assert first.payload["seq_num"] == 3 * 65536 + 50         # all tags share the frame's seq_num
+    assert first.qos == 1 and first.retain is True
+
+
+def test_tag_time_is_when_the_node_heard_it():
+    tags = {m.payload["tag_id"]: m for m in
+            translate(bytes.fromhex(vector("tag_report_three_tags")["hex"]), RX).messages}
+    assert tags["0000a1b2"].payload["timestamp"] == "2025-11-24T16:00:00.000Z"   # age_s 0
+    assert tags["0000a1b3"].payload["timestamp"] == "2025-11-24T15:59:57.000Z"   # age_s 3
+
+
+def test_tag_accuracy_grows_as_the_ble_signal_weakens():
+    tags = {m.payload["tag_id"]: m.payload["accuracy_m"] for m in
+            translate(bytes.fromhex(vector("tag_report_three_tags")["hex"]), RX).messages}
+    assert tags["0000a1b2"] < tags["0000a1b3"] < tags["deadbeef"]   # -48 < -71 < -90 dBm
+
+
+def test_tags_without_a_position_or_none_heard_are_not_published():
+    for name, why in (("tag_report_no_position", "usable position"), ("tag_report_none_heard", "no tags")):
+        result = translate(bytes.fromhex(vector(name)["hex"]), RX)
+        assert result.messages == [] and why in result.skipped, name
+
+
+def test_a_full_tag_report_gives_22_messages():
+    assert len(translate(bytes.fromhex(vector("tag_report_max_22_tags")["hex"]), RX).messages) == 22
 
 if __name__ == "__main__":
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_") and callable(f)]

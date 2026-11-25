@@ -10,6 +10,7 @@ Usage (from project/):
     python gateway/tools/fake_nodes.py --publish            # straight into the Gateway -> broker
     python gateway/tools/fake_nodes.py --publish --dry-run  # same, but print instead of publish
     python gateway/tools/fake_nodes.py --count 2            # just print the frame lines
+    python gateway/tools/fake_nodes.py --publish --tags 12  # + node positions and 12 tags (map)
     python gateway/tools/fake_nodes.py --publish --gateway-sync-after 12
                                      # Gateway clock unsynced for 12 s: frames wait, then go out
 
@@ -43,6 +44,8 @@ class FakeNode:
     device_id: str            # 8 hex digits, like the real Device ID
     clock_synced: bool = True
     battery_mv: int = 4100
+    lat_e7: int = 320853000   # position, degrees x 10^7 (default near Tel Aviv; --lat/--lon)
+    lon_e7: int = 347818000
     epoch: int = 1            # a real node bumps this on every reboot, and when seq wraps
     seq: int = 0              # the next seq to send; +1 for every frame the node sends
     msg_id: int = 0
@@ -80,8 +83,26 @@ class FakeNode:
         return frame
 
 
-def make_nodes(count: int) -> list[FakeNode]:
-    nodes = [FakeNode(f"f00000{i:02x}", battery_mv=4150 - 60 * i) for i in range(1, count + 1)]
+    def location(self, now: int) -> dict:
+        return {**self._header("LOCATION", now), "priority": 3,
+                "body": {"lat_e7": self.lat_e7, "lon_e7": self.lon_e7, "alt_m": 40,
+                         "satellites": 8, "fix_age_s": 2}}
+
+    def tag_report(self, now: int, heard: list[tuple[str, int, int]]) -> dict:
+        """heard: (tag_id hex, rssi, age_s) for each tag this node heard in its BLE scan."""
+        return {**self._header("TAG_REPORT", now), "priority": 2,
+                "body": {"lat_e7": self.lat_e7, "lon_e7": self.lon_e7, "fix_age_s": 2,
+                         "tags": [{"tag_id": t, "rssi": r, "age_s": a} for t, r, a in heard]}}
+
+
+WALKER_TAG = "7e57ff00"   # a tag carried by a person: heard by the next node every 3 rounds
+
+
+def make_nodes(count: int, lat: float = 32.0853, lon: float = 34.7818) -> list[FakeNode]:
+    # Nodes about 200 m apart, east of the base position.
+    nodes = [FakeNode(f"f00000{i:02x}", battery_mv=4150 - 60 * i,
+                      lat_e7=round(lat * 1e7), lon_e7=round((lon + 0.002 * (i - 1)) * 1e7))
+             for i in range(1, count + 1)]
     if count > 1:
         nodes[-1].clock_synced = False
     return nodes
@@ -90,9 +111,11 @@ def make_nodes(count: int) -> list[FakeNode]:
 def frame_lines(nodes: list[FakeNode], rounds: int, interval: float, battery_every: int,
                 loss: float, rng: random.Random,
                 clock: Callable[[], float] = time.time,
-                sleep: Callable[[float], None] = time.sleep) -> Iterator[str]:
+                sleep: Callable[[float], None] = time.sleep, tags: int = 0) -> Iterator[str]:
     """Yield `<hex> <rssi> <snr>` lines, one round of frames every `interval` seconds.
-    rounds=0 means forever. A lost frame still uses up a seq number, as on the air."""
+    rounds=0 means forever. A lost frame still uses up a seq number, as on the air.
+    tags > 0: every node also sends LOCATION and a TAG_REPORT each round; tag k is next to
+    node k mod N, and one more tag (WALKER_TAG) walks from node to node."""
     round_no = 0
     while rounds == 0 or round_no < rounds:
         if round_no:
@@ -102,6 +125,13 @@ def frame_lines(nodes: list[FakeNode], rounds: int, interval: float, battery_eve
             frames = [node.heartbeat(now)]
             if round_no % battery_every == 0:
                 frames.append(node.battery(now, rng))
+            if tags:
+                i = nodes.index(node)
+                heard = [(f"7e57{k:04x}", rng.randint(-75, -50), rng.randint(0, 20))
+                         for k in range(tags) if k % len(nodes) == i]
+                if (round_no // 3) % len(nodes) == i:
+                    heard.append((WALKER_TAG, rng.randint(-70, -55), 0))
+                frames += [node.location(now), node.tag_report(now, heard[:22])]
             for frame in frames:
                 if rng.random() < loss:
                     continue
@@ -121,6 +151,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--loss", type=float, default=0.0,
                     help="share of frames lost on the air, 0..1 (0)")
     ap.add_argument("--seed", type=int, help="fixed random seed, for repeatable runs")
+    ap.add_argument("--tags", type=int, default=0, metavar="N",
+                    help="also send LOCATION and TAG_REPORT with N tags spread over the nodes, "
+                         "plus one walking tag (map demo)")
+    ap.add_argument("--lat", type=float, default=32.0853, help="base latitude for --tags")
+    ap.add_argument("--lon", type=float, default=34.7818, help="base longitude for --tags")
     ap.add_argument("--publish", action="store_true",
                     help="feed the frames into the Gateway (publish.py) instead of printing")
     ap.add_argument("--dry-run", action="store_true", help="with --publish: print, don't connect")
@@ -134,8 +169,8 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     rng = random.Random(args.seed)
-    lines = frame_lines(make_nodes(args.nodes), args.count, args.interval,
-                        args.battery_every, args.loss, rng)
+    lines = frame_lines(make_nodes(args.nodes, args.lat, args.lon), args.count, args.interval,
+                        args.battery_every, args.loss, rng, tags=args.tags)
     if not args.publish:
         try:
             for line in lines:

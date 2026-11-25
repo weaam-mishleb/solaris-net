@@ -23,14 +23,20 @@ from __future__ import annotations
 import json
 import sys
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 PROJECT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT / "tools"))
 sys.path.insert(0, str(PROJECT / "contracts"))
 from solaris_proto import ProtocolError, decode  # noqa: E402
-from validate_examples import TOPIC_TEMPLATE, load_schema, validate_message  # noqa: E402
+from validate_examples import (  # noqa: E402
+    TAG_TOPIC_TEMPLATE, TOPIC_TEMPLATE, load_schema, validate_message,
+)
+
+# seq_num = epoch * SEQ_PER_EPOCH + seq (contract v0.1 §5.5, Q2). The firmware moves to
+# epoch + 1 when seq passes 0xFFFF, so the value rises by 1 per message, also across a wrap.
+SEQ_PER_EPOCH = 65536
 
 # Binary protocol status bit 4 (specs/001-sensor-mesh-network/contracts/binary-protocol.md).
 STATUS_CLOCK_UNSYNCED = 0x10
@@ -39,7 +45,26 @@ STATUS_CLOCK_UNSYNCED = 0x10
 V01_TYPE_FOR_FRAME = {
     "HEARTBEAT": "heartbeat",
     "BATTERY_STATUS": "battery",
+    "LOCATION": "location",
+    "TAG_REPORT": "location",      # one solaris/tags/<tag_id>/location message per tag (section 3.5)
 }
+
+# fix_age_s = 65535: the fix is that old or older, so the position is not usable
+# (binary-protocol.md, Position fields). No position is published from it.
+FIX_AGE_STALE = 0xFFFF
+
+# BLE signal strength at the hearing node -> how far the tag may be from that node, in
+# metres (contract section 3.5, accuracy_m). A first table, to calibrate on the bench test
+# (spec 004): (weakest rssi in the band, metres).
+TAG_ACCURACY_M = ((-60, 10), (-70, 20), (-80, 30), (-90, 50))
+TAG_ACCURACY_FAR_M = 80
+
+
+def tag_accuracy_m(rssi: int) -> int:
+    for weakest, metres in TAG_ACCURACY_M:
+        if rssi >= weakest:
+            return metres
+    return TAG_ACCURACY_FAR_M
 
 _SCHEMA = load_schema()
 
@@ -81,6 +106,11 @@ def node_clock_known(frame: dict) -> bool:
     return frame["timestamp"] != 0 and not frame["status"] & STATUS_CLOCK_UNSYNCED
 
 
+def seq_num(frame: dict) -> int:
+    """Per-node message number for MQTT: epoch (cold-boot counter) and seq in one integer."""
+    return frame["epoch"] * SEQ_PER_EPOCH + frame["seq"]
+
+
 def translate(data: bytes, received_at: datetime,
               rssi: int | None = None, snr: float | None = None) -> Translation:
     """
@@ -106,19 +136,24 @@ def translate(data: bytes, received_at: datetime,
 
     # Which clock is the measurement time from? Never replace it silently.
     if node_clock_known(frame):
-        timestamp = iso_utc(datetime.fromtimestamp(frame["timestamp"], timezone.utc))
+        base_time = datetime.fromtimestamp(frame["timestamp"], timezone.utc)
         timestamp_source = "node"
     else:
-        timestamp = iso_utc(received_at)
+        base_time = received_at
         timestamp_source = "gateway"
 
+    if frame["type"] == "TAG_REPORT":
+        return _tag_messages(frame, result, base_time, timestamp_source, received_at)
+
+    timestamp = base_time
     payload = {
         "device_id": frame["device_id"],
         "type": mqtt_type,
-        "timestamp": timestamp,
+        "timestamp": "",
         "timestamp_source": timestamp_source,
         "gw_received_at": iso_utc(received_at),
         "fw_ver": frame["fw_ver"],
+        "seq_num": seq_num(frame),
     }
     if rssi is not None:
         payload["rssi"] = int(rssi)
@@ -133,15 +168,61 @@ def translate(data: bytes, received_at: datetime,
         payload["voltage"] = frame["battery_mv"] / 1000
         payload["percentage"] = frame["body"]["pct"]
 
-    message = MqttMessage(topic=TOPIC_TEMPLATE.format(device_id=frame["device_id"], type=mqtt_type),
-                          payload=payload)
+    if mqtt_type == "location":
+        body = frame["body"]
+        if body["fix_age_s"] >= FIX_AGE_STALE:
+            result.skipped = "LOCATION with a stale fix (fix_age_s = 65535), position not usable"
+            return result
+        # The measurement time of a position is when the GPS fixed it, not when it was sent.
+        timestamp = base_time - timedelta(seconds=body["fix_age_s"])
+        payload["lat"] = round(body["lat_e7"] / 1e7, 7)
+        payload["lon"] = round(body["lon_e7"] / 1e7, 7)
 
+    payload["timestamp"] = iso_utc(timestamp)
+    _add(result, MqttMessage(
+        topic=TOPIC_TEMPLATE.format(device_id=frame["device_id"], type=mqtt_type), payload=payload))
+    return result
+
+
+def _tag_messages(frame: dict, result: Translation, base_time: datetime, timestamp_source: str,
+                  received_at: datetime) -> Translation:
+    """TAG_REPORT -> one solaris/tags/<tag_id>/location message per tag (contract section 3.5).
+    Each tag is placed at the hearing node's position: "near the node that heard it"."""
+    body = frame["body"]
+    if body["fix_age_s"] >= FIX_AGE_STALE:
+        result.skipped = "TAG_REPORT without a usable position (fix_age_s = 65535), tags not placed"
+        return result
+    if not body["tags"]:
+        result.skipped = "TAG_REPORT with no tags heard"
+        return result
+    node = frame["device_id"]
+    for tag in body["tags"]:
+        payload = {
+            "tag_id": tag["tag_id"],
+            "type": "location",
+            # When the node heard the tag: its time minus the record's age_s.
+            "timestamp": iso_utc(base_time - timedelta(seconds=tag["age_s"])),
+            "timestamp_source": timestamp_source,
+            "lat": round(body["lat_e7"] / 1e7, 7),
+            "lon": round(body["lon_e7"] / 1e7, 7),
+            "accuracy_m": tag_accuracy_m(tag["rssi"]),
+            "heard_by": node,
+            "rssi": tag["rssi"],               # the tag's BLE signal at the node, not the LoRa link
+            "via": [f"tag:{tag['tag_id']}", node, "gateway"],
+            "seq_num": seq_num(frame),
+            "gw_received_at": iso_utc(received_at),
+        }
+        _add(result, MqttMessage(
+            topic=TAG_TOPIC_TEMPLATE.format(tag_id=tag["tag_id"], type="location"), payload=payload))
+    return result
+
+
+def _add(result: Translation, message: MqttMessage) -> None:
+    """Check one message against the MQTT contract, then keep it."""
     errors = validate_message(message.topic, message.payload, message.retain, _SCHEMA)
     if errors:
-        raise ContractViolation("; ".join(f"{f}: {m}" for f, m in errors))
-
+        raise ContractViolation(f"{message.topic}: " + "; ".join(f"{f}: {m}" for f, m in errors))
     result.messages.append(message)
-    return result
 
 
 def main(argv: list[str]) -> int:
