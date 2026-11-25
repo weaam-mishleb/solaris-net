@@ -1,0 +1,22 @@
+{
+  "description": "Range sweep: one node every 250 m on a straight line from the Gateway, no relay and no tags. Prints the predicted delivery per distance, to compare with the field test's range walk (SCRUM-26). Try --set radio.freq_mhz=918.5 --set radio.bw_khz=125 --set radio.tx_dbm=16 for the 917-920 MHz boards (SCRUM-32).",
+  "origin": {"lat": 32.1054, "lon": 35.1742},
+  "duration_s": 6000,
+  "interval_s": 60,
+  "battery_every": 4,
+  "seed": 5,
+  "radio": {"freq_mhz": 433.875, "bw_khz": 62.5, "sf": 8, "tx_dbm": 10, "path_loss_exponent": 3.6, "shadowing_db": 7},
+  "sites": [
+    {"name": "gateway", "x": 0, "y": 0, "kind": "gateway"},
+    {"name": "at-250m", "x": 250, "y": 0},
+    {"name": "at-500m", "x": 500, "y": 0},
+    {"name": "at-750m", "x": 750, "y": 0},
+    {"name": "at-1000m", "x": 1000, "y": 0},
+    {"name": "at-1250m", "x": 1250, "y": 0},
+    {"name": "at-1500m", "x": 1500, "y": 0},
+    {"name": "at-1750m", "x": 1750, "y": 0},
+    {"name": "at-2000m", "x": 2000, "y": 0},
+    {"name": "at-2500m", "x": 2500, "y": 0}
+  ],
+  "tags": {"count": 0}
+}

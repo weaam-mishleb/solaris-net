@@ -89,6 +89,10 @@ jobs:
       - name: Binary protocol, Python codec against the golden frames
         run: python tools/tests/test_proto_vectors.py
 
+      # Radio, flood, tags and frames of the mesh simulation (SCRUM-29).
+      - name: Mesh simulation
+        run: python tools/tests/test_mesh_sim.py
+
       - name: MQTT v0.1 contract examples
         run: python contracts/validate_examples.py
 
