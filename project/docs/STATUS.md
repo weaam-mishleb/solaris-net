@@ -7,7 +7,7 @@ links. Paths are relative to `project/` unless they start with `../`.
 
 | | |
 |---|---|
-| Git | `origin/main` = `ab2e4da` (2026-11-26: #21, #23, #24, #27, #28, #29, #30, #31, #32 merged). Branch **`005-ha-dashboard-telemetry`**: rebased onto it 2026-11-26, local commits on top (Phase 11b included), **not pushed**, no PR yet |
+| Git | `origin/main` = `ab2e4da` (2026-11-26: #21, #23, #24, #27, #28, #29, #30, #31, #32 merged). Branch **`005-ha-dashboard-telemetry`**: rebased onto it 2026-11-26, 39 local commits on `3ca8790` (rebased 2026-11-26 evening), **not pushed**, no PR yet |
 | Constitution | v2.0.2 (`.specify/memory/constitution.md`): `ingestor/` is Ron's folder |
 | Spec Kit feature | **`specs/005-ha-dashboard-telemetry/`** (`.specify/feature.json` points at it). US0 (field test) done on the simulator; US9 Field Console, operator view and the device-driven map done (T074–T105) |
 | Field test (spec 004, Yair, PR #23 merged) | bench test Fri 27, field test Sat/Sun, results Mon 30 |
@@ -33,6 +33,34 @@ links. Paths are relative to `project/` unless they start with `../`.
   passed, 33 skipped.
 - Local-only: `docs/pr/`; `docker/.env` still has `MOSQUITTO_ACL=acl.proposed`: the default `acl`
   needs the tag lines now that #24 is merged (T073).
+
+## 2026-11-26 evening: KPI publisher, spec fixes, US10, rebase
+
+- **Rebased** onto `origin/main` `3ca8790` (#33, #34, #36: edge GPS/BLE, energy, field-demo build):
+  no conflicts; 39 local commits (with this note), **not pushed**. During the replay the byte-exact vendor files
+  and the design page came out with CRLF again (only line endings, checked): backed up in the
+  session scratchpad, restored from the commits, then identical to their blobs. Backup branches:
+  `backup/005-ha-dashboard-telemetry-2026-11-26b` (before this rebase), plus the earlier ones.
+  Ron's files are identical before and after (`git diff` of the backup on ingestor, ha, simulator,
+  docker, docs, specs/003, specs/005: empty).
+- **Tests after the rebase**: `validate_examples.py` OK; ingestor in the stack 191 passed, 1
+  skipped (both back ends); dummy demo 33/33; `ha/tests` 63; host suite 246 passed, 34 skipped;
+  `build.py --check` OK.
+- **Live KPI publisher** (T043–T049): `python -m ingestor.kpi`, service `data-kpi` (profile `kpi`):
+  reporting rate at HQ (LOCATION cycles), never seq gaps; `link_report.py` is the official PDR.
+  **Ron**: create the broker user `datapublisher` and `MQTT_DATAPUBLISHER_PASSWORD` in
+  `docker/.env` (`docker/README.md`), and run on `acl.proposed` with `--profile kpi` to try it;
+  the HA sensors (T050) wait for the KPI topic to be agreed (T039).
+- **Broker**: `docker/.env` now `MOSQUITTO_ACL=acl`; tags publish and are stored on it.
+- **Specs**: spec 003 says seq gaps are not losses; analysis fixes I1–I4, A1, T1, U1, C1 (60 s
+  field-test interval = profile override); **US10 "full telemetry v0.2"** (P3, Boaz): spec only,
+  open questions Q10-1 to Q10-4 (rates and energy, satellite subset, transport field, boards).
+- **To check with Oshri**: his field-demo build (#36) wakes every **30 s** (`EDGE_INTERVAL_S=30`,
+  60 as an option), while SCRUM-21 said 60 s. With 30 s, the console's 150 s staleness and the 60 s
+  report cycles still work (two reports per cycle count once), but a 30 s cycle would show the
+  rate more finely: set `LOCATION_INTERVAL_S=30` and the profile's `report_interval_s` if 30 s is
+  final. #36 also adds sensor types 0x80–0x85 (altitude, IMU, magnetometer, heading, tilt): input
+  for US10.
 
 ## 2026-11-26 inputs (Phase 11b, T106–T119, committed locally)
 
