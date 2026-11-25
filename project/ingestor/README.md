@@ -163,6 +163,21 @@ Delivery for the field test: `python tools/kpi/link_report.py usb-<date>.jsonl` 
 node's own timestamp, so frames the Gateway held until its clock synced, or sent in a burst after an
 outage, land in their own cycle (`LOCATION_INTERVAL_S`, default 30 s for the field test's edge_demo build, 60 s with 4 nodes, or `--interval-s`).
 
+## Node sensor readings (`solaris/nodes/<id>/sensors`, specs/005 US11)
+
+A valid `sensors` message (contract §3.6) is stored once in `telemetry_records` (as every type) and
+as one row per reading in `sensor_readings` (migration `0004_sensor_readings`, append-only):
+`sensor_id`, `name`, `unit`, `value` (NULL = a failed reading, never 0). A duplicate message stores
+nothing new. Read them back:
+
+```bash
+python -m ingestor.report sensors --since 2026-11-29T00:00Z                     # every reading
+python -m ingestor.report sensors --since 2026-11-29T00:00Z --latest --device map-01 --format csv
+```
+
+`--latest` gives the newest reading of each node and `sensor_id`. Tests: `ingestor/tests/test_sensors.py`
+(the pipeline cases skip until the contract with `sensors` is in `contracts/`).
+
 ## Live KPIs for Home Assistant (`python -m ingestor.kpi`, service `data-kpi`)
 
 Every `KPI_PERIOD_S` (60, at most 60: HA expires the sensors after 120 s) it publishes, retained,

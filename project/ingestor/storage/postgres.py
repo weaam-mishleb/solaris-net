@@ -20,6 +20,7 @@ from ingestor.storage.base import (
     IngestResult,
     MissingDataEvent,
     NodeState,
+    SensorReading,
     ReplayKey,
     Severity,
     StorageError,
@@ -85,6 +86,21 @@ node_state = sa.Table(
     sa.Column("last_online_state", sa.Text),
     sa.Column("updated_at", TZ, nullable=False),
 )
+
+sensor_readings = sa.Table(   # specs/005 data-model section 12, migration 0004
+    "sensor_readings", metadata,
+    sa.Column("id", sa.BigInteger, primary_key=True),
+    sa.Column("device_id", sa.Text, nullable=False),
+    sa.Column("timestamp", TZ, nullable=False),
+    sa.Column("received_at", TZ, nullable=False),
+    sa.Column("gw_received_at", TZ),
+    sa.Column("seq_num", sa.BigInteger),
+    sa.Column("sensor_id", sa.SmallInteger, nullable=False),
+    sa.Column("name", sa.Text, nullable=False),
+    sa.Column("unit", sa.Text, nullable=False),
+    sa.Column("value", sa.Double),
+)
+READING_COLUMNS = ("device_id", "timestamp", "received_at", "gw_received_at", "seq_num", "sensor_id", "name", "unit", "value")
 
 tag_sightings = sa.Table(
     "tag_sightings", metadata,
@@ -200,6 +216,11 @@ class PostgresTelemetryRepository(TelemetryRepository):
         if tag is not None:
             for name in ("timestamp", "received_at", "gw_received_at"):
                 _aware(getattr(tag, name), name)
+        if result.readings and rec is None:
+            raise StorageError("readings need their message record in the same result")
+        for r in result.readings:
+            for name in ("timestamp", "received_at", "gw_received_at"):
+                _aware(getattr(r, name), name)
         if result.state is not None:
             for name in ("updated_at", "first_seen", "last_seq_at"):
                 _aware(getattr(result.state, name), name)
@@ -236,7 +257,11 @@ class PostgresTelemetryRepository(TelemetryRepository):
                     "missing_count": m.missing_count, "audit_id": audit_ids[gap_index]})
             if rec is not None:
                 values = {c: getattr(rec, c) for c in RECORD_COLUMNS}
-                conn.execute(pg_insert(telemetry_records).values(values).on_conflict_do_nothing())
+                new = conn.execute(pg_insert(telemetry_records).values(values).on_conflict_do_nothing()
+                                   .returning(telemetry_records.c.id)).first()
+                if new is not None and result.readings:   # a replay stores no reading twice
+                    conn.execute(sensor_readings.insert(),
+                                 [{c: getattr(r, c) for c in READING_COLUMNS} for r in result.readings])
             if tag is not None:
                 values = {c: getattr(tag, c) for c in TAG_COLUMNS}
                 values["via"] = list(tag.via)
@@ -258,6 +283,23 @@ class PostgresTelemetryRepository(TelemetryRepository):
             t.c.device_id == key.device_id, t.c.msg_type == key.msg_type,
             t.c.timestamp == key.timestamp, seq_cond).limit(1)
         return self._run(lambda c: c.execute(q).first() is not None)
+
+    def sensor_readings(self, since=None, until=None, device_id=None, latest=False) -> list[SensorReading]:
+        s = sensor_readings
+        q = sa.select(s)
+        if device_id is not None:
+            q = q.where(s.c.device_id == device_id)
+        q = _window(q, s.c.received_at, since, until)
+        if latest:
+            q = (q.order_by(s.c.device_id, s.c.sensor_id, s.c.timestamp.desc(), s.c.received_at.desc(), s.c.id.desc())
+                  .distinct(s.c.device_id, s.c.sensor_id))
+        else:
+            q = q.order_by(s.c.received_at, s.c.sensor_id, s.c.id)
+        rows = self._run(lambda c: c.execute(q).mappings().all())
+        return [SensorReading(device_id=m["device_id"], timestamp=_utc(m["timestamp"]), received_at=_utc(m["received_at"]),
+                              sensor_id=m["sensor_id"], name=m["name"], unit=m["unit"], value=m["value"],
+                              gw_received_at=_utc(m["gw_received_at"]), seq_num=m["seq_num"], id=m["id"])
+                for m in rows]
 
     def is_tag_replay(self, key: TagReplayKey) -> bool:
         t = tag_sightings

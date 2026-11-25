@@ -6,7 +6,7 @@ Run inside the stack:
 Commands: delivery (reporting rate at HQ: LOCATION cycles received / expected; NOT the radio PDR,
 which comes from tools/kpi/link_report.py on the Gateway USB log), latency (p50/p95), stats
 (rolling window), audit,
-tags (tag sightings for the field-test KPIs, spec 005 FR-045).
+tags (tag sightings for the field-test KPIs, spec 005 FR-045), sensors (node sensor readings, US11).
 Exit codes: 0 success, 2 bad arguments, 3 database unreachable.
 """
 
@@ -69,6 +69,9 @@ def build_parser() -> _Parser:
     p = sub.add_parser("audit", help="audit trail entries")
     common(p)
     p.add_argument("--type", dest="event_type", choices=[e.value for e in AuditEvent])
+    p = sub.add_parser("sensors", help="sensor readings (every reading, or --latest per node and sensor_id)")
+    common(p)
+    p.add_argument("--latest", action="store_true", help="only the newest reading of each node and sensor_id")
     p = sub.add_parser("tags", help="tag sightings (every message, or --latest per tag)")
     common(p)
     p.add_argument("--tag", default=None, help="one tag_id (8 hex digits)")
@@ -173,8 +176,19 @@ def cmd_tags(repo: TelemetryRepository, a) -> str:
     return render(TAG_HEADER, rows, a.format, numeric_from=99)
 
 
+SENSOR_HEADER = ["received_at", "timestamp", "device_id", "sensor_id", "name", "value", "unit", "seq_num"]
+
+
+def cmd_sensors(repo: TelemetryRepository, a) -> str:
+    """Node sensor readings (contract section 3.6, specs/005 US11); an empty value = failed read."""
+    rows = [[iso(r.received_at), iso(r.timestamp), r.device_id, r.sensor_id, r.name,
+             None if r.value is None else f"{r.value:g}", r.unit, r.seq_num]
+            for r in repo.sensor_readings(a.since, a.until, device_id=a.device, latest=a.latest)]
+    return render(SENSOR_HEADER, rows, a.format, numeric_from=99)
+
+
 COMMANDS = {"delivery": cmd_delivery, "latency": cmd_latency, "stats": cmd_stats, "audit": cmd_audit,
-            "tags": cmd_tags}
+            "tags": cmd_tags, "sensors": cmd_sensors}
 
 
 def main(argv: list[str] | None = None, repo: TelemetryRepository | None = None) -> int:

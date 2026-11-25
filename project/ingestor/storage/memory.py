@@ -21,6 +21,7 @@ from ingestor.storage.base import (
     IngestResult,
     MissingDataEvent,
     NodeState,
+    SensorReading,
     ReplayKey,
     Severity,
     StorageError,
@@ -58,6 +59,9 @@ def _in(since: datetime | None, until: datetime | None, t: datetime) -> bool:
     return (since is None or t >= since) and (until is None or t < until)
 
 
+SENSOR_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")   # contract v0.1 section 3.6
+
+
 def _check_record(r: TelemetryRow) -> None:
     if not MSG_TYPE_RE.match(r.msg_type or ""):
         raise StorageError(f"bad msg_type {r.msg_type!r}")
@@ -82,6 +86,16 @@ def _check_tag(t: TagSighting) -> None:
         raise StorageError("via must be a non-empty list of strings")
     if not isinstance(t.extra_data, dict):
         raise StorageError("extra_data must be a dict")
+
+
+def _check_reading(r: SensorReading) -> None:
+    if not isinstance(r.sensor_id, int) or not 0 <= r.sensor_id <= 255:
+        raise StorageError(f"bad sensor_id {r.sensor_id!r}")
+    if not SENSOR_NAME_RE.match(r.name or "") or not isinstance(r.unit, str) or len(r.unit) > 16:
+        raise StorageError(f"bad sensor name/unit {r.name!r}/{r.unit!r}")
+    _seq_ok(r.seq_num, "seq_num")
+    for name in ("timestamp", "received_at", "gw_received_at"):
+        _aware(getattr(r, name), name)
 
 
 def _check_state(s: NodeState) -> None:
@@ -118,6 +132,7 @@ class InMemoryTelemetryRepository(TelemetryRepository):
         self._states: dict[str, NodeState] = {}
         self._tags: list[TagSighting] = []
         self._tag_keys: set[TagReplayKey] = set()
+        self._readings: list[SensorReading] = []
 
     # --- write ---------------------------------------------------------------------------------
     def save(self, result: IngestResult) -> None:
@@ -128,6 +143,10 @@ class InMemoryTelemetryRepository(TelemetryRepository):
             _check_tag(result.tag)
         if result.state is not None:
             _check_state(result.state)
+        for r in result.readings:
+            _check_reading(r)
+        if result.readings and result.record is None:
+            raise StorageError("readings need their message record in the same result")
         for a in result.audits:
             _check_audit(a)
         gap_index = None
@@ -156,6 +175,9 @@ class InMemoryTelemetryRepository(TelemetryRepository):
                 if rec.replay_key not in self._keys:
                     self._keys.add(rec.replay_key)
                     self._records.append(replace(rec, extra_data=copy.deepcopy(rec.extra_data)))
+                    for r in result.readings:   # only with a new message: a replay stores no reading twice
+                        self._readings.append(replace(_utc(r, "timestamp", "received_at", "gw_received_at"),
+                                                      id=len(self._readings) + 1))
             if result.tag is not None:
                 tag = _utc(result.tag, "timestamp", "received_at", "gw_received_at")
                 if tag.replay_key not in self._tag_keys:
@@ -187,6 +209,20 @@ class InMemoryTelemetryRepository(TelemetryRepository):
             cur = newest.get(t.tag_id)
             if cur is None or (t.timestamp, t.received_at) >= (cur.timestamp, cur.received_at):
                 newest[t.tag_id] = t
+        return [newest[k] for k in sorted(newest)]
+
+    def sensor_readings(self, since=None, until=None, device_id=None, latest=False) -> list[SensorReading]:
+        with self._lock:
+            rows = [r for r in self._readings if (device_id is None or r.device_id == device_id)
+                    and _in(since, until, r.received_at)]
+        rows.sort(key=lambda r: (r.received_at, r.sensor_id))
+        if not latest:
+            return rows
+        newest: dict[tuple, SensorReading] = {}
+        for r in rows:
+            k = (r.device_id, r.sensor_id)
+            if k not in newest or (r.timestamp, r.received_at) >= (newest[k].timestamp, newest[k].received_at):
+                newest[k] = r
         return [newest[k] for k in sorted(newest)]
 
     def get_node_state(self, device_id: str) -> NodeState | None:

@@ -151,6 +151,24 @@ SeqGapEvent = MissingDataEvent   # the name data-model §7 uses
 
 
 @dataclass(frozen=True)
+class SensorReading:
+    """One reading of a `sensors` message (contract v0.1 section 3.6; specs/005 data-model section 12).
+    ``value`` None = failed read, never 0 in its place."""
+
+    device_id: str
+    timestamp: datetime
+    received_at: datetime
+    sensor_id: int
+    name: str
+    unit: str
+    value: float | None
+    gw_received_at: datetime | None = None
+    seq_num: int | None = None
+    id: int | None = None
+    """Set by the repository on read; ignored on save."""
+
+
+@dataclass(frozen=True)
 class NodeState:
     device_id: str
     updated_at: datetime
@@ -178,6 +196,8 @@ class IngestResult:
     missing: MissingDataEvent | None = None
     state: NodeState | None = None
     tag: TagSighting | None = None
+    readings: list[SensorReading] = field(default_factory=list)
+    """Readings of a `sensors` message; saved only when ``record`` is new (a replay stores nothing)."""
     """A tag message (skipped if its replay key exists). ``record`` and ``tag`` are never both set."""
 
 
@@ -224,6 +244,13 @@ class TelemetryRepository(ABC):
                       latest: bool = False) -> list[TagSighting]:
         """Window ``[since, until)`` on ``received_at``, ordered by ``received_at``. ``latest``: only
         the newest sighting (by ``timestamp``, then ``received_at``) of each tag, ordered by tag."""
+
+    @abstractmethod
+    def sensor_readings(self, since: datetime | None = None, until: datetime | None = None,
+                        device_id: str | None = None, latest: bool = False) -> list[SensorReading]:
+        """Window ``[since, until)`` on ``received_at``, ordered by ``received_at`` then ``sensor_id``.
+        ``latest``: only the newest reading (by ``timestamp``, then ``received_at``) per (node,
+        ``sensor_id``), ordered by node and ``sensor_id``."""
 
     @abstractmethod
     def get_node_state(self, device_id: str) -> NodeState | None: ...

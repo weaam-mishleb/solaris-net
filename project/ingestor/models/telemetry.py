@@ -67,10 +67,26 @@ class LocationMessage(TelemetryBase):
     lon: float
 
 
+class Reading(BaseModel):
+    """One entry of `readings` (contract v0.1 section 3.6); value None = failed read."""
+    model_config = ConfigDict(extra="allow", frozen=True)
+
+    sensor_id: int
+    name: str
+    unit: str
+    value: float | None
+
+
+class SensorsMessage(TelemetryBase):
+    """One SENSOR_DATA frame (contract v0.1 section 3.6, specs/005 US11)."""
+    readings: list[Reading]
+
+
 MODELS: dict[str, type[TelemetryBase]] = {
     "battery": BatteryMessage,
     "heartbeat": HeartbeatMessage,
     "location": LocationMessage,
+    "sensors": SensorsMessage,
 }
 
 

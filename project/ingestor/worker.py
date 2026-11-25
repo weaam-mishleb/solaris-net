@@ -36,6 +36,7 @@ from ingestor.storage.base import (
     MissingDataEvent,
     NodeState,
     ReplayKey,
+    SensorReading,
     Severity,
     StorageError,
     StorageUnavailable,
@@ -204,7 +205,12 @@ class Handler:
                 audits.append(AuditEntry(AuditEvent.ANOMALY, msg.device_id, received_at, Severity.WARNING, details))
                 log.info("anomaly %s %s=%s z=%s", msg.device_id, metric, value, details["z"])
 
-        result = IngestResult(record=record, audits=audits, missing=missing,
+        # contract section 3.6 (specs/005 US11): one row per reading, saved with the message record
+        readings = [SensorReading(device_id=msg.device_id, timestamp=msg.timestamp, received_at=received_at,
+                                  sensor_id=r.sensor_id, name=r.name, unit=r.unit, value=r.value,
+                                  gw_received_at=msg.gw_received_at, seq_num=msg.seq_num)
+                    for r in getattr(msg, "readings", None) or []]
+        result = IngestResult(record=record, audits=audits, missing=missing, readings=readings,
                               state=replace(state, updated_at=received_at))
         self.repo.save(result)
         for metric, value in values.items():
