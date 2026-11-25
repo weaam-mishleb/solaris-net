@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include <Wire.h>
 #include <XPowersLib.h>
+#include <driver/gpio.h>
 #include <esp_sleep.h>
 
 namespace edge_board {
@@ -11,6 +12,7 @@ namespace edge_board {
 static const int kPmuSda = 42;
 static const int kPmuScl = 41;
 static const uint16_t kRailMv = 3300;
+static const int kGpsEnablePin = 7;  // MeshCore variant: PIN_GPS_EN
 
 static XPowersAXP2101 pmu;
 static bool pmu_ok = false;
@@ -26,7 +28,6 @@ bool beginPower() {
   // Unused on an Edge node. Each one left on adds to the sleep current, which
   // decides battery life (edge/docs/energy-budget.md).
   pmu.disableALDO2();  // magnetometer
-  pmu.disableALDO4();  // GPS
   pmu.disableBLDO1();  // SD card
   pmu.disableBLDO2();  // header pins
   pmu.disableDC4();    // header pins
@@ -53,6 +54,21 @@ void setRadioRail(bool on) {
     delay(10);  // let the SX1262 power up before radio_init() talks to it
   } else {
     pmu.disableALDO3();
+  }
+}
+
+void setGpsPower(bool on) {
+  gpio_hold_dis((gpio_num_t)kGpsEnablePin);
+  pinMode(kGpsEnablePin, OUTPUT);
+  digitalWrite(kGpsEnablePin, on ? HIGH : LOW);
+  gpio_hold_en((gpio_num_t)kGpsEnablePin);  // keep the level through deep sleep
+  gpio_deep_sleep_hold_en();
+  if (!pmu_ok) return;
+  if (on) {
+    pmu.setALDO4Voltage(kRailMv);
+    pmu.enableALDO4();
+  } else {
+    pmu.disableALDO4();
   }
 }
 

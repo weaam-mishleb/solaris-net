@@ -11,6 +11,7 @@ void run_config_update_tests();
 void run_duty_cycle_tests();
 void run_downlink_tests();
 void run_diagnostics_tests();
+void run_location_tags_tests();
 
 int main(int, char**) {
   UNITY_BEGIN();
@@ -21,5 +22,6 @@ int main(int, char**) {
   run_duty_cycle_tests();
   run_downlink_tests();
   run_diagnostics_tests();
+  run_location_tags_tests();
   return UNITY_END();
 }

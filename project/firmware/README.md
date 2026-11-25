@@ -11,8 +11,8 @@ here.
 | `lib/solaris_meshcore/` | `MeshCoreComm` (the API over the radio, relay forwarding), start-up helpers (device ID, boot counter, saved identity), `solaris_config.h` settings. Every T-Beam firmware uses it. | Weaam |
 | `src/mesh_test/` | Two-board test firmware: node and sink roles | Weaam |
 | `src/relay/` | Relay firmware (T043, T061) | Weaam |
-| `lib/solaris_edge/` | Edge logic without Arduino: node configuration (defaults and ranges from data-model.md), Sensor Manager (Acquisition → Processing → Validation), power policy (low battery, sleep time), CONFIG_UPDATE apply, duty cycle (what to send, sending through the Mesh Comm API), CONFIG_UPDATE/COMMAND handling (`downlink.h`), diagnostics: fault ERRORs, NETWORK_STATUS (`diagnostics.h`) | Oshri |
-| `src/edge/` | Edge Node firmware, env `edge`: the duty cycle: battery, BME280, thresholds, send through `MeshCoreComm`, RX window with CONFIG_UPDATE/COMMAND, deep sleep | Oshri |
+| `lib/solaris_edge/` | Edge logic without Arduino: node configuration (defaults and ranges from data-model.md), Sensor Manager (Acquisition → Processing → Validation), power policy (low battery, sleep time), CONFIG_UPDATE apply, duty cycle (what to send, sending through the Mesh Comm API), CONFIG_UPDATE/COMMAND handling (`downlink.h`), diagnostics: fault ERRORs, NETWORK_STATUS (`diagnostics.h`), GPS position and LOCATION (`location.h`), BLE tags and TAG_REPORT (`tags.h`) | Oshri |
+| `src/edge/` | Edge Node firmware, env `edge`: the duty cycle: battery, BME280, thresholds, GPS and BLE scan, send through `MeshCoreComm`, RX window with CONFIG_UPDATE/COMMAND, deep sleep | Oshri |
 | `test/native/` | Unity tests, run on the PC | per library |
 | `test/vectors/frames.json` | Golden frames shared with `tools/solaris_proto` | contract reviewers |
 | `boards/` | T-Beam Supreme board file, copied from MeshCore | Weaam |
@@ -28,7 +28,7 @@ brew install platformio
 cd project/firmware && pio test -e native
 ```
 
-Expect `112 test cases: 112 succeeded`.
+Expect `127 test cases: 127 succeeded`.
 
 On Windows, the `native` tests need a host `gcc`/`g++`, and long include paths can break the board
 builds (`CreateProcess: No such file or directory`). Running the same commands in WSL (Ubuntu 24.04,
@@ -45,9 +45,11 @@ pio device monitor -e edge
 ```
 
 Each wake-up is one duty cycle (FR-001): read the battery from the AXP2101, power the BME280 and
-read it, check thresholds, send through the Mesh Comm API, keep the radio on for the RX window, then
-switch the rails off and deep sleep until the next interval (15 min by default, ×4 on low battery).
-GPS, magnetometer, SD card and header rails are off the whole time.
+read it, check thresholds, read the GPS and scan BLE for tags (3 s, at the same time), send through the
+Mesh Comm API, keep the radio on for the RX window, then switch the rails off and deep sleep until the
+next interval (15 min by default, ×4 on low battery). The GPS stays on through deep sleep so it keeps
+tracking (field-test default, `../edge/docs/field-test.md`); magnetometer, SD card and header rails
+are off the whole time.
 
 What a wake-up sends (`lib/solaris_edge/.../duty_cycle.h`):
 
@@ -58,6 +60,8 @@ What a wake-up sends (`lib/solaris_edge/.../duty_cycle.h`):
 | DEVICE_STATUS | first wake-up after a cold boot |
 | HEARTBEAT | instead of SENSOR_DATA when there are no readings at all |
 | NETWORK_STATUS | with BATTERY_STATUS: the link to the Gateway seen at the last wake-ups, retries and drops since boot |
+| LOCATION | every wake-up once the GPS has had a fix, with `fix_age_s` (spec 004 FR-002) |
+| TAG_REPORT | when the BLE scan heard a tag: strongest first, 22 per frame, more frames if needed (FR-003, FR-006) |
 | ERROR (with ACK) | when a fault appears, once until it clears: `E_SENSOR_FAULT` (detail = sensor_id) or `E_HW_FAULT` (detail 1 PMU missing, 2 sensor chip missing, 3 brownout reset, 4 crash/watchdog reset) |
 
 Expect a `boot` line with `"role":"edge"`, `"device_id"`, `"epoch"`, `"pmu":true` and `"radio":true`,
@@ -65,6 +69,9 @@ a `config` line, then one `wake` line per wake-up: battery, `sensors_found`, wha
 the radio part took (`radio_ms`), and `delivered` (ACKs received). `status` also shows the faults
 already reported and the stored Gateway link. To see a fault ERROR on the bench, unplug the BME280:
 the next wake-up sends one `E_HW_FAULT` (detail 2) and `"errors":1`, and the ones after it send none.
+The `wake` line also has `"gps"` (sentences read, `fix_now`, `fix_age_s`), `"ble"` (`scan_ms`, `adverts`
+seen, `tags`), `"location"` and `"tag_frames"`. GPS and BLE on the bench, `tag_id` from beacons, the
+field-test settings and build flags: `../edge/docs/field-test.md`.
 
 **With a Gateway stand-in.** Flash a second board with `mesh_test_sink` (section below) and watch it:
 the Edge's frames arrive as `rx` lines with its `device_id`, and the battery reports get ACKed
