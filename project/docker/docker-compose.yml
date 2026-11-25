@@ -14,12 +14,14 @@ services:
     # Mosquitto 2.x requires passwd/acl owned by the mosquitto user and not world-readable.
     # Bind-mounted files can't guarantee that on every host OS, so copy them into a private
     # tmpfs with the right owner/mode on each start (research D10), then run the normal entrypoint.
+    # MOSQUITTO_ACL (docker/.env) picks the ACL file: `acl` (default) or the dev-only `acl.proposed`
+    # (topics proposed to the contract reviewers but not merged yet, specs/005 T014).
     entrypoint:
       - /bin/sh
       - -c
       - >-
         install -o mosquitto -g mosquitto -m 0600 /mosquitto/config/passwd /mosquitto/secrets/passwd &&
-        install -o mosquitto -g mosquitto -m 0600 /mosquitto/config/acl /mosquitto/secrets/acl &&
+        install -o mosquitto -g mosquitto -m 0600 /mosquitto/config/${MOSQUITTO_ACL:-acl} /mosquitto/secrets/acl &&
         exec /docker-entrypoint.sh /usr/sbin/mosquitto -c /mosquitto/config/mosquitto.conf
     tmpfs:
       - /mosquitto/secrets:uid=1883,gid=1883,mode=0700
@@ -46,6 +48,12 @@ services:
     volumes:
       - ./homeassistant/config:/config
       - ../ha/packages:/config/packages:ro
+      # Generated dashboards (specs/005, ha/dashboards/build.py), registered in configuration.yaml.
+      - ../ha/dashboards:/config/solaris_dashboards:ro
+      # Field Console (specs/005 US9): ha/www/solaris is served at /local/solaris/; the design
+      # simulator is mounted as one file from docs/design/ (one copy in the repository).
+      - ../ha/www/solaris:/config/www/solaris:ro
+      - ../docs/design/mesh-field-console.html:/config/www/solaris_design/mesh-field-console.html:ro
     networks: [solaris-net]
     depends_on:
       mosquitto:

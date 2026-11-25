@@ -1,0 +1,27 @@
+# Solaris Net - DEV-ONLY broker ACL: `acl` plus topics proposed to the MQTT contract reviewers but
+# not merged yet. Select with MOSQUITTO_ACL=acl.proposed in docker/.env; never the default.
+# Proposed now: tag locations, contracts/mqtt-v0.1.md section 3.5 (branch contract/mqtt-v0.1-tags).
+# When a proposal is merged, its lines move to `acl`.
+#
+# Base: contracts/mqtt-v0.1.md section 6. No secrets here.
+# Anything not granted is denied. Reserved topics (solaris/nodes/+/cmd,
+# solaris/gateway/+/status, solaris/v<N>/#) are therefore unwritable in v0.1.
+
+# Publishers: Gateway, fixture publisher, developers. Write-only, v0.1 uplink types only.
+user publisher
+topic write solaris/nodes/+/battery
+topic write solaris/nodes/+/heartbeat
+topic write solaris/nodes/+/location
+topic write solaris/tags/+/location
+
+# Home Assistant: reads node traffic, owns discovery and solaris/ha/#.
+user homeassistant
+topic read solaris/nodes/#
+topic read solaris/tags/#
+topic readwrite solaris/ha/#
+topic readwrite homeassistant/#
+
+# Observer: read-only monitoring (debugging, dashboards, team members). Writes nothing.
+user observer
+topic read solaris/#
+topic read homeassistant/#
