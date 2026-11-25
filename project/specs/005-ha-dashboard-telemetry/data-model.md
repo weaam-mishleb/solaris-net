@@ -1,0 +1,231 @@
+# Data Model: Home Assistant Dashboard and Extended Telemetry (feature 005)
+
+**Date**: 2026-11-24 · **Spec**: [spec.md](spec.md) · **Research**: [research.md](research.md)
+
+No database change except one read method (§7). Everything else is HA state (helpers, the node
+registry attributes, discovered entities) and MQTT messages.
+
+## 1. DeviceKind (static table in `ha/packages/solaris.yaml`, R1)
+
+| Field | Type | Rule |
+|---|---|---|
+| `key` | string | one of `sm`, `wx`, `tr`, `lw`, `wl`, `cow`, `atv`, `trk`, `r`, `an`, `tg`, `unknown` |
+| `prefix` | string | `<key>-`; matched longest first; `unknown` has none |
+| `area` | string | HA area name, e.g. `Solaris · Soil`; HA derives the area id from it (`solaris_soil`, `solaris_kind_unknown`) and creates the area from `suggested_area` (research R2 verification) |
+| `view` | enum | `fields`, `livestock`, `devices` (backbone kinds appear in Overview and Devices) |
+| `default_interval_min` | integer | spec *Defaults* table: 15 (sm, wx, tr, lw, wl, unknown), 10 (cow), 5 (atv, trk, r, an), 15 (tg) |
+| `name_key` | string | translation key for the kind's display name (FR-026) |
+
+Kind → area → view:
+
+| Kind | Area id | View / section |
+|---|---|---|
+| sm | `solaris_soil` | Fields / Soil |
+| wx | `solaris_weather` | Fields / Weather |
+| tr, lw | `solaris_crop` | Fields / Crop protection |
+| wl | `solaris_water` | Fields / Water |
+| cow | `solaris_herd` | Livestock / Herd |
+| atv, trk | `solaris_vehicles` | Livestock / Vehicles |
+| an, r | `solaris_backbone` | Overview / Backbone, Devices |
+| tg | `solaris_tags` | Devices / Tags |
+| unknown | `solaris_kind_unknown` | Devices / Kind unknown |
+
+`tg` has an interval only for completeness; BLE tags heard by nodes come through the tag topic (§10, US0)
+and normally publish nothing themselves.
+
+## 2. Settings (HA helpers, seeded once, FR-024)
+
+Defaults live only in the `solaris_seed_defaults` automation (existing rule). New helpers:
+
+| Helper | Default | Range |
+|---|---|---|
+| `input_number.solaris_interval_<kind>_min` (12) | see §1 | 1–1440 min |
+| `input_number.solaris_irrigation_below_pct` | 16 | 0–100 % |
+| `input_number.solaris_irrigation_for_min` | 10 | 1–1440 min |
+| `input_number.solaris_fever_above_c` | 39.5 | 35.0–43.0 °C |
+| `input_number.solaris_fever_for_min` | 20 | 1–1440 min |
+| `input_number.solaris_an_link_down_min` | 10 | 1–1440 min |
+| `input_number.solaris_health_min_delivery_pct` | 95 | 0–100 % |
+| `input_number.solaris_health_max_p95_s` | 60 | 1–3600 s |
+
+Kept: battery helpers, `solaris_offline_missed_reports` (3). Retired:
+`solaris_report_interval_min` (R3).
+
+Data-service configuration is **not** an HA setting (spec FR-024): environment variables read by
+`ingestor/config.py`, applied by restarting `data-kpi`: `KPI_PERIOD_S=60` (MUST be ≤ 60, see §6),
+`KPI_WINDOW_MIN=60`, `KPI_LATE_THRESHOLD_S=90`.
+
+## 3. NodeRecord (registry attribute `nodes[<device_id>]`, extended)
+
+Existing fields: `device_id`, `first_seen`, `last_rx`, `offline`, `battery_severity`. New:
+
+| Field | Type | Set when |
+|---|---|---|
+| `kind` | DeviceKind key | first message (R1); never changes |
+| `an_id` | string or null | message carries `gw_id` different from the stored one (R5) |
+| `readings` | list of reading keys | a new key is first registered (R7) |
+| `conditions` | map `alert_type → {since, active}` | condition sweep (R8): `since` = first minute the condition held; `active` = alert raised |
+
+Timeout for a record: `solaris_offline_missed_reports × solaris_interval_<kind>_min` minutes.
+
+State transitions (per alert type in `conditions`):
+
+```text
+clear --condition holds--> pending(since=now) --held ≥ duration--> active (notify once)
+pending --condition gone--> clear            active --recovered--> clear (dismiss, cleared event)
+```
+
+## 4. Discovered entities per device (R4)
+
+| Entity | Source topic | Notes |
+|---|---|---|
+| Battery voltage, Battery % | `…/battery` | as feature 002, now with `expire_after` and `entity_category: diagnostic` |
+| Last seen | `…/heartbeat` | diagnostic |
+| Location (device_tracker) | `…/location` | unchanged |
+| Online (binary_sensor) | `solaris/ha/nodes/<id>/online` | unchanged |
+| RSSI, SNR, firmware | any v0.1 message carrying `rssi`/`snr`/`fw_ver` | diagnostic; registered on first appearance (FR-023) |
+| One sensor per reading key | `…/sensor_data` | after FR-030; unit/device class from the reading catalogue (§5) |
+| Infrastructure: online, LTE, LTE down since, queue, duty 915, duty 433, state | `…/device_status` | after FR-032; AN/relay only |
+| Node alert (event entity) | `…/error` | after FR-031 |
+| Tag tracker | `solaris/tags/<tag_id>/location` | US0, §10 (FR-034's `tag_seen` superseded) |
+
+All entities of a device share `device.identifiers = ["solaris_<id>"]`, `suggested_area` (§1)
+and, once known, `via_device = "solaris_<an_id>"`. `expire_after = timeout` (§3) in seconds for
+every sensor except the online binary sensor and device tracker.
+
+## 5. Reading catalogue (static table, R7)
+
+Key → unit, HA device class, state class, section. Initial rows (from the proposal, adapted):
+
+| Key | Unit | Device class | Section |
+|---|---|---|---|
+| `soil_moisture` | % | moisture | Soil |
+| `soil_temp` | °C | temperature | Soil |
+| `air_temp` | °C | temperature | Weather |
+| `humidity` | % | humidity | Weather |
+| `pressure` | hPa | atmospheric_pressure | Weather |
+| `light` | lx | illuminance | Weather |
+| `wind_speed` | m/s | wind_speed | Weather |
+| `rain` | mm | precipitation | Weather |
+| `leaf_wetness` | % | – | Crop protection |
+| `trap_count` | insects | – (state class total) | Crop protection |
+| `water_level` | cm | distance | Water |
+| `body_temp` | °C | temperature | Herd |
+| `activity` | steps/h | – | Herd |
+| `speed` | km/h | speed | Vehicles |
+
+Unknown key → generic sensor, no unit, no section (US3-AS3). Final keys are set by the contract
+change FR-030; this table follows it.
+
+## 6. Network KPI snapshot (MQTT, `solaris/data/network/stats`, FR-005, FR-036)
+
+Retained, QoS 1, published by `datapublisher` every `KPI_PERIOD_S`.
+Schema: [contracts/kpi-topic.md](contracts/kpi-topic.md).
+
+| Field | Type | Rule |
+|---|---|---|
+| `published_at` | ISO 8601 UTC string | publish time |
+| `window_start`, `window_end` | ISO 8601 UTC string | `[now − KPI_WINDOW_MIN, now)` |
+| `delivery_ratio_pct` | number 0–100 or null | null when no countable messages |
+| `received`, `missing` | integer ≥ 0 | totals behind the ratio |
+| `latency_p50_s`, `latency_p95_s` | number ≥ 0 or null | null when no latency values |
+| `latency_samples` | integer ≥ 0 | |
+| `store_forward_count` | integer ≥ 0 | `received_at − gw_received_at > KPI_LATE_THRESHOLD_S` |
+| `kpi_version` | string `"1"` | for later additive changes |
+
+HA side: one sensor per numeric field with a fixed `expire_after: 120` s, i.e. two periods at the
+default 60 s (US1-AS3). Entity ids are `sensor.solaris_kpi_<field>` (e.g.
+`sensor.solaris_kpi_delivery_ratio_pct`, `sensor.solaris_kpi_latency_p95_s`); the Field Console
+(§11) reads them by these ids. HA does not read `KPI_PERIOD_S`, so the period MUST stay ≤ 60 s; a longer
+period needs this value changed in the same change (one value per layer, constitution III). Plus:
+- `sensor.solaris_nodes_reporting` (template, FR-008): count of registry records with
+  `offline == false`; attribute `known` = record count.
+- `binary_sensor.solaris_network_problem` (template, FR-010): on when delivery < setting, p95 >
+  setting, or any `an` record has an active `an_link` condition; unavailable when KPIs are.
+
+## 7. Repository addition (`ingestor/storage/base.py`, R6)
+
+`late_count(since, until, threshold_s) -> int`: number of records in `[since, until)` on
+`received_at` with `gw_received_at` not null and `received_at − gw_received_at > threshold_s`.
+Implemented in both back ends, covered by the repository contract tests.
+
+## 8. Alert event (existing `solaris_alert`, extended types)
+
+Unchanged shape: `alert_id, type, severity, device_id, value, raised_at, cleared_at, state`. New
+`type` values: `irrigation`, `fever`, `an_link_down`, `node_alert` (with `code`, `message` in
+`value`). Notification ids: `solaris_<type>_<device_id>`.
+
+## 9. Translation table (`ha/dashboards/i18n/{en,he}.yaml`, R9–R10)
+
+Flat `key: text`, one table for dashboards and alerts. Keys used in `source.yaml` (`!t key`) feed
+the two dashboards; `alert.*` keys feed the generated `ha/packages/solaris_notify.yaml`. Every key
+MUST exist in both files, and alert texts use the same `{placeholders}` in both languages;
+`build.py --check` enforces it.
+
+## 10. Tag sighting (User Story 0)
+
+**MQTT** (`solaris/tags/<tag_id>/location`, retained, QoS 1; normative text: contract §3.5 after
+the tags PR):
+
+| Field | Type | Required | Rule |
+|---|---|---|---|
+| `tag_id` | string | yes | `^[0-9a-f]{8}$`, equals the topic's `<tag_id>` |
+| `type` | string | yes | `"location"`, equals the last topic level |
+| `timestamp` | timestamp (contract §2 format) | yes | when `heard_by` heard the tag (node time − `age_s`) |
+| `lat`, `lon` | number | yes | WGS-84, −90…90 / −180…180 (the node's position) |
+| `accuracy_m` | number | yes | ≥ 0, BLE range estimate (HA circle radius) |
+| `heard_by` | string | yes | a node `device_id` (contract §2 pattern) |
+| `rssi` | integer | yes | −127…0 dBm, the tag's BLE signal at `heard_by` |
+| `via` | array of string | yes | 1–8 items, each 1–40 chars, path order from the tag |
+| `seq_num` | integer | yes | 0…2³²−1, the TAG_REPORT frame's (shared by its tags) |
+| `hops` | integer | no | ≥ 0, mesh hops of the frame |
+| `gw_received_at` | timestamp | no | contract §5.5 / PR #21 clock rule |
+
+**Database** (`tag_sightings`, migration `0002_tag_sightings`): `id`, `tag_id` (CHECK pattern),
+`timestamp`, `received_at`, `gw_received_at`, `heard_by`, `lat`, `lon`, `accuracy_m`, `rssi`,
+`hops`, `via` (jsonb), `seq_num` (CHECK range), `frame_repeat` (bool, true when `classify_seq`
+said `duplicate`), `extra_data` (jsonb, unknown fields). Unique replay index on
+`(tag_id, heard_by, timestamp, seq_num)`. Append-only like the other tables.
+
+**Repository** (`ingestor/storage/base.py`): `TagSighting` dataclass; `IngestResult.tag`;
+`is_tag_replay(TagReplayKey)`; `tag_sightings(since, until, tag_id=None, heard_by=None,
+latest=False)`; `delivery_counts` counts non-repeat tag sightings as received for `heard_by`.
+
+**HA** (`ha/packages/solaris.yaml`): tag registry `sensor.solaris_tag_registry` (attribute `tags`:
+`tag_id → first_seen`), one `device_tracker` per tag (unique id `solaris_tag_<tag_id>`, device
+`solaris_tag:<tag_id>`, name `Tag <tag_id>`, icon `mdi:tag`), attributes `latitude`, `longitude`,
+`gps_accuracy` (= `accuracy_m`), `heard_by`, `rssi`, `timestamp`, `hops`, `path` (`via` joined with
+" › "). `script.solaris_remove_tag(tag_id)` clears it. The `tg-` kind of §1 is for a tag that
+reports itself as a node; BLE tags heard by nodes are not nodes.
+
+## 11. Field Console (User Story 9)
+
+**Site file** `ha/www/solaris/area.json` (format of the simulator's `MESH_AREA`; made by
+`simulator/fetch_osm_area.py`):
+
+| Field | Type | Rule |
+|---|---|---|
+| `name` | string | shown in the map header |
+| `center` | `[lat, lon]` | WGS-84; origin of every `x`/`y` below |
+| `radius_m` | integer | 2 000–25 000, the dashed area ring |
+| `fields` | list of `{c, p, n?}` | `c` ∈ `crop`, `orchard`, `vineyard`, `pasture`, `greenhouse`, `yard`; `p` polygon of `[x, y]` metres (x east, y south); `n` optional name |
+| `roads` | list of `{c, p}` | `c` ∈ `major`, `minor`, `track`; `p` polyline |
+| `water` | list of polygons | `[x, y]` metres |
+| `places` | list of `{n, k, x, y}` | village names |
+| `attribution` | string | OSM ODbL notice, shown on the map |
+| `gateway` | `{lat, lon, label?}` | optional; the Gateway and HQ laptop position (spec 004: recorded on the day). Missing → the Gateway is drawn at `center`. |
+
+**View model** (in memory, rebuilt from `hass` on each update; nothing is stored):
+
+| Item | From | Rule |
+|---|---|---|
+| node | device identifier `solaris_<device_id>` | position from its `device_tracker`; battery % from its battery sensor; kind, `offline`, `last_rx`, `an_id` from §3 |
+| node status | §3 + §2 interval | `offline` if `offline`; `stale` if now − `last_rx` > 2.5 × interval of the kind; else `ok` |
+| tag | device identifier `solaris_tag:<tag_id>` | attributes of §10; `path` split on " › " |
+| route | node: `[node, an_id?, gateway, HQ]`; tag: `path` items mapped to known positions, then HQ | ids without a position are skipped |
+| KPI | `sensor.solaris_kpi_*` (§6) | `unknown`/`unavailable`/missing → "–" |
+| nodes reporting | §3 | records with `offline == false` / record count: the rule of `sensor.solaris_nodes_reporting` (§6), so both show the same number; stale count shown beside it |
+| log row | `state_changed` of a node or tag entity | type `LOC`, `BAT`, `SEEN`, `UP`/`DOWN`, `TAG`; newest first; at most 80 |
+
+**Translations**: keys `console.*` (and `kind.*` for kind names) in §9's tables; `build.py` writes
+`ha/www/solaris/i18n.json` (`{"en": {…}, "he": {…}}`).

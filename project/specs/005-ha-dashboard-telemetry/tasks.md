@@ -1,0 +1,424 @@
+---
+description: "Task list for feature 005: Home Assistant dashboard and extended telemetry"
+---
+
+# Tasks: Home Assistant Dashboard and Extended Telemetry
+
+**Input**: Design documents from `specs/005-ha-dashboard-telemetry/`.
+
+**Prerequisites**: [plan.md](plan.md), [spec.md](spec.md), [research.md](research.md) (R1–R16),
+[data-model.md](data-model.md) (§10 for US0), [contracts/](contracts/README.md), [quickstart.md](quickstart.md)
+(F1–F8 for US0, V1–V25; V21–V25 for US9).
+
+**Tests**: included where the plan asks for them (research R14):
+- pytest for the generator, the KPI publisher and `late_count`;
+- for HA behaviour, quickstart scenarios plus a live demo script.
+
+**Paths**: relative to `project/`. Field rules are cited as `data-model.md §N Entity.field` and are
+not repeated here.
+
+**Contract gate**: tasks marked **⛔ contract** use topics or fields from the drafts P1–P7
+([contracts/contract-proposals.md](contracts/contract-proposals.md),
+[contracts/kpi-topic.md](contracts/kpi-topic.md)).
+- They may be coded and tested on a dev broker that uses `acl.proposed`.
+- They MUST NOT be enabled on the default ACL or HA subscriptions until the contracts PR (T039) is
+  merged (constitution I).
+
+**Story order**: **US0 (field test, deadline Thu 2026-11-26) comes first** and depends on no other
+phase. Then US2 and US8 (needed by every view), then US1, whose KPI topic needs the reviewers'
+agreement.
+
+**US0 contract gate**: the tags contract PR (T001–T006) must be merged by Wed 2026-11-25. Until then
+the tag topic is used only on a dev broker with `acl.proposed` (T014).
+The pull request with the ingestor, HA and simulator work (T007–T018) is opened only after the tags
+contract PR is merged, so no merged code ever uses a topic the contract does not define
+(constitution I). If the contract changes in review, T004's validator changes and the examples
+drive the fixes, and the mocks (T016) change in the same PR as the code.
+
+## Format: `[ID] [P?] [Story] Description`
+
+---
+
+## Phase 0: User Story 0 – Field test: nodes and tags on the map (P0, deadline Thu 2026-11-26) 🎯
+
+**Goal**: spec 004 FR-008 (tags contract), FR-009 (HA map), FR-010 (ingestor) for the Friday bench
+test. Fields: `data-model.md §10`; design: research R15.
+
+**Independent Test**: quickstart F1–F8.
+
+### Contract (separate PR, branch `contract/mqtt-v0.1-tags` from `origin/main`, `contracts/` only)
+
+- [X] T001 [US0] Create the branch `contract/mqtt-v0.1-tags` from `origin/main`. Only `contracts/` files go into it; it is reviewed by all MQTT contract reviewers and does not touch PR #21's branch. Do not commit or push until Ron says.
+- [X] T002 [US0] In `contracts/mqtt-v0.1.md`:
+  - header: an "Amended 2026-11-24" line for tags (pending review);
+  - §1: name the second topic family, `solaris/tags/<tag_id>/<type>`;
+  - new §3.5 "Tag location" with the field table of `data-model.md §10` (every field, required or optional, with ranges), a JSON example, the meaning of `rssi` for tags (BLE at `heard_by`, not §5.5's LoRa last hop), `timestamp` = node time − `age_s`, `seq_num` = the TAG_REPORT frame's, `gw_received_at` per the §5.5 clock rule, and the publisher rule (publish only a newer `timestamp` per tag, so the retained message is the newest; FR-041);
+  - §6: `publisher` may publish `solaris/tags/+/location`; `homeassistant` and `observer` may subscribe (FR-042);
+  - §7: one open-question row for the tags proposal (owner Ron, 2026-11-24), closed on approval.
+- [X] T003 [US0] Add `$defs/tag_location` to `contracts/schemas/mqtt-v0.1.schema.json` with every field and constraint of `data-model.md §10` (TagSighting.tag_id, .type, .timestamp, .lat, .lon, .accuracy_m, .heard_by, .rssi, .via, .seq_num required; .hops, .gw_received_at optional). Tolerant reader: extra fields allowed. The root `oneOf` keeps validating node payloads only; the description says tag payloads use `$defs/tag_location`.
+- [X] T004 [US0] In `contracts/validate_examples.py`: add `TAG_TOPIC_RE`, `TAG_TOPIC_TEMPLATE`, `TAG_TYPES = ("location",)`; `validate_message` picks the schema by topic family and checks `tag_id`/`type` against the topic; `_doc_payloads` builds a tag topic for payloads that carry `tag_id`. Node behaviour unchanged (all existing examples still pass).
+- [X] T005 [P] [US0] Add examples under `contracts/examples/v0.1/`: valid `tag_location__nominal.json`, `tag_location__minimal.json` (no optional fields); invalid `tag_location__tag_id_mismatch.json` (`tag_id`), `tag_location__tag_id_uppercase.json` (`tag_id`), `tag_location__missing_heard_by.json` (`heard_by`), `tag_location__via_not_array.json` (`via`), `tag_location__rssi_positive.json` (`rssi`), `tag_location__type_mismatch.json` (`type`).
+- [X] T006 [US0] Run `python contracts/validate_examples.py` (exit 0) and `--strict`. Update `contracts/README.md` (tags family). Write the PR body draft in the local-only `docs/pr/` (reviewers listed in the body, no @-mentions).
+
+### Ingestor (spec 004 FR-010)
+
+- [X] T007 [US0] Add migration `ingestor/migrations/versions/0002_tag_sightings.py` (table, CHECKs, replay index, append-only trigger per `data-model.md §10`), and in `ingestor/storage/base.py` the `TagSighting` dataclass (every field of `data-model.md §10` plus `received_at`, `frame_repeat`, `extra_data`), `TagReplayKey`, `IngestResult.tag`, abstract `is_tag_replay` and `tag_sightings(since, until, tag_id=None, heard_by=None, latest=False)`.
+- [X] T008 [US0] Implement the tag methods and `save` of `IngestResult.tag` in `ingestor/storage/memory.py`, with the same CHECKs as the migration; `delivery_counts` adds non-repeat tag sightings to `received` of `heard_by`.
+- [X] T009 [US0] Same in `ingestor/storage/postgres.py` (Table object, insert `ON CONFLICT DO NOTHING`, reads, `delivery_counts`).
+- [X] T010 [P] [US0] Repository contract tests in `ingestor/tests/test_repository_contract.py` (both back ends): round trip incl. `via`; replay stored once; window, tag and node filters; `latest`; delivery counts a frame once; invalid `tag_id` refused.
+- [X] T011 [US0] In `ingestor/config.py` add `TAG_SUBSCRIPTION = "solaris/tags/+/location"`; in `ingestor/worker.py` subscribe to it and add `Handler.handle_tag`: validate with the shared validator (reject → `message_rejected`), skip exact replays, run `classify_seq` on the `heard_by` node's state (onboarding, gap, reset as for node messages; `duplicate` → `frame_repeat = true`, no audit), save sighting, audits and node state atomically (FR-043, FR-044).
+- [X] T012 [P] [US0] Worker tests in `ingestor/tests/test_worker.py`: a 17-tag frame advances the node once and stores 17 rows (16 `frame_repeat`, no audit); next frame after a gap gives one `sequence_gap`; invalid tag message rejected; retained re-delivery stored once; a tag frame between node messages keeps the node's sequence continuous.
+- [X] T013 [US0] Add `python -m ingestor.report tags` in `ingestor/report.py` (`--since/--until`, `--tag`, `--device` = heard_by, `--latest`, `--format table|csv`; columns: received_at, timestamp, tag_id, heard_by, lat, lon, accuracy_m, rssi, hops, path, seq_num, gw_received_at, frame_repeat) and tests in `ingestor/tests/test_report.py` (FR-045).
+
+### Broker, Home Assistant, simulator (spec 004 FR-009)
+
+- [X] T014 [US0] Make the ACL file selectable in `docker/docker-compose.yml` (Mosquitto installs `/mosquitto/config/${MOSQUITTO_ACL:-acl}`), add `MOSQUITTO_ACL=acl` to `docker/.env.example`, and create `docker/mosquitto/config/acl.proposed` = `acl` plus `publisher` write `solaris/tags/+/location` and `homeassistant` read `solaris/tags/#` (`observer` already reads `solaris/#`). After the tags PR (**PR #24**, branch `contract/mqtt-v0.1-tags`) is merged, copy those two lines into `acl` (FR-042).
+- [X] T015 [US0] In `ha/packages/solaris.yaml`: tag registry `sensor.solaris_tag_registry` (events `solaris_tag_seen`, `solaris_tag_removed`, excluded from the recorder); automation `solaris_tag_ingest` (MQTT trigger `solaris/tags/+/location`, queued, validates `data-model.md §10` TagSighting.tag_id, .type, .timestamp, .lat, .lon, .accuracy_m, .heard_by against the topic); on a new tag publish the `device_tracker` discovery config of `data-model.md §10` (unique id, device, icon, `gps_accuracy`, attributes, path joined with " › "); `script.solaris_remove_tag`; node `location` trackers get `icon: mdi:access-point` (FR-046, FR-047).
+- [X] T016 [P] [US0] In `simulator/map_demo.py` add `--tags N` (tags spread over the nodes, one frame per node sharing one `seq_num`, `via` = tag › node › gateway, `accuracy_m` from RSSI), `--walk-tag STEPS` (one tag walking from map-01 to map-02, `heard_by` switching at the midpoint, only newer timestamps) and tag topics in `--clear`. Every message passes the shared validator (FR-047). Update `simulator/README.md`.
+
+### Validation (constitution VIII, spec 004 US3)
+
+- [X] T017 [US0] Run on the stack with `acl.proposed`: validator, `ingestor/tests` in the stack (both back ends), `map_demo.py --tags 50 --walk-tag 30`, HA Map check, `report tags` CSV. Record raw outputs in `docs/validation/2026-11-24-field-test-us0-sim.md` (quickstart F1–F8) and update `docs/STATUS.md`.
+- [X] T018 [P] [US0] Update `ingestor/README.md` (tags pipeline, `report tags`), `ha/README.md` (tags on the Map, `solaris_remove_tag`) and `docker/README.md` (`MOSQUITTO_ACL`).
+- [ ] T019 [US0] After the Friday 2026-11-27 bench test (spec 004): record setup, true positions, raw data location and the tag detection and placement numbers from `report tags --latest` in `docs/validation/2026-11-27-field-test-bench.md` (SC-012). Needs the real hardware.
+
+**Checkpoint**: F1–F8 pass on the simulator; the contract PR is merged; the default `acl` has the tag lines.
+
+---
+
+## Phase 1: Setup
+
+- [X] T020 [P] Create `ha/requirements.txt` with `PyYAML==6.0.4` (exact pin, research R10) and `pytest==9.2.0` (same pin as `ingestor/requirements.txt`)
+- [X] T021 [P] Add `MQTT_DATAPUBLISHER_PASSWORD` and `MOSQUITTO_ACL=acl` to `docker/.env.example` with comments. In `docker/.gitignore`, re-include the folder `homeassistant/config/notify_members/` but ignore its contents except `.gitkeep` and `phone.yaml.example` (the folder must exist on a fresh clone, U1).
+- [X] T022 [P] Create the folder `docker/homeassistant/config/notify_members/` with a committed `.gitkeep` and `phone.yaml.example` (one line, `action: mobile_app_<name>`; the `.example` suffix keeps HA from loading it). Each real phone is one git-ignored `<name>.yaml` file in that folder (contracts/ha-entities.md, Notify group). A fresh clone therefore has an empty folder, which loads as an empty member list.
+- [X] T023 Mount `../ha/dashboards` read-only at `/config/solaris_dashboards` in the HA service of `docker/docker-compose.yml` (the selectable ACL file is done in T014).
+- [X] T024 Verify the automatic-section YAML form in HA 2026.11.2 (research R2). **Done 2026-11-24**: see research "R2 verification"; empty notify group → no-op member, research R9. In a scratch UI dashboard:
+  - build one "Entities" automatic section filtered by area and one map card with `show_all: true`;
+  - copy the raw YAML into a new section "R2 verification" of `specs/005-ha-dashboard-telemetry/research.md`;
+  - confirm that the section works in a YAML-mode dashboard;
+  - confirm that `suggested_area` creates a missing area.
+  - confirm that a legacy notify group whose `services: !include_dir_list` points at an empty folder loads, and that HA starts with it (U1, SC-007).
+  If any check fails, record the fallback in research.md before Phase 2: area card per kind, a one-time area step in quickstart Q8, or (empty group rejected) a committed member `persistent_notification.yaml` with `script.solaris_notify` then skipping its own persistent notification so there is still exactly one.
+
+---
+
+## Phase 2: Foundational (blocks all stories)
+
+**Purpose**: the kind table, settings, the single discovery script, the generator and the notify
+path. Every story uses them.
+
+- [X] T025 **Done 2026-11-24**: table `&solaris_kinds` in `solaris_seed_defaults_v2`; the one prefix lookup runs in `solaris_ingest` on a node's first message (and once for nodes registered before 005) and is stored via `solaris_node_seen.kind`. Add the DeviceKind table to `ha/packages/solaris.yaml` as one anchored `variables` block, `&solaris_kinds`. It has one row per kind with every field of `data-model.md §1 DeviceKind.key`, `.prefix`, `.area`, `.view`, `.default_interval_min` and `.name_key`. The prefix lookup (longest prefix first) is written **once**, in the registry's first-seen branch (T027); every other template reads `data-model.md §3 NodeRecord.kind` instead of re-parsing the id (HA packages cannot share Jinja macros, so a second copy would break constitution III; research R1).
+- [X] T026 **Done 2026-11-24**: new flag `solaris_defaults_seeded_v2` (installs seeded before 005 get the new defaults). The old global interval is removed without copying its value (its helper no longer exists at start to be read); `unknown` is seeded with the same 15 min. Add the new helpers of `data-model.md §2 Settings` to `ha/packages/solaris.yaml`: 12 `input_number.solaris_interval_<kind>_min` plus the irrigation, fever, AN-link, health delivery and health p95 helpers, with the ranges given there.
+  - Extend `solaris_seed_defaults` with their defaults. That automation stays the only place defaults live.
+  - Retire `input_number.solaris_report_interval_min`: on the first start after the upgrade, if it exists, copy its value into `solaris_interval_unknown_min`; then remove it (research R3).
+- [X] T027 Extend the registry template sensor in `ha/packages/solaris.yaml` with `data-model.md §3 NodeRecord.kind`, `.an_id`, `.readings` and `.conditions`:
+  - set `kind` on the first `solaris_node_seen`, via the T025 lookup;
+  - add new event fields `an_id` and `reading_keys` to `solaris_node_seen`, merged into the record;
+  - add a new trigger event `solaris_condition_state` (`device_id`, `alert_type`, `since`, `active`; `since: null` clears) that updates only `NodeRecord.conditions[alert_type]` (U2);
+  - keep the existing single-writer rule.
+- [X] T028 Extract discovery into `script.solaris_publish_discovery(device_id)` in `ha/packages/solaris.yaml` (research R4):
+  - the same 5 configs as today, plus `device.suggested_area` from the kind (`data-model.md §1 DeviceKind.area`);
+  - `expire_after` = missed_reports × kind interval × 60 for every sensor (`data-model.md §4`);
+  - `entity_category: diagnostic` on battery and last-seen.
+  Replace the inline list in `solaris_ingest` with a call to this script, and make `solaris_remove_node` clear exactly the configs this script publishes (one list, constitution III).
+- [X] T029 Create the generator `ha/dashboards/build.py` per [contracts/dashboard-build.md](contracts/dashboard-build.md):
+  - a `!t key` YAML tag and deterministic output with a "generated" header;
+  - `<div dir="rtl">` wrapping of markdown text in the Hebrew build;
+  - output of `generated/solaris_en.yaml`, `generated/solaris_he.yaml` and `ha/packages/solaris_notify.yaml`;
+  - `--check` (exit 1), and exit 2 for missing keys or placeholder mismatches (`data-model.md §9 TranslationTable`).
+- [X] T030 [P] Write `ha/tests/test_build.py`, covering:
+  - `--check` passes on the committed files;
+  - a missing key in either language gives exit 2;
+  - placeholders that differ between languages give exit 2;
+  - both dashboards have the same structure apart from strings;
+  - entity ids are never translated.
+- [X] T031 Create `ha/dashboards/source.yaml` as the frame of 4 views (Overview, Fields, Livestock, Devices) with their sections and `!t` titles, and no data cards yet (FR-001). Create `ha/dashboards/i18n/en.yaml` and `he.yaml` with the view and section keys and the kind names (`data-model.md §1 DeviceKind.name_key`).
+- [X] T032 Add the alert message keys `alert.offline.*`, `alert.offline_cleared.*`, `alert.low_battery.*` and `alert.low_battery_cleared.*` to both i18n files, with the same placeholders.
+  - Generate `script.solaris_notify` into `ha/packages/solaris_notify.yaml` (research R9). It creates or dismisses the persistent notification, then calls `notify.solaris_operators` with `continue_on_error: true` and the same Hebrew-then-English text, then fires `solaris_alert` (`data-model.md §8 AlertEvent`).
+  - Run `build.py` and commit the outputs.
+- [X] T033 **Done 2026-11-24**: no-op member (research R9); offline, back-online and low-battery go through `script.solaris_notify` (`announce` = severity changed, so push and event stay once per episode). Add the notify group `notify.solaris_operators` (legacy group platform, `services: !include_dir_list ../notify_members`, plus the committed no-op member `00-noop.yaml` → `command_line` notify `solaris_noop`, research R9) to `ha/packages/solaris.yaml`. With the folder empty (fresh clone) HA MUST start and alerts MUST still create their persistent notification (SC-007, quickstart V13).
+  - Switch the existing offline and low-battery notifications in `solaris_offline_sweep`, the offline→online branch of `solaris_ingest` and `solaris_evaluate_battery` to `script.solaris_notify`. Alert behaviour (one per episode, hysteresis) stays unchanged.
+- [X] T034 Register the two dashboards in `docker/homeassistant/config/configuration.yaml`:
+  - `lovelace: dashboards:` with `solaris-he` and `solaris-en`, `mode: yaml`, files under `/config/solaris_dashboards/generated/`, `require_admin: false`, `show_in_sidebar: true`;
+  - `recorder: purge_keep_days: 10` (FR-022).
+- [X] T035 [P] Extend `simulator/publish_fixture.py` with `--kinds sm-1,cow-1,…` (explicit device ids, which may carry kind prefixes) for one-shot and `--loop` modes. Update `simulator/README.md`.
+
+**Checkpoint**: HA starts with both (empty-frame) dashboards. Existing feature 002 behaviour passes
+quickstart V6 and V13, and `build.py --check` passes.
+
+---
+
+## Phase 3: User Story 2 – Silent devices and low batteries per kind (P1) 🎯 MVP
+
+**Goal**: staleness and offline alerts follow each kind's interval, and low battery works for every
+kind.
+
+**Independent Test**: quickstart V4, V5, V6.
+
+- [X] T036 [US2] **Done 2026-11-24 with T026** (the global interval it used was retired). Change `solaris_offline_sweep` in `ha/packages/solaris.yaml` to compute each record's timeout from `data-model.md §3 NodeRecord.kind` and its `solaris_interval_<kind>_min` helper (`data-model.md §2 Settings`), times `solaris_offline_missed_reports`, instead of the global interval (FR-011, FR-012).
+- [X] T037 [US2] Add the automation `solaris_interval_changed` in `ha/packages/solaris.yaml`. It triggers on a state change of any `input_number.solaris_interval_*` helper and calls `script.solaris_publish_discovery` for every registry record of that kind, so `expire_after` follows (US2-AS2, research R3).
+- [X] T038 [US2] Update `docs/alert-policy.md`:
+  - per-kind intervals table, replacing the global interval;
+  - timeout = missed reports × kind interval;
+  - the notify group and bilingual text;
+  - the retired helper.
+
+**Checkpoint**: V4 to V6 pass on the running stack.
+
+---
+
+## Phase 4: User Story 8 – A dashboard that keeps up with the network (P1)
+
+**Goal**: new devices appear in their kind's view with no dashboard edit, through built-in cards only.
+
+**Independent Test**: quickstart V2, V3, V3b, V12.
+
+- [ ] T039 [US8] Prepare the contracts PR, a branch from `origin/main` that touches `contracts/` only. Do not merge it; the reviewers do.
+  - Move proposals P1–P7 (contracts/contract-proposals.md, contracts/kpi-topic.md) into `contracts/mqtt-v0.1.md` §2, §5 and §6.
+  - Add schema entries to `contracts/schemas/mqtt-v0.1.schema.json`.
+  - Add valid and invalid examples under `contracts/examples/v0.1/`.
+  - Run `contracts/validate_examples.py`.
+  - Add one row per proposal P1–P7 to `contracts/mqtt-v0.1.md` §7 (owner Ron, date, proposed change), as constitution I requires; the rows are closed when the reviewers approve.
+  - The PR body lists the reviewers per constitution I, with no @-mentions.
+  - This task is listed under US8 because FR-037 (kind prefixes) is its first consumer.
+- [ ] T040 [US8] Fill the Fields, Livestock and Devices views in `ha/dashboards/source.yaml` with the automatic sections verified in T024:
+  - one section per area of `data-model.md §1 DeviceKind.area`, mapped per `.view`;
+  - Devices view: a "Kind unknown" section for `solaris_unknown` and a "Signal and battery" section filtered to diagnostic entities;
+  - the Livestock map: built-in map card, `show_all: true`, conditions limiting it to the herd and vehicle areas, `hours_to_show: 24` (FR-022).
+  No settings and no remove action on any card (FR-025). Add the new keys to both i18n files and regenerate.
+- [ ] T041 [US8] Add the "Needs attention" markdown card to the Devices view in `ha/dashboards/source.yaml`. It is a template over the registry and lists the devices that are offline, have battery severity ≠ none, or (once US5 exists) have an AN link or state alert (FR-004). The heading is translated; device ids are not. Regenerate.
+- [ ] T042 [P] [US8] Register RSSI, SNR and firmware diagnostics (`data-model.md §4`) on the first message that carries `rssi`, `snr` or `fw_ver`, via `script.solaris_publish_discovery` in `ha/packages/solaris.yaml` (FR-023).
+
+**Checkpoint**: V2, V3, V3b and V12 pass, and SC-004 holds (in view within 1 min).
+
+---
+
+## Phase 5: User Story 1 – Network health at a glance (P1)
+
+**Goal**: live delivery %, latency p50/p95, store & forward count, nodes reporting and a health
+indicator on the Overview.
+
+**Independent Test**: quickstart V7 to V11.
+
+- [ ] T043 [P] [US1] Add `late_count(since, until, threshold_s)` to `ingestor/storage/base.py`, `memory.py` and `postgres.py`, as specified in `data-model.md §7 late_count`.
+- [ ] T044 [P] [US1] Add `late_count` cases to `ingestor/tests/test_repository_contract.py`, run on both back ends:
+  - no `gw_received_at`;
+  - exactly at the threshold;
+  - above the threshold;
+  - outside the window.
+- [ ] T045 [US1] Add `KPI_TOPIC = "solaris/data/network/stats"`, `KPI_PERIOD_S`, `KPI_WINDOW_MIN` and `KPI_LATE_THRESHOLD_S` to `ingestor/config.py`, read from the environment with the defaults in `data-model.md §2`. This is the one place the topic name lives (constitution III). `ingestor/kpi.py` MUST refuse to start (log the reason, exit non-zero) when `KPI_PERIOD_S` is above 60, because HA's fixed 120 s expiry assumes it (`data-model.md §6`); `ingestor/tests/test_kpi.py` covers 60 (accepted) and 61 (refused).
+- [ ] T046 [US1] Create `ingestor/kpi.py`, run with `python -m ingestor.kpi`, per research R6. It builds the payload with every field of `data-model.md §6 NetworkKPISnapshot`:
+  - `delivery_ratio_pct`, `received` and `missing` from `delivery_counts` totals, as in `report.cmd_delivery`;
+  - `latency_p50_s`, `latency_p95_s` and `latency_samples` from `percentiles` over all `latency_values`, as in `report.cmd_latency`;
+  - `store_forward_count` from `late_count`;
+  - nulls for empty windows.
+  It publishes retained, QoS 1, MQTT v5, as `datapublisher` every period, logs each publish, and touches the heartbeat file only on a successful PUBACK (T048).
+- [ ] T047 [P] [US1] Write `ingestor/tests/test_kpi.py`, covering:
+  - for a seeded in-memory repository, payload numbers equal `report delivery` TOTAL and `report latency` ALL for the same window (SC-002);
+  - an empty window gives nulls;
+  - the payload validates against the field table in [contracts/kpi-topic.md](contracts/kpi-topic.md);
+  - a PUBACK with reason code 0x87 leaves the heartbeat file untouched and logs an error; reason code 0 touches it (I2).
+- [ ] T048 [US1] Add the service `data-kpi` to `docker/docker-compose.yml`:
+  - same image as `data-ingestor`, command `python -m ingestor.kpi`;
+  - `MQTT_USER=datapublisher`, `MQTT_PASS=${MQTT_DATAPUBLISHER_PASSWORD}`;
+  - Compose profile `kpi`, so `docker compose up` on the default ACL does not start it; it runs only with `--profile kpi` (on `acl.proposed` until T073);
+  - healthcheck on a heartbeat file that `ingestor/kpi.py` touches **only after the broker acknowledged a publish**: connect with MQTT v5 and treat a PUBACK reason code ≥ 0x80 (Mosquitto answers 0x87 "not authorized" for an ACL denial) as a failed publish, logged as an error, file not touched (I2).
+  Document the `datapublisher` password step in `docker/README.md` and `ingestor/README.md`.
+- [ ] T049 [US1] ⛔ contract: add the `datapublisher` user and `homeassistant` read on `solaris/data/#` (contracts/kpi-topic.md, ACL lines) to `docker/mosquitto/config/acl.proposed` now. Copy them into `docker/mosquitto/config/acl` only after T039 is merged.
+- [ ] T050 [US1] ⛔ contract: in `ha/packages/solaris.yaml`, add MQTT sensors on the KPI topic for each numeric field of `data-model.md §6 NetworkKPISnapshot`, with `expire_after: 120` (US1-AS3) and history, and a "KPI updated" timestamp sensor. Entity ids `sensor.solaris_kpi_<field>` (`data-model.md §6`; the Field Console, T078, reads them).
+- [ ] T051 [US1] Add `sensor.solaris_nodes_reporting` (attribute `known`) and `binary_sensor.solaris_network_problem` to `ha/packages/solaris.yaml`, per `data-model.md §6`. Health uses `solaris_health_min_delivery_pct` and `solaris_health_max_p95_s` (`data-model.md §2 Settings`) and any active `an_link_down` condition; it is unavailable when the KPI sensors are (FR-008, FR-010).
+- [ ] T052 [US1] Fill the Overview view in `ha/dashboards/source.yaml`:
+  - health tile;
+  - nodes reporting / known;
+  - delivery %, p50 and p95 gauges or tiles;
+  - store & forward count;
+  - last KPI update;
+  - 7-day history graphs;
+  - an empty backbone section (filled in US5);
+  - the field map (map card, `show_all`).
+  All built-in cards (FR-001, FR-002, SC-001). Add keys to both languages and regenerate.
+
+**Checkpoint**: V7 to V11 pass, on the `acl.proposed` broker until T039 is merged.
+
+---
+
+## Phase 6: User Story 3 – Field readings and crop alerts (P2) ⛔ contract
+
+**Goal**: soil, weather, crop protection and water readings with history, and the irrigation alert.
+
+**Independent Test**: quickstart V14.
+
+- [ ] T053 [US3] Add the reading catalogue (`data-model.md §5`, one anchored table) to `ha/packages/solaris.yaml`.
+- [ ] T054 [US3] ⛔ contract: add the `sensor_data` trigger to ingest in `ha/packages/solaris.yaml`. It validates P1, and for each key missing from `data-model.md §3 NodeRecord.readings` it calls `script.solaris_publish_discovery` with the new key (catalogue unit and device class, generic sensor for unknown keys) and records it (FR-020, US3-AS3).
+- [ ] T055 [US3] Add the minute sweep `solaris_condition_sweep` to `ha/packages/solaris.yaml` (research R8). For `sm` devices: soil moisture below `solaris_irrigation_below_pct` for `solaris_irrigation_for_min` raises an `irrigation` alert through `script.solaris_notify`; recovery clears it. State lives in `data-model.md §3 NodeRecord.conditions`; the sweep never writes the registry directly but fires `solaris_condition_state` (T027) for each transition in data-model §3 (FR-016).
+- [ ] T056 [P] [US3] Add the `alert.irrigation.*` keys to both i18n files and regenerate.
+- [ ] T057 [P] [US3] Create `simulator/publish_extended.py` with a `sensor-data` subcommand (`--device`, `--<key> value`, `--every`). It is for dev brokers on `acl.proposed` only, and says so in `--help` and `simulator/README.md` (research R13). Add the P1–P4 topics for `publisher` to `docker/mosquitto/config/acl.proposed`.
+
+**Checkpoint**: V14 passes on the `acl.proposed` broker.
+
+---
+
+## Phase 7: User Story 4 – Livestock and vehicles (P2)
+
+**Goal**: collar temperature and activity, vehicle speed, trails, and the fever alert.
+
+**Independent Test**: quickstart V15. Positions and trails work with v0.1 data (T040).
+
+- [ ] T058 [US4] Extend `solaris_condition_sweep` in `ha/packages/solaris.yaml` with the `fever` alert for `cow` devices, using `solaris_fever_above_c` and `solaris_fever_for_min` (`data-model.md §2 Settings`, §3 `NodeRecord.conditions`) (FR-016).
+- [ ] T059 [P] [US4] Add the `alert.fever.*` keys to both i18n files, plus Herd and Vehicles section content (temperature, activity and speed history) to `ha/dashboards/source.yaml`. Regenerate.
+
+**Checkpoint**: V15 passes on the `acl.proposed` broker.
+
+---
+
+## Phase 8: User Story 5 – Backbone health (P2) ⛔ contract
+
+**Goal**: AN and relay health, the AN-link-down alert and the device hierarchy under the carrying AN.
+
+**Independent Test**: quickstart V16, V17.
+
+- [ ] T060 [US5] ⛔ contract: add the `device_status` trigger in `ha/packages/solaris.yaml`. It validates P3 and registers the infrastructure entities of `data-model.md §4` for `an` and `r` devices through `script.solaris_publish_discovery`.
+- [ ] T061 [US5] ⛔ contract: in `solaris_ingest` (`ha/packages/solaris.yaml`), read `gw_id` (P5). When it differs from `data-model.md §3 NodeRecord.an_id`, store it and republish discovery with `device.via_device = "solaris_<an_id>"` (research R5, FR-021).
+- [ ] T062 [US5] Extend `solaris_condition_sweep` with `an_link_down`: LTE down for longer than `solaris_an_link_down_min` (FR-015). Add the `alert.an_link_down.*` keys to both i18n files and regenerate.
+- [ ] T063 [US5] Fill the Overview backbone section and the Devices backbone section in `ha/dashboards/source.yaml` (state, LTE, queue, duty 915/433), using the `solaris_backbone` area. Extend "Needs attention" (T041) to cover state ≠ ok. Regenerate.
+- [ ] T064 [P] [US5] Add `device-status` and `--gw-id` to `simulator/publish_extended.py`.
+
+**Checkpoint**: V16 and V17 pass on the `acl.proposed` broker.
+
+---
+
+## Phase 9: User Story 6 – Alerts raised by nodes (P3) ⛔ contract
+
+**Goal**: node alerts become alert events, log entries and notifications.
+
+**Independent Test**: quickstart V18.
+
+- [ ] T065 [US6] ⛔ contract: register `event.solaris_<id>_node_alert` (`data-model.md §4`) and add an `error` trigger in `ha/packages/solaris.yaml`. It validates P2 and calls `script.solaris_notify` with `type: node_alert` (`data-model.md §8 AlertEvent`). Unknown codes are shown as "generic" (FR-017).
+- [ ] T066 [P] [US6] Add the `alert.node_alert.*` keys and an alert-log (logbook) card in the Devices view of `ha/dashboards/source.yaml`. Regenerate. Add an `error` subcommand to `simulator/publish_extended.py`.
+
+**Checkpoint**: V18 passes on the `acl.proposed` broker.
+
+---
+
+## Phase 10: User Story 7 – Tags seen by the network (P3)
+
+**Goal**: the dashboard shows the tags that US0 already registers (superseded data path: no
+`tag_seen` type, FR-034).
+
+**Independent Test**: quickstart V19.
+
+- [ ] T067 [US7] Give the US0 tag trackers (`data-model.md §10`) the area `solaris_tags` through `suggested_area` in the tag discovery config of `ha/packages/solaris.yaml`, so the dashboard's automatic sections can list them.
+- [ ] T068 [P] [US7] Add a Tags section (list with `heard_by`, time, path) to the Devices view in `ha/dashboards/source.yaml`, plus the keys. Regenerate.
+
+**Checkpoint**: V19 passes.
+
+---
+
+## Phase 10b: User Story 9 – Field Console (P2, after the bench test passes)
+
+**Goal**: a Home Assistant sidebar page with the simulator's look on live data, offline, bilingual,
+with zero per-node configuration (spec FR-050 to FR-060, research R16, `data-model.md §11`).
+
+**Gate**: start after T019 (spec 004 bench test, Fri 2026-11-27) passes. (Built early, on Ron's request of 2026-11-24, uncommitted; the gate still applies to merging and to using it in the field.) It touches no US0 file
+except additive lines in `ha/packages/solaris.yaml` and `docker/docker-compose.yml`.
+
+**Independent Test**: quickstart V21–V25.
+
+- [X] T074 [P] [US9] **Done 2026-11-24**: sha256 `efefa1ec…4e25`, byte-identical to the file received. Save the design simulator unchanged as `docs/design/mesh-field-console.html` (sha256 recorded in the validation record).
+- [X] T075 [P] [US9] **Done 2026-11-24**: 22 files, 369 KB; tarball integrity checked. Vendor Leaflet 1.9.4 and IBM Plex 5.3.0 woff2 files into `ha/www/solaris/vendor/` from the npm tarballs (integrity checked), with licences, `README.md` (source, version, licence per item) and `MANIFEST.sha256` (FR-058).
+- [X] T076 [P] [US9] **Done 2026-11-24**: live Overpass run checked (2 km, scratch file); `area.json` from `--from-html` (103 fields). Create `simulator/fetch_osm_area.py`: port of the simulator's area loader (Overpass queries, classes, simplification) writing the site file of `data-model.md §11` (`--lat --lon --radius-km --gateway LAT,LON --out`), plus `--from-html` to extract the simulator's embedded area. Commit `ha/www/solaris/area.json` from `--from-html` until the site is chosen (spec 004 Q4).
+- [X] T077 [US9] **Done 2026-11-24**: 84 `console.*` keys. Add the `console.*` keys to `ha/dashboards/i18n/en.yaml` and `he.yaml`, and make `ha/dashboards/build.py` write `ha/www/solaris/i18n.json` (`console.*` and `kind.*`, both languages; `--check` covers it). Regenerate (FR-059).
+- [X] T078 [US9] **Done 2026-11-24**: seven defects found in the browser run and fixed (validation record). Create `ha/www/solaris/field-console.js` (FR-052 to FR-060, `data-model.md §11`): one custom element `solaris-field-console`; shadow-root CSS from the simulator (variables, palettes, layout), `@font-face` once in the document; Leaflet and `area.json` loaded from `/local/solaris/`; nodes, tags, KPIs, rings, route lines, detail, log (`state_changed`, 80 rows), table, legend; HA dark mode and language; menu button for narrow screens.
+- [X] T079 [P] [US9] **Done 2026-11-24**: `panel_iframe` no longer exists in HA 2026.11 (research R16), so this is a custom panel. Create `ha/www/solaris/network-design.js`: custom element `solaris-network-design` that frames `/local/solaris_design/mesh-field-console.html` under a "simulated example data" bar (FR-051).
+- [X] T080 [US9] **Done 2026-11-24**: module URLs carry `?v=1` (HA serves `/local/` with a 31-day cache). Register both panels (`panel_custom`) in `ha/packages/solaris.yaml`, and mount `../ha/www/solaris` at `/config/www/solaris:ro` and `../docs/design/mesh-field-console.html` at `/config/www/solaris_design/mesh-field-console.html:ro` in `docker/docker-compose.yml` (FR-050, FR-051).
+- [X] T081 [P] [US9] **Done 2026-11-24**: 14 tests; `ha/tests` 23 pass. Create `ha/tests/test_console.py`: vendor files match `MANIFEST.sha256`; `field-console.js` and `network-design.js` reference no external host except the optional tile layers; `area.json` follows `data-model.md §11`; `fetch_osm_area.py` conversion (simplify, ring, `--from-html`) on fixtures; `i18n.json` has every `console.*` key in both languages.
+- [X] T082 [US9] **Done 2026-11-24**: `docs/validation/2026-11-24-field-console.md` + 7 screenshots; V21, V22, V23, V25 pass; V24 language pass, non-admin browser login still open. Run V21–V25 with the simulator (fake nodes, fake tags, one walking tag) and record them with screenshots in `docs/validation/<date>-field-console.md` (SC-013 to SC-015, constitution VIII).
+- [X] T083 [P] [US9] **Done 2026-11-24**. Update `ha/README.md` (Field Console, site file, vendor policy), `simulator/README.md` (`fetch_osm_area.py`) and `docker/README.md` (mounts).
+
+**Checkpoint**: V21–V25 pass; `pytest ha/tests` and `build.py --check` pass.
+
+---
+
+## Phase 11: Polish & cross-cutting
+
+- [ ] T069 [P] Create `simulator/test_ha_dashboard_demo.py`: PASS/FAIL per quickstart case.
+  - Reads HA's REST API with the token from `.ha-token`, which is never printed.
+  - Looks entities up by `unique_id`.
+  - Runs the v0.1 cases by default and the ⛔ cases with `--proposed`.
+  - Includes a negative case: a v0.1 message with an extra `latency_s` field registers no latency entity, and the KPI latency does not change (FR-006).
+- [ ] T070 [P] Update `ha/README.md` (dashboards, generator, kinds, settings, notify group) and `simulator/README.md`, plus `ingestor/README.md` for `data-kpi`.
+- [ ] T071 Run quickstart V1–V13 (incl. V3b, V9b) on the stack, and V14–V19 on an `acl.proposed` broker.
+  - Run the demo, `ha/tests` and `ingestor/tests` in the stack.
+  - Record raw outputs in `docs/validation/<date>-feature-005.md`.
+- [ ] T072 Update `docs/STATUS.md`: feature 005 state, the contracts PR number from T039, and open items (contract agreement, placeholders awaiting hardware, the known non-admin API limit from research R11).
+- [ ] T073 After T039 is merged:
+  - copy the T049 lines and the `publisher` lines for P1–P4 into `docker/mosquitto/config/acl`;
+  - remove the `kpi` profile from `data-kpi` in `docker/docker-compose.yml`, so it starts by default;
+  - remove the ⛔ gate notes from `ha/README.md`;
+  - rerun V8 to V19 on the default ACL;
+  - mark the result in the validation record.
+
+---
+
+## Dependencies & Execution Order
+
+- **US0 (T001–T019)**: first, independent of every other phase. T001 → T002–T005 → T006 (PR ready
+  by Wed). T004 before T011 (the worker imports the validator). T007 → T008, T009 → T010; T011 →
+  T012; T013 after T008. T014 before T015–T017. T019 needs the hardware (Fri 27).
+
+- **Setup (T020–T024)**: T024 must finish before T040, and its result can change T028 and T040.
+- **Foundational (T025–T035)**:
+  - T025 → T026 → T027 → T028 → T033;
+  - T029 → T030, T031, T032;
+  - T032 → T033;
+  - T034 after T023 and T031.
+- **US2 (T036–T038)**: after Phase 2.
+- **US8 (T039–T042)**: after Phase 2. T039 can start at any time and gates every ⛔ task's move to the default ACL (T073).
+- **US1 (T043–T052)**:
+  - T043 → T044, T046;
+  - T045 → T046 → T047, T048;
+  - T049 and T050 need `acl.proposed` (T023);
+  - T051 after T050;
+  - T052 after T051.
+- **US3 → US4**: T058 extends T055's sweep. US5 also extends it (T062).
+- **US5, US6, US7**: each after Phase 2 and T057 (the `publish_extended.py` base); independent of each other.
+- **US9 (T074–T083)**: after T019 passes (bench test). T074, T075, T076 in parallel → T077 →
+  T078 → T080 → T082; T079 any time before T080; T081 after T076–T078; T083 last. KPI tiles fill
+  once T050 exists; until then they show "–".
+- **Polish**: T069 to T072 after the stories in scope. T073 only after the contracts PR merges.
+
+### Parallel opportunities
+
+- Setup: T020, T021 and T022 together.
+- Phase 2: T030 and T035 alongside the package work.
+- US1: T043 and T044 alongside T045 and T046; T047 once T046 exists.
+- US3: T056 and T057 together.
+- After Phase 2, US2, US8 and the data-service half of US1 (T043–T048) can proceed in parallel: different files (`ha/packages` vs `ingestor/`).
+
+## Parallel example: User Story 1
+
+```text
+Task: "T043 late_count in ingestor/storage/base.py, memory.py, postgres.py"
+Task: "T044 late_count cases in ingestor/tests/test_repository_contract.py"
+Task: "T045 KPI settings in ingestor/config.py"
+```
+
+## Implementation strategy
+
+0. **US0 now** (deadline Thu 2026-11-26): contract PR first, then ingestor and HA, then the
+   simulated validation run. The rest of feature 005 waits until US0 is done.
+1. **MVP = Phase 1–2 + US2 + US8.** It runs entirely on contract v0.1: kinds, per-kind
+   staleness and offline, bilingual dashboards that fill themselves, and notifications through the group.
+2. **US1** next: the data-service half now; HA's KPI sensors on `acl.proposed` until T039 merges.
+3. **Open the contracts PR (T039) early**, so review runs while US1 and the extended stories are
+   built and tested on the dev broker.
+4. **US3 → US4 → US5 → US6 → US7**, each validated by its quickstart scenario.
+4b. **US9 Field Console** once the bench test has passed: no contract dependency.
+5. **T073** switches everything to the default ACL once the contracts are agreed.
+
+## Notes
+
+- Commit only when Ron asks. Never commit `docker/.env`, `.mqtt-credentials`, `.ha-token`, certs
+  or the phone files in `docker/homeassistant/config/notify_members/`.
+- Generated files (`ha/dashboards/generated/*`, `ha/packages/solaris_notify.yaml`) are always
+  regenerated, never edited. `build.py --check` must pass before every commit that touches `ha/`.
