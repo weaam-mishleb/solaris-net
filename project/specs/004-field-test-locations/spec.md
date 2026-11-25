@@ -111,7 +111,7 @@ Size: 11 + 6 × count bytes. With the 143 B body limit (OQ-1), **up to 22 tags p
 
 | KPI | How it is measured | Owner |
 |---|---|---|
-| Node position delivery | LOCATION messages received ÷ sent (from `seq_num`) | Ron |
+| Node position delivery | LOCATION frames received ÷ sent, from the Gateway's USB log (`gateway/publish.py --log`) with `tools/kpi/link_report.py`. **Not** from `seq_num` gaps: seq advances on every transmission (contract v0.1 §5.5, PR #29) | Weaam, Yair |
 | Node position error | distance between the reported position and the true position (phone GPS) | Oshri |
 | Latency | `gw_received_at − timestamp` on heartbeat and battery | Ron, Yair |
 | Tag detection rate | tags shown on the map ÷ tags placed | Yair |
