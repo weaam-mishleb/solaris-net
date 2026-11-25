@@ -160,6 +160,21 @@ Serial commands: `id`, `status` (all counters as JSON), `send` (node: battery re
 Results so far: [2026-11-22 bench test](../docs/validation/2026-11-22-phase-b-two-board-bench.md). The
 link works, with no loss at 1 m. Range and relay are not tested yet.
 
+## LOCATION and TAG_REPORT on the bench (spec 004)
+
+The test node also sends a LOCATION every `SOLARIS_LOCATION_S` (120 s) and a TAG_REPORT with
+`SOLARIS_TEST_TAG_COUNT` (3) made-up tags every `SOLARIS_TAGS_S` (180 s). It has no GPS or BLE code, so the
+position is fixed (`SOLARIS_TEST_LAT_E7` / `SOLARIS_TEST_LON_E7`) and each one is logged with `"test":true`.
+Serial commands `loc` and `tags [n]` send one now (`tags 22` is a full frame). The sink prints both types as
+JSON. Results: [2026-11-25 bench test](../docs/validation/2026-11-25-bench-location-tags.md).
+
+## 917–920 MHz (desk tests only)
+
+Envs `mesh_test_node_918` and `mesh_test_sink_918` (section `[radio_il918]`): 918.5 MHz, BW 125 kHz, SF8,
+2 dBm, at most 12 tags per TAG_REPORT (400 ms dwell time), longer intervals (under 1 % airtime). Our 433 MHz
+boards lose about 77 dB at 918 MHz, so these envs are for checking the software on a desk; range needs the
+915 MHz board version (Jira SCRUM-32, contract OQ-9).
+
 ## Relay (Phase C)
 
 ```bash

@@ -43,6 +43,7 @@ static Preferences prefs;
 static MeshCoreComm* comm = NULL;
 
 static uint32_t next_heartbeat_at, next_battery_at, next_netstat_at, next_display_at;
+static uint32_t next_location_at, next_tags_at;
 static char json[kJsonMaxSize];
 static char line[96];
 static size_t line_len = 0;
@@ -149,6 +150,43 @@ static void sendDeviceStatus() {
   reportSend(f, comm->send(f));
 }
 
+// Bench test (spec 004): a fixed position, not a GPS fix. "test":true in the
+// log line keeps it from being mistaken for a real one.
+static const uint8_t kTestSatellites = 4;
+
+static void sendLocation() {
+  refreshNodeState();
+  Frame f;
+  initFrame(f, MSG_LOCATION);
+  f.body.location.lat_e7 = SOLARIS_TEST_LAT_E7;
+  f.body.location.lon_e7 = SOLARIS_TEST_LON_E7;
+  f.body.location.alt_m = 0;
+  f.body.location.satellites = kTestSatellites;
+  f.body.location.fix_age_s = 0;
+  Serial.println("{\"event\":\"test_location\",\"test\":true}");
+  reportSend(f, comm->send(f));
+}
+
+// Made-up tags 7e570000, 7e570001, ...: the first heard strongest, just now.
+static void sendTags(uint8_t count) {
+  if (count > kMaxTagRecords) count = kMaxTagRecords;
+  if (count > SOLARIS_MAX_TAGS_PER_FRAME) count = SOLARIS_MAX_TAGS_PER_FRAME;
+  refreshNodeState();
+  Frame f;
+  initFrame(f, MSG_TAG_REPORT);
+  f.body.tags.lat_e7 = SOLARIS_TEST_LAT_E7;
+  f.body.tags.lon_e7 = SOLARIS_TEST_LON_E7;
+  f.body.tags.fix_age_s = 0;
+  f.body.tags.count = count;
+  for (uint8_t i = 0; i < count; i++) {
+    f.body.tags.tags[i].tag_id = 0x7E570000u + i;
+    f.body.tags.tags[i].rssi = (int8_t)(-50 - 3 * i);
+    f.body.tags.tags[i].age_s = i;
+  }
+  Serial.printf("{\"event\":\"test_tags\",\"test\":true,\"count\":%u}\n", (unsigned)count);
+  reportSend(f, comm->send(f));
+}
+
 static void onFrame(const Frame& f, const RxInfo& info) {
   if (frameToJson(f, json, sizeof(json)) < 0) {
     Serial.println("{\"event\":\"rx_error\",\"error\":\"json_overflow\"}");
@@ -180,13 +218,20 @@ static void handleCommand(const char* cmd) {
     printId();
   } else if (strcmp(cmd, "send") == 0 && !kIsSink) {
     sendBattery();
+  } else if (strcmp(cmd, "loc") == 0 && !kIsSink) {
+    sendLocation();
+  } else if (strncmp(cmd, "tags", 4) == 0 && !kIsSink) {
+    // "tags" sends SOLARIS_TEST_TAG_COUNT tags, "tags 22" a full frame.
+    int n = cmd[4] == ' ' ? atoi(cmd + 5) : SOLARIS_TEST_TAG_COUNT;
+    sendTags((uint8_t)(n < 0 ? 0 : (n > 255 ? 255 : n)));
   } else if (strncmp(cmd, "time ", 5) == 0) {
     // Set the clock (e.g. from the PC on the sink); its ACKs then carry gw_time.
     uint32_t t = (uint32_t)strtoul(cmd + 5, NULL, 10);
     rtc_clock.setCurrentTime(t);
     Serial.printf("{\"event\":\"time\",\"unix\":%lu}\n", (unsigned long)rtc_clock.getCurrentTime());
   } else if (cmd[0] != 0) {
-    Serial.println("{\"event\":\"help\",\"commands\":[\"id\",\"status\",\"send\",\"time <unix>\"]}");
+    Serial.println(
+        "{\"event\":\"help\",\"commands\":[\"id\",\"status\",\"send\",\"loc\",\"tags [n]\",\"time <unix>\"]}");
   }
 }
 
@@ -273,6 +318,8 @@ void setup() {
   next_heartbeat_at = now + jittered(5);  // first reports soon after boot
   next_battery_at = now + jittered(10);
   next_netstat_at = now + jittered(SOLARIS_NETSTAT_S);
+  next_location_at = now + jittered(15);
+  next_tags_at = now + jittered(20);
   if (!kIsSink) sendDeviceStatus();
 }
 
@@ -293,6 +340,14 @@ void loop() {
     if ((int32_t)(now - next_netstat_at) >= 0) {
       sendNetworkStatus();
       next_netstat_at = now + jittered(SOLARIS_NETSTAT_S);
+    }
+    if (SOLARIS_LOCATION_S > 0 && (int32_t)(now - next_location_at) >= 0) {
+      sendLocation();
+      next_location_at = now + jittered(SOLARIS_LOCATION_S);
+    }
+    if (SOLARIS_TAGS_S > 0 && (int32_t)(now - next_tags_at) >= 0) {
+      sendTags(SOLARIS_TEST_TAG_COUNT);
+      next_tags_at = now + jittered(SOLARIS_TAGS_S);
     }
   }
 #ifdef DISPLAY_CLASS

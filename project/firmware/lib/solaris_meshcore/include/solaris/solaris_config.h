@@ -39,6 +39,33 @@
 #define SOLARIS_INTERVAL_JITTER_PCT 10
 #endif
 
+// ---- Bench test of LOCATION and TAG_REPORT (spec 004) ----------------------
+// The test node has no GPS or BLE code (that is the Edge's job). It sends a
+// fixed test position and made-up tags, to check the radio path, the sink's USB
+// JSON and the Gateway's translation end to end. 0 turns either off.
+#ifndef SOLARIS_LOCATION_S
+#define SOLARIS_LOCATION_S 120
+#endif
+#ifndef SOLARIS_TAGS_S
+#define SOLARIS_TAGS_S 180
+#endif
+#ifndef SOLARIS_TEST_TAG_COUNT
+#define SOLARIS_TEST_TAG_COUNT 3
+#endif
+// Most tags per TAG_REPORT. 22 fill a frame; at 917-920 MHz the 400 ms dwell
+// time allows 12 at SF8 / BW 125 kHz (platformio.ini [radio_il918]).
+#ifndef SOLARIS_MAX_TAGS_PER_FRAME
+#define SOLARIS_MAX_TAGS_PER_FRAME 22
+#endif
+// Test position, degrees x 10^7 (the example position of the MQTT contract).
+// It is not a GPS fix: set it to where the bench is.
+#ifndef SOLARIS_TEST_LAT_E7
+#define SOLARIS_TEST_LAT_E7 321054000
+#endif
+#ifndef SOLARIS_TEST_LON_E7
+#define SOLARIS_TEST_LON_E7 351742000
+#endif
+
 // ---- Relay -----------------------------------------------------------------
 // NodeConfiguration.ttl_hops (data-model.md): default 6, range 1..16. A flood
 // packet that already passed this many relays is not forwarded again.
