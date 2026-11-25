@@ -1,0 +1,4 @@
+{
+ "_note": "Field test: never go online; run simulator/tools/fetch_area.py for the test site before leaving.",
+ "online_fallback": false
+}

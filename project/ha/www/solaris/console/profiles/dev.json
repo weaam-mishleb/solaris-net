@@ -1,0 +1,4 @@
+{
+ "_note": "Development: online map tiles (CARTO) as the fallback where no area file covers the devices.",
+ "online_fallback": true
+}
