@@ -5,6 +5,8 @@ Usage (from project/):
     python contracts/validate_examples.py --strict   # also WARN on fields the schema does not define
 
 Rules (contracts/mqtt-v0.1.md):
+  * two topic families: solaris/nodes/<device_id>/<type> (sections 2-3.3) and
+    solaris/tags/<tag_id>/location (section 3.5); the topic decides which schema applies;
   * every file in examples/v0.1/valid/ MUST pass;
   * every file in examples/v0.1/invalid/ MUST fail, and an error MUST name its "expect_error";
   * every ```json payload in section 3 of mqtt-v0.1.md MUST pass.
@@ -33,6 +35,11 @@ CONTRACT_DOC = CONTRACT_DIR / "mqtt-v0.1.md"
 TOPIC_RE = re.compile(r"^solaris/nodes/(?P<device_id>[^/]+)/(?P<type>[^/]+)$")
 TOPIC_TEMPLATE = "solaris/nodes/{device_id}/{type}"
 V01_TYPES = ("battery", "heartbeat", "location")
+# Tag locations (section 3.5): a second topic family; payloads use $defs/tag_location.
+TAG_TOPIC_RE = re.compile(r"^solaris/tags/(?P<tag_id>[^/]+)/(?P<type>[^/]+)$")
+TAG_TOPIC_TEMPLATE = "solaris/tags/{tag_id}/{type}"
+TAG_TYPES = ("location",)
+TAG_SCHEMA_DEF = "tag_location"
 RESERVED_TOPIC_RES = (
     re.compile(r"^solaris/nodes/[^/]+/cmd$"),           # downlink commands (v0.2+)
     re.compile(r"^solaris/gateway/[^/]+/status$"),      # gateway status (v0.2+)
@@ -49,10 +56,39 @@ def load_schema() -> dict:
 
 
 def _type_schema(root: dict, msg_type: str) -> dict:
-    """Root schema narrowed to one message type, so errors point at the exact field."""
+    """Root schema narrowed to one $defs entry, so errors point at the exact field."""
     sub = {k: v for k, v in root.items() if k not in ("oneOf", "properties", "required")}
     sub["$ref"] = f"#/$defs/{msg_type}"
     return sub
+
+
+def _schema_errors(root: dict, def_name: str, payload: dict) -> list[tuple[str, str]]:
+    validator = Draft202012Validator(_type_schema(root, def_name))
+    return [(_error_field(err), err.message)
+            for err in sorted(validator.iter_errors(payload), key=lambda e: list(e.absolute_path))]
+
+
+def is_tag_topic(topic: str | None) -> bool:
+    return bool(TAG_TOPIC_RE.match(topic or ""))
+
+
+def _validate_tag(topic: str, payload, retain, root: dict) -> list[tuple[str, str]]:
+    """Section 3.5: solaris/tags/<tag_id>/location."""
+    errors: list[tuple[str, str]] = []
+    m = TAG_TOPIC_RE.match(topic)
+    if m.group("type") not in TAG_TYPES:
+        errors.append(("topic", f"tag topic type '{m.group('type')}' is not one of {TAG_TYPES}"))
+    if retain is not True:
+        errors.append(("retain", "tag messages must be published with retain=true"))
+    if not isinstance(payload, dict):
+        errors.append(("(root)", "payload must be a JSON object"))
+        return errors
+    errors += _schema_errors(root, TAG_SCHEMA_DEF, payload)
+    if payload.get("tag_id") != m.group("tag_id"):
+        errors.append(("tag_id", f"payload tag_id {payload.get('tag_id')!r} != topic tag_id {m.group('tag_id')!r}"))
+    if payload.get("type") in TAG_TYPES and payload.get("type") != m.group("type"):
+        errors.append(("type", f"payload type {payload.get('type')!r} != topic type {m.group('type')!r}"))
+    return errors
 
 
 def _error_field(err) -> str:
@@ -66,6 +102,8 @@ def _error_field(err) -> str:
 def validate_message(topic: str, payload, retain: bool = True, root: dict | None = None):
     """Return a list of (field, message) errors; empty list means valid."""
     root = root or load_schema()
+    if is_tag_topic(topic):
+        return _validate_tag(topic, payload, retain, root)
     errors: list[tuple[str, str]] = []
 
     m = TOPIC_RE.match(topic or "")
@@ -87,9 +125,7 @@ def validate_message(topic: str, payload, retain: bool = True, root: dict | None
     if msg_type not in V01_TYPES:
         errors.append(("type", f"type {msg_type!r} must be one of {V01_TYPES}"))
     else:
-        validator = Draft202012Validator(_type_schema(root, msg_type))
-        for err in sorted(validator.iter_errors(payload), key=lambda e: list(e.absolute_path)):
-            errors.append((_error_field(err), err.message))
+        errors += _schema_errors(root, msg_type, payload)
 
     if m:
         if payload.get("device_id") != m.group("device_id"):
@@ -102,6 +138,8 @@ def validate_message(topic: str, payload, retain: bool = True, root: dict | None
 
 def unknown_fields(payload: dict, root: dict) -> list[str]:
     """Fields not defined by the schema (allowed by the tolerant-reader rule; --strict warns)."""
+    if "tag_id" in payload:
+        return sorted(k for k in payload if k not in root["$defs"][TAG_SCHEMA_DEF]["properties"])
     known = set(root["$defs"]["base"]["properties"])
     t = payload.get("type")
     if t in V01_TYPES:
@@ -166,7 +204,10 @@ def main(argv: list[str] | None = None) -> int:
 
     for label, payload in _doc_payloads():
         counts["doc"] += 1
-        topic = TOPIC_TEMPLATE.format(device_id=payload.get("device_id"), type=payload.get("type"))
+        if "tag_id" in payload:
+            topic = TAG_TOPIC_TEMPLATE.format(tag_id=payload.get("tag_id"), type=payload.get("type"))
+        else:
+            topic = TOPIC_TEMPLATE.format(device_id=payload.get("device_id"), type=payload.get("type"))
         errs = validate_message(topic, payload, True, root)
         if errs:
             ok = False

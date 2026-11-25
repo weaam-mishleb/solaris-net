@@ -43,8 +43,10 @@ enum MsgType {
   MSG_ACK = 0x07,
   MSG_ERROR = 0x08,
   MSG_NETWORK_STATUS = 0x09,
+  MSG_LOCATION = 0x0A,    // OQ-3
+  MSG_TAG_REPORT = 0x0B,  // OQ-12, spec 004 FR-004
 };
-const uint8_t kMaxMsgType = 0x09;
+const uint8_t kMaxMsgType = 0x0B;
 
 // status bitfield
 const uint8_t kStatusSensorFault = 0x01;
@@ -194,6 +196,39 @@ struct NetworkStatus {
   uint16_t tx_drops;
 };
 
+// Positions in degrees x 10^7 (GPS resolution is far coarser than 1 cm).
+const int32_t kMaxLatE7 = 900000000;
+const int32_t kMaxLonE7 = 1800000000;
+// fix_age_s value meaning "this old or older": the position is stale.
+const uint16_t kFixAgeStale = 0xFFFF;
+
+struct Location {
+  int32_t lat_e7;      // -90..90 degrees
+  int32_t lon_e7;      // -180..180 degrees
+  int16_t alt_m;       // metres above sea level
+  uint8_t satellites;  // >= 1. 0 would mean "no fix": such a frame is never sent and is rejected
+  uint16_t fix_age_s;  // seconds from the fix to this frame's timestamp; kFixAgeStale = stale
+};
+
+const uint8_t kTagReportFixedSize = 11;  // lat_e7, lon_e7, fix_age_s, count
+const uint8_t kMaxTagRecords = (kMaxBodySize - kTagReportFixedSize) / 6;  // 22
+
+struct TagRecord {
+  uint32_t tag_id;  // the BLE beacon's fixed 32-bit id
+  int8_t rssi;      // dBm, -127..0: the beacon's signal at this node, strongest in the scan
+  uint8_t age_s;    // seconds since last heard, at this frame's timestamp; 255 = that or more
+};
+
+// BLE tags a node heard, with the node's own position, so each report stands on
+// its own. More tags than kMaxTagRecords go in more frames in the same cycle.
+struct TagReport {
+  int32_t lat_e7;      // as Location
+  int32_t lon_e7;
+  uint16_t fix_age_s;  // as Location; kFixAgeStale = no usable position, tags are not placed
+  uint8_t count;
+  TagRecord tags[kMaxTagRecords];
+};
+
 struct Frame {
   Header header;
   union {
@@ -205,6 +240,8 @@ struct Frame {
     Ack ack;
     Error error;
     NetworkStatus network;
+    Location location;
+    TagReport tags;
   } body;  // HEARTBEAT has no body
   uint8_t auth_tag[kAuthTagSize];  // only on the wire when header.auth
 };
