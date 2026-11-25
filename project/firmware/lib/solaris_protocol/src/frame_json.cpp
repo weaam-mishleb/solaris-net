@@ -117,6 +117,23 @@ int frameToJson(const Frame& f, char* buf, size_t cap) {
             b.rssi, b.snr_q4, b.neighbor_count, b.tx_retries, b.tx_drops);
       break;
     }
+    case MSG_LOCATION: {
+      const Location& b = f.body.location;
+      o.add("\"lat_e7\":%ld,\"lon_e7\":%ld,\"alt_m\":%d,\"satellites\":%u,\"fix_age_s\":%u", (long)b.lat_e7,
+            (long)b.lon_e7, b.alt_m, b.satellites, b.fix_age_s);
+      break;
+    }
+    case MSG_TAG_REPORT: {
+      const TagReport& b = f.body.tags;
+      o.add("\"lat_e7\":%ld,\"lon_e7\":%ld,\"fix_age_s\":%u,\"tags\":[", (long)b.lat_e7, (long)b.lon_e7,
+            b.fix_age_s);
+      for (uint8_t i = 0; i < b.count && i < kMaxTagRecords; i++) {
+        o.add("%s{\"tag_id\":\"%08lx\",\"rssi\":%d,\"age_s\":%u}", i == 0 ? "" : ",",
+              (unsigned long)b.tags[i].tag_id, b.tags[i].rssi, b.tags[i].age_s);
+      }
+      o.add("]");
+      break;
+    }
     default:
       break;
   }

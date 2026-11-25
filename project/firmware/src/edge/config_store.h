@@ -18,7 +18,13 @@ solaris::edge::NodeConfig loadConfig(Preferences& prefs, bool& from_nvs);
 
 bool saveConfig(Preferences& prefs, const solaris::edge::NodeConfig& cfg);
 
-// Back to the defaults (serial command "cfg reset").
+// Back to the defaults (serial command "cfg reset", COMMAND FACTORY_RESET).
 void eraseConfig(Preferences& prefs);
+
+// The last COMMAND gw_seq accepted (lib/solaris_edge downlink.h), 0 = none.
+// Written only when a command arrives, never erased: forgetting it would let
+// old commands be replayed.
+uint32_t loadGwSeq(Preferences& prefs);
+bool saveGwSeq(Preferences& prefs, uint32_t gw_seq);
 
 }  // namespace edge_store

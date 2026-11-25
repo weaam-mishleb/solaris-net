@@ -104,7 +104,7 @@ static void test_valid_vectors_decode_and_reencode_identically() {
     TEST_ASSERT_EQUAL_STRING_MESSAGE(vs[i].hex.c_str(), hexOf(out, (size_t)len).c_str(), vs[i].name.c_str());
     checked++;
   }
-  TEST_ASSERT_EQUAL_INT(15, checked);
+  TEST_ASSERT_EQUAL_INT(21, checked);  // every valid vector in frames.json
 }
 
 static void test_invalid_vectors_fail_for_the_recorded_reason() {
@@ -118,7 +118,7 @@ static void test_invalid_vectors_fail_for_the_recorded_reason() {
                                      vs[i].name.c_str());
     checked++;
   }
-  TEST_ASSERT_EQUAL_INT(13, checked);
+  TEST_ASSERT_EQUAL_INT(19, checked);  // every invalid vector in frames.json
 }
 
 static void test_hand_checked_heartbeat_from_structs() {
@@ -244,6 +244,75 @@ static void test_json_has_scaled_values_and_null_for_failures() {
   }
 }
 
+// OQ-3 and OQ-12: LOCATION and TAG_REPORT are node->Gateway telemetry without ACK,
+// and the codec refuses what can never be a real report.
+static void test_location_and_tag_report_rules() {
+  TEST_ASSERT_EQUAL_UINT8(22, kMaxTagRecords);
+  TEST_ASSERT_TRUE(isUplinkType(MSG_LOCATION));
+  TEST_ASSERT_TRUE(isUplinkType(MSG_TAG_REPORT));
+  TEST_ASSERT_FALSE(defaultAck(MSG_LOCATION));
+  TEST_ASSERT_FALSE(defaultAck(MSG_TAG_REPORT));
+  TEST_ASSERT_EQUAL_UINT8(3, defaultPriority(MSG_LOCATION));
+  TEST_ASSERT_EQUAL_UINT8(2, defaultPriority(MSG_TAG_REPORT));
+
+  uint8_t out[kMaxFrameSize];
+  Frame f;
+  initFrame(f, MSG_LOCATION);
+  f.body.location.lat_e7 = 315590000;
+  f.body.location.lon_e7 = 354732000;
+  f.body.location.satellites = 0;  // no fix: never sent
+  TEST_ASSERT_EQUAL_INT(ERR_FIELD_RANGE, encode(f, out, sizeof(out)));
+  f.body.location.satellites = 5;
+  TEST_ASSERT_EQUAL_INT((int)(kHeaderSize + 13), encode(f, out, sizeof(out)));
+  f.body.location.lon_e7 = kMaxLonE7 + 1;
+  TEST_ASSERT_EQUAL_INT(ERR_FIELD_RANGE, encode(f, out, sizeof(out)));
+
+  initFrame(f, MSG_TAG_REPORT);
+  f.body.tags.fix_age_s = kFixAgeStale;  // no position: still a valid report
+  f.body.tags.count = kMaxTagRecords;
+  for (uint8_t i = 0; i < kMaxTagRecords; i++) {
+    f.body.tags.tags[i].tag_id = 0x10000001u + i;
+    f.body.tags.tags[i].rssi = -127;
+  }
+  TEST_ASSERT_EQUAL_INT((int)kMaxFrameSize, encode(f, out, sizeof(out)));
+  f.body.tags.tags[3].rssi = 1;  // BLE RSSI is never positive
+  TEST_ASSERT_EQUAL_INT(ERR_FIELD_RANGE, encode(f, out, sizeof(out)));
+  f.body.tags.tags[3].rssi = -128;
+  TEST_ASSERT_EQUAL_INT(ERR_FIELD_RANGE, encode(f, out, sizeof(out)));
+  f.body.tags.tags[3].rssi = -60;
+  f.body.tags.count = kMaxTagRecords + 1;
+  TEST_ASSERT_EQUAL_INT(ERR_FIELD_RANGE, encode(f, out, sizeof(out)));
+}
+
+static void test_location_and_tag_report_json() {
+  std::vector<Vector> vs = loadVectors();
+  char buf[kJsonMaxSize];
+  int checked = 0;
+  for (size_t i = 0; i < vs.size(); i++) {
+    if (!vs[i].error.empty()) continue;
+    std::vector<uint8_t> in = unhex(vs[i].hex);
+    Frame f;
+    TEST_ASSERT_EQUAL_INT(OK, decode(in.data(), in.size(), f));
+    TEST_ASSERT_GREATER_THAN(0, frameToJson(f, buf, sizeof(buf)));
+    if (vs[i].name == "location_dead_sea_below_sea_level") {
+      TEST_ASSERT_NOT_NULL(strstr(buf, "\"type\":\"LOCATION\""));
+      TEST_ASSERT_NOT_NULL(
+          strstr(buf, "\"lat_e7\":315590000,\"lon_e7\":354732000,\"alt_m\":-430,\"satellites\":9,\"fix_age_s\":2"));
+      checked++;
+    }
+    if (vs[i].name == "tag_report_three_tags") {
+      TEST_ASSERT_NOT_NULL(strstr(buf, "{\"tag_id\":\"0000a1b2\",\"rssi\":-48,\"age_s\":0}"));
+      TEST_ASSERT_NOT_NULL(strstr(buf, "{\"tag_id\":\"deadbeef\",\"rssi\":-90,\"age_s\":12}]"));
+      checked++;
+    }
+    if (vs[i].name == "tag_report_none_heard") {
+      TEST_ASSERT_NOT_NULL(strstr(buf, "\"tags\":[]"));
+      checked++;
+    }
+  }
+  TEST_ASSERT_EQUAL_INT(3, checked);
+}
+
 void run_frame_tests() {
   RUN_TEST(test_vectors_file_is_found);
   RUN_TEST(test_valid_vectors_decode_and_reencode_identically);
@@ -255,4 +324,6 @@ void run_frame_tests() {
   RUN_TEST(test_config_tlv_helpers);
   RUN_TEST(test_every_truncation_of_self_delimiting_frames_is_rejected);
   RUN_TEST(test_json_has_scaled_values_and_null_for_failures);
+  RUN_TEST(test_location_and_tag_report_rules);
+  RUN_TEST(test_location_and_tag_report_json);
 }
