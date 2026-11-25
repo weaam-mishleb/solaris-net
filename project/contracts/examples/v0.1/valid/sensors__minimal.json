@@ -1,0 +1,18 @@
+{
+  "description": "Minimal: one reading, no seq_num.",
+  "topic": "solaris/nodes/wx-1/sensors",
+  "retain": true,
+  "payload": {
+    "device_id": "wx-1",
+    "type": "sensors",
+    "timestamp": "2026-11-29T09:30:00Z",
+    "readings": [
+      {
+        "sensor_id": 5,
+        "name": "illuminance",
+        "unit": "lx",
+        "value": 64210
+      }
+    ]
+  }
+}
