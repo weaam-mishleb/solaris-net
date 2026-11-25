@@ -1,4 +1,4 @@
-# Edge Node energy budget and battery-life target (Phase A)
+# Edge Node energy budget and battery-life target (Phases A and F)
 
 **Owner**: Oshri (Edge Node). **Participant**: Weaam (Mesh).
 **Status**: proposal for team agreement. Closes open decision "battery lifetime and energy
@@ -7,7 +7,8 @@ budget" (spec OD-3) once agreed.
 
 All currents here are **estimates from datasheets**. They set the budget that Phase B has to
 meet. The real numbers come from measuring a board (task T051), and then this document and
-`../tools/energy_budget.py` are updated with them.
+`../tools/energy_budget.py` are updated with them. How to measure, and how the KPI is computed
+from a node's log: [measurement-plan.md](measurement-plan.md).
 
 ## Proposed target
 
@@ -79,6 +80,58 @@ likely board with everything switched off, 500 µA is a board with something lef
 - **Low-battery mode works.** With `low_batt_interval_mult` = 4 (15 → 60 min), consumption at
   150 µA sleep drops from 23 to about 15 mWh/day, which stretches the last weeks of a cell.
 
+## Phase F: GPS and BLE tags (spec 004)
+
+The field test adds two consumers the Phase A budget did not have: a **BLE scan** on every wake-up
+(the ESP32-S3's own radio, about 95 mA while it listens) and the **GPS** (about 25 mA while on).
+Same model and estimates, sleep 150 µA, RX window 1.5 s. LOCATION is 402 ms on air; a TAG_REPORT
+with 17 tags (50 tags over 3 nodes) 894 ms, with 22 tags 1 058 ms.
+
+### One field-test wake-up (scan 3 s, 17 tags, LOCATION)
+
+| Phase | Time (s) | Current (mA) | Charge (mAs) | Source |
+|---|---:|---:|---:|---|
+| Boot + init (Arduino, radio, MeshCore) | 0.30 | 45 | 13.5 | estimate |
+| Read BME280 (forced mode) | 0.05 | 45 | 2.2 | estimate |
+| BLE scan (GPS read at the same time) | 3.00 | 95 | 285.0 | estimate |
+| Transmit SENSOR_DATA | 0.40 | 90 | 36.2 | computed airtime |
+| Transmit LOCATION | 0.40 | 90 | 36.2 | computed airtime |
+| Transmit TAG_REPORT (17 tags) | 0.89 | 90 | 80.5 | computed airtime |
+| RX window (ACK / commands) | 1.50 | 51 | 76.5 | data-model default |
+| **Total** | **6.55** | | **530.1** | = 0.486 mWh (4× a Phase B wake-up) |
+
+### mWh/day and battery life
+
+| Scenario | Wake-ups | GPS (avg mA) | mWh/day | Battery life | Budget (23 mWh/day) |
+|---|---:|---:|---:|---:|---|
+| Phase B node (no GPS, no BLE) | 96/day | 0.00 | 23.2 | 12.1 months | ✅ |
+| **Field test** (spec 004): every 60 s, scan 3 s, GPS always on | 1440/day | 25.00 | 2690.4 | 3.2 days | × 115.6 |
+| Field test, GPS refreshed hourly (nodes that do not move) | 1440/day | 0.21 | 726.9 | 11.7 days | × 31.2 |
+| Deployment with tags: every 15 min, scan 3 s, GPS daily | 96/day | 0.01 | 59.1 | 4.7 months | × 2.5 |
+| Deployment with tags: every 5 min, scan 3 s, GPS daily | 288/day | 0.01 | 152.3 | 55.8 days | × 6.5 |
+| Deployment with tags: every 15 min, scan 1 s, GPS daily | 96/day | 0.01 | 42.4 | 6.6 months | × 1.8 |
+
+"GPS daily" / "hourly": switched on until a warm fix (~30 s), then off (`EDGE_GPS_REFRESH_S`).
+
+### What Phase F says
+
+- **The field-test settings are for a test, not a deployment.** 2.7 Wh/day empties a full cell in
+  about 3 days. That is fine for a field test of a few hours (spec 004), and the nodes can also run
+  from a USB power bank.
+- **The GPS always on costs 2 Wh/day**, 75 % of the field-test total. Nodes are installed and stay
+  put, so in a deployment the GPS needs one fix a day at most (`EDGE_GPS_REFRESH_S=86400`).
+- **Tracking tags and a 12-month battery do not fit together on one 18650** with the current
+  design. Even at 15 minutes, a 3 s scan alone is 2.5× the budget. Options, to decide after the
+  field test with measured currents:
+  1. a shorter scan (1 s catches beacons that advertise every 100–300 ms): 1.8×;
+  2. scanning on every Nth wake-up only;
+  3. a bigger battery or a small solar panel (hardware.md: 5 V panel into USB-C), which removes the
+     limit entirely for outdoor nodes;
+  4. a lower target than 12 months for nodes that track tags.
+- **The KPI is measured, not only modelled**: `energy_budget.py --log` computes mWh/day from each
+  wake-up's real `awake_ms`, `radio_ms` and `ble.scan_ms` in the node's log, with the measured
+  currents (measurement-plan.md).
+
 ## Open questions
 
 Recorded under constitution I. The code follows the current contracts until each one is agreed.
@@ -87,3 +140,4 @@ Recorded under constitution I. The code follows the current contracts until each
 |---|---|---|---|
 | E-1 | Oshri · 2026-11-23 | **RX window vs ACK round trip.** The default `rx_window_ms` of 1.5 s fits a direct link (uplink ~0.4 s + ACK ~0.35 s), but not a path through a relay: each hop adds about 0.4 s of airtime plus MeshCore's random retransmit delay, in each direction. A sleeping node then misses its ACK and any command attached to it (OD-5). | Keep 1.5 s as the default for direct links. Measure the round trip through one relay in Phase C, and set the default from that measurement. Also try ending the window as soon as the ACK arrives, so a longer maximum costs energy only when the gateway is slow. Reviewers: Oshri, Weaam, Yair. |
 | E-2 | Oshri · 2026-11-23 | **R12 airtime** is 150 ms, while the team's radio settings give about 400 ms per frame. | Update R12 with this model's numbers. |
+| E-7 | Oshri · 2026-11-25 | **Tags vs battery life.** With a BLE scan on every wake-up, no 15-minute scenario meets 23 mWh/day on one 18650 (Phase F table). | After the field test, with measured currents, pick one: shorter or less frequent scans, solar, or a separate battery target for tag-tracking nodes. Reviewers: Oshri, Weaam, Yair, Ron. |

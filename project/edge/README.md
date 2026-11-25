@@ -30,7 +30,10 @@ battery report. How to flash and test it: `../firmware/README.md`.
 |---|---|
 | [`docs/hardware.md`](docs/hardware.md) | Reference board, first sensor (BME280), battery, power circuit, firmware framework |
 | [`docs/energy-budget.md`](docs/energy-budget.md) | Battery-life target, energy budget in mWh/day, and what it requires from the firmware |
-| `tools/energy_budget.py` | The model behind the energy budget tables |
+| [`docs/measurement-plan.md`](docs/measurement-plan.md) | Phase B/F: how to measure sleep, awake, scan and GPS current, and the mWh/day KPI from a node's log |
+| [`docs/enclosure.md`](docs/enclosure.md) | Waterproof enclosure: requirements, design, parts list, checks before field use |
+| `tools/energy_budget.py` | The model behind the energy budget tables, and `--log` for the KPI from a real node |
+| `tools/test_energy_budget.py` | Tests for it |
 
 ## Run
 
@@ -42,6 +45,13 @@ python edge/tools/energy_budget.py
 
 It prints the tables in `docs/energy-budget.md`. To update them, edit the numbers at the top
 of the script (for example with measured currents), rerun it, and paste the output.
+
+The Phase F KPI from a node's USB log (one `wake` line per wake-up), with measured currents:
+
+```bash
+python edge/tools/energy_budget.py --log edge-usb.log --interval-s 900 --sleep-ua 150
+python edge/tools/test_energy_budget.py
+```
 
 ## Test
 
