@@ -56,6 +56,19 @@ tag's timestamp is newer than the last one published (contract §3.5). Tag ids `
 walker `a1b2ffff`. Every message passes the contract validator first. The tag topic is in the
 default broker ACL since the tags contract (#24) was merged (`docker/README.md`).
 
+### Node sensor readings (`--sensors ROUNDS`, specs/005 US11)
+
+```bash
+python simulator/map_demo.py --nodes 3 --sensors 20 --interval 30   # 20 rounds of edge_demo readings per node
+```
+
+Sends `solaris/nodes/<id>/sensors` (contract §3.6, retained, QoS 1) with the 20 readings of the
+Edge `edge_demo` build (PR #36): BME280 temperature/humidity/pressure/altitude (ids 1–4), battery
+and USB voltage (10, 11), PMU, CPU and IMU temperature (12, 13, 27), acceleration and angular rate
+(20–25), tilt (26, always `null`, a failed reading), magnetic field (30–32), heading (33). Values
+drift a little each round so the Field Console's sparklines move. Needs a broker ACL that allows
+the topic: `acl.proposed` until the sensors contract is merged (`docker/README.md`).
+
 ## Area files for the Field Console (`tools/fetch_area.py`)
 
 ```bash

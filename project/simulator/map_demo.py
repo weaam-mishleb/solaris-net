@@ -20,6 +20,7 @@ Examples (from project/, stack up):
     .venv/Scripts/python simulator/map_demo.py --walk 60        # then move map-01 for 60 steps
     .venv/Scripts/python simulator/map_demo.py --nodes 3 --tags 20           # field test: 3 nodes, 20 tags
     .venv/Scripts/python simulator/map_demo.py --nodes 3 --tags 20 --walk-tag 20
+    .venv/Scripts/python simulator/map_demo.py --nodes 3 --sensors 20 --interval 30  # edge_demo readings (contract 3.6)
     .venv/Scripts/python simulator/map_demo.py --clear          # remove the pins' retained topics
 
 Every message passes the shared contract validator first (constitution II). Credentials:
@@ -46,7 +47,18 @@ from validate_examples import TAG_TOPIC_TEMPLATE, TOPIC_TEMPLATE, load_schema, v
 
 DEFAULT_LAT, DEFAULT_LON = 32.1054, 35.1742   # Ariel (same point as test_phase_b_dummy.py)
 METERS_PER_DEG_LAT = 111_320.0
-TYPES = ("location", "battery", "heartbeat")
+TYPES = ("location", "battery", "heartbeat", "sensors")
+# The edge_demo build's readings (Edge PR #36, edge/docs/field-demo.md): (sensor_id, name, unit, start, step).
+# Names and units: the binary sensor registry (contract section 3.6). sensor_id 26 (tilt) fails: value null.
+EDGE_DEMO = [
+    (1, "temperature", "°C", 23.4, 0.05), (2, "humidity", "%RH", 48.0, 0.3), (3, "pressure", "hPa", 1009.9, 0.05),
+    (4, "altitude", "m", 28.5, 0.4), (10, "voltage", "V", 3.95, 0.002), (11, "voltage", "V", 5.02, 0.005),
+    (12, "temperature", "°C", 31.5, 0.1), (13, "temperature", "°C", 41.0, 0.2), (20, "acceleration", "g", 0.01, 0.003),
+    (21, "acceleration", "g", -0.004, 0.003), (22, "acceleration", "g", 0.998, 0.002), (23, "angular_rate", "deg/s", 0.3, 0.2),
+    (24, "angular_rate", "deg/s", -0.1, 0.2), (25, "angular_rate", "deg/s", 0.0, 0.2), (26, "tilt", "deg", None, 0),
+    (27, "temperature", "°C", 29.8, 0.1), (30, "magnetic_field", "µT", 21.4, 0.3), (31, "magnetic_field", "µT", -3.9, 0.3),
+    (32, "magnetic_field", "µT", -38.2, 0.3), (33, "heading", "deg", 79.6, 0.5),
+]
 TAG_BASE = 0xA1B20000       # simulated tag ids: a1b20001, a1b20002, ... (8 hex digits)
 WALKER_TAG = "a1b2ffff"     # the tag that walks with --walk-tag
 
@@ -160,6 +172,9 @@ def main() -> int:
                     help="also report N BLE tags, spread over the nodes (field test, contract section 3.5)")
     ap.add_argument("--walk-tag", type=int, default=0, metavar="STEPS",
                     help="afterwards, walk one tag from map-01 to map-02 in this many steps (needs --nodes >= 2)")
+    ap.add_argument("--sensors", type=int, default=0, metavar="ROUNDS",
+                    help="also send ROUNDS sensors messages per node, --interval apart: the 20 edge_demo readings "
+                         "(contract section 3.6; needs it in the broker ACL, acl.proposed until merged)")
     ap.add_argument("--clear", action="store_true", help="clear the nodes' (and --tags') retained topics instead")
     ap.add_argument("--host", default=os.getenv("SOLARIS_MQTT_HOST", "localhost"))
     ap.add_argument("--port", type=int, default=int(os.getenv("SOLARIS_MQTT_PORT", "1883")))
@@ -218,6 +233,24 @@ def main() -> int:
                 pub.send_tag_frame(node, points[devices.index(node)], [(WALKER_TAG, rssi, 0)])
                 print(f"  step {step:3}: heard by {node} at {rssi} dBm", end="\r")
                 time.sleep(args.interval)
+            print()
+
+        if args.sensors:
+            print(f"\nsensors: {args.sensors} round(s) of {len(EDGE_DEMO)} readings per node, every {args.interval:g} s ...")
+            values = {d: {sid: start for sid, _, _, start, _ in EDGE_DEMO} for d in devices}
+            for rnd in range(args.sensors):
+                for d in devices:
+                    readings = []
+                    for sid, name, unit, start, step in EDGE_DEMO:
+                        v = values[d][sid]
+                        if v is not None:
+                            v = values[d][sid] = v + rng.uniform(-step, step)
+                            v = round(v, 3)
+                        readings.append({"sensor_id": sid, "name": name, "unit": unit, "value": v})
+                    pub.send(d, "sensors", readings=readings)
+                print(f"  round {rnd + 1:3} of {args.sensors}", end="\r")
+                if rnd + 1 < args.sensors:
+                    time.sleep(args.interval)
             print()
 
         if args.walk:
