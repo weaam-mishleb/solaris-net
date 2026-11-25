@@ -16,7 +16,7 @@ sys.path.insert(0, str(GATEWAY))
 
 from clock import ManualClock  # noqa: E402
 from publish import run  # noqa: E402
-from serial_source import set_board_time, sink_to_frame_lines  # noqa: E402
+from serial_source import serial_lines, set_board_time, sink_to_frame_lines  # noqa: E402
 from translate import decode  # noqa: E402
 from datetime import datetime, timezone  # noqa: E402
 
@@ -113,6 +113,61 @@ def test_the_board_confirming_its_clock_is_reported_not_published():
     seen = []
     out = list(sink_to_frame_lines(['{"event":"time","unix":1795642800}'], log=seen.append))
     assert out == [] and "1795642800" in seen[0]
+
+
+class ScriptedPort:
+    """A fake serial port: gives its lines, then fails as if the cable were pulled."""
+
+    def __init__(self, lines):
+        self.lines = [line.encode() + b"\n" for line in lines]
+        self.written = b""
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def readline(self):
+        if not self.lines:
+            raise OSError("device disconnected")
+        return self.lines.pop(0)
+
+    def write(self, data):
+        self.written += data
+
+    def flush(self):
+        pass
+
+
+def test_a_pulled_cable_reconnects_and_the_lines_continue():
+    first, second = ScriptedPort(["one", "two"]), ScriptedPort(["three"])
+    attempts = [first, OSError("not yet"), OSError("not yet"), second]
+
+    def opener():
+        item = attempts.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+    seen = []
+    lines = serial_lines("COM7", opener=opener, sleep=lambda _s: None, log=seen.append)
+    got = [next(lines).strip() for _ in range(3)]
+    assert got == ["one", "two", "three"]
+    assert any("lost" in m for m in seen) and any("back" in m for m in seen)
+    # The board gets the PC's time again after every reconnect (it may have restarted).
+    assert first.written.startswith(b"time ") and second.written.startswith(b"time ")
+
+
+def test_a_port_that_cannot_open_at_the_start_is_an_error():
+    def opener():
+        raise OSError("no such port")
+    try:
+        next(serial_lines("COM9", opener=opener, sleep=lambda _s: None))
+    except SystemExit as exc:
+        assert "cannot open COM9" in str(exc)
+    else:
+        raise AssertionError("expected SystemExit")
 
 if __name__ == "__main__":
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_")]

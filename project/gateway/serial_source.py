@@ -76,24 +76,49 @@ def set_board_time(link, now: Callable[[], float] = time.time) -> None:
     link.flush()
 
 
-def serial_lines(port: str, baud: int = BAUD, set_time: bool = True) -> Iterator[str]:
+def serial_lines(port: str, baud: int = BAUD, set_time: bool = True, opener=None,
+                 sleep: Callable[[float], None] = time.sleep, log: Callable[[str], None] = print,
+                 retry_s: float = 2.0) -> Iterator[str]:
     """Lines from a serial port, until Ctrl+C. Needs pyserial (gateway/requirements.txt).
-    set_time: first give the board the PC's time (set_board_time)."""
+    set_time: give the board the PC's time each time the port opens (set_board_time).
+
+    If the board disappears (USB cable pulled, board reset), the generator keeps the caller
+    running: it says so, retries every retry_s seconds, and carries on from the same loop, so
+    frames held or queued in publish.py are not lost. Only a port that cannot be opened at the
+    very start is an error. opener is for tests (default: pyserial)."""
+    if opener is None:
+        try:
+            import serial  # pyserial
+        except ImportError:
+            raise SystemExit("pyserial is missing: python -m pip install -r gateway/requirements.txt")
+        errors = (serial.SerialException, OSError)
+        opener = lambda: serial.Serial(port, baud, timeout=1)  # noqa: E731
+    else:
+        errors = (OSError,)
     try:
-        import serial  # pyserial
-    except ImportError:
-        raise SystemExit("pyserial is missing: python -m pip install -r gateway/requirements.txt")
-    try:
-        link = serial.Serial(port, baud, timeout=1)
-    except serial.SerialException as exc:
+        link = opener()
+    except errors as exc:
         raise SystemExit(f"cannot open {port}: {exc}\n"
                          "Is the board plugged in, and is no other program (e.g. a serial "
                          "monitor) using the port?")
-    with link:
-        if set_time:
-            time.sleep(2)        # opening the port can restart the board: let it boot first
-            set_board_time(link)
+    while True:
+        try:
+            with link:
+                if set_time:
+                    sleep(2)      # opening the port can restart the board: let it boot first
+                    set_board_time(link)
+                while True:
+                    raw = link.readline()     # b"" after the 1 s timeout: just read again
+                    if raw:
+                        yield raw.decode("utf-8", errors="replace")
+        except errors as exc:
+            log(f"board on {port} lost ({exc}); reconnecting every {retry_s:g} s, "
+                "frames already received are kept")
         while True:
-            raw = link.readline()             # b"" after the 1 s timeout: just read again
-            if raw:
-                yield raw.decode("utf-8", errors="replace")
+            sleep(retry_s)
+            try:
+                link = opener()
+            except errors:
+                continue
+            log(f"board on {port} back")
+            break
