@@ -56,19 +56,25 @@ tag's timestamp is newer than the last one published (contract §3.5). Tag ids `
 walker `a1b2ffff`. Every message passes the contract validator first. Before the tags contract PR
 is merged, the broker needs `MOSQUITTO_ACL=acl.proposed` (`docker/README.md`).
 
-## Site map for the Field Console (`fetch_osm_area.py`)
+## Area files for the Field Console (`tools/fetch_area.py`)
 
 ```bash
-python simulator/fetch_osm_area.py --lat 31.27524 --lon 34.52484 --radius-km 3     --gateway 31.27510,34.52470 --name "Test site" --out ha/www/solaris/area.json
-python simulator/fetch_osm_area.py --from-html docs/design/mesh-field-console.html --out ha/www/solaris/area.json
-# offline: cut a smaller site out of an existing site file
-python simulator/fetch_osm_area.py --from-area ha/www/solaris/area.json --lat 31.20462 --lon 34.48853 --radius-km 2 --gateway 31.20462,34.48853 --out ha/www/solaris/console/areas/field-test-demo.json
+# where the devices are now (median of HA's solaris_ device trackers; token HA_TOKEN or docker/.ha-token)
+python simulator/tools/fetch_area.py --from-ha --name "Test site" --gateway 31.27510,34.52470
+# around a position
+python simulator/tools/fetch_area.py --lat 31.27524 --lon 34.52484 --radius-km 3 --name "Test site"
+# offline: cut a smaller area out of an existing area file
+python simulator/tools/fetch_area.py --from-area ha/www/solaris/areas/western-negev.json --lat 31.20462 --lon 34.48853 --radius-km 2 --gateway 31.20462,34.48853 --name "Field-test demo (Western Negev)"
+# after adding or deleting area files by hand
+python simulator/tools/fetch_area.py --reindex
 ```
 
-A standard-library port of the design simulator's "Load area" (same OpenStreetMap Overpass queries,
-land-use classes and simplification), writing the site file the Field Console draws as its
-"Fields" base map (specs/005 data-model §11). Run it once with internet before the test; the
-console itself never goes online. `--from-html` takes the area embedded in the simulator (no
+Writes `ha/www/solaris/areas/<name>.json` and updates `areas/index.json`; the Field Console shows
+the area whose circle contains the devices' centre (specs/005 FR-067, data-model §11). The
+OpenStreetMap Overpass queries, land-use classes and simplification are the design simulator's
+"Load area", shared with `fetch_osm_area.py` (a standard-library port; `--from-html` still takes
+the area embedded in the simulator). Run it once with internet before the test; the console
+itself never goes online. `--from-html` takes the area embedded in the simulator (no
 internet). To watch the console move, run `map_demo.py` at the site centre, e.g.
 `--lat 31.275241 --lon 34.524839 --nodes 3 --tags 20 --walk-tag 30`.
 

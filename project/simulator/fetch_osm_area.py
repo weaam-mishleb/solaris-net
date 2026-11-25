@@ -1,18 +1,18 @@
-"""Make the Field Console site file (ha/www/solaris/area.json) from OpenStreetMap.
+"""Make a Field Console area file from OpenStreetMap (the queries and conversion of the simulator).
 
 specs/005 US9, research R16, data-model section 11. A standard-library port of the "Load area"
 tool of the design simulator (docs/design/mesh-field-console.html): the same Overpass queries,
 land-use classes and simplification, and the same output format (the simulator's MESH_AREA), plus
-the Gateway / HQ position recorded on the test day.
-
-Run it once before the field test, with internet, then commit the file:
+the Gateway / HQ position recorded on the test day. For everyday use run
+simulator/tools/fetch_area.py, which uses these functions, can start from HA's device positions
+and keeps ha/www/solaris/areas/index.json up to date. This script writes one file:
 
     python simulator/fetch_osm_area.py --lat 31.27524 --lon 34.52484 --radius-km 3 \\
-        --gateway 31.27510,34.52470 --name "Test site" --out ha/www/solaris/area.json
+        --gateway 31.27510,34.52470 --name "Test site" --out ha/www/solaris/areas/test-site.json
 
     # no internet: take the area embedded in the simulator itself
     python simulator/fetch_osm_area.py --from-html docs/design/mesh-field-console.html \\
-        --out ha/www/solaris/area.json
+        --out ha/www/solaris/areas/western-negev.json
 
 Data: (c) OpenStreetMap contributors, ODbL; the attribution goes into the file and onto the map.
 """
