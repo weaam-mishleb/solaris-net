@@ -22,6 +22,8 @@
 const VER = new URL(import.meta.url).search;
 const { esc, iso, hms, getJson, parseLatLon } = await import(`./console/util.js${VER}`);
 const { fitPoints, pickArea, distM, FIT } = await import(`./console/fit.js${VER}`);
+const { fetchArea } = await import(`./console/osm-area.js${VER}`);
+const store = await import(`./console/area-store.js${VER}`);
 
 const BASE = new URL('.', import.meta.url).href;
 const LEAFLET = 'vendor/leaflet-1.9.4/';
@@ -29,18 +31,24 @@ const DEFAULTS = { source: null, profile: null, areas: 'areas/index.json', area:
   scenario: 'console/scenarios/design.json', online_fallback: true };
 const AREA_RECHECK_M = 500;    // look for another area file when the devices' centre moved this far
 const WORLD = [[20, 0], 2];    // nothing known at all: the whole map
-// Optional online layers (FR-058): used when the operator picks them, or as the fallback when no
-// area file covers the devices, and only while the tiles load. Both from Esri's public tile
-// services (no key): "Map" = World Street Map, "Satellite" = World Imagery. Not CARTO (an API key
-// since 2026) nor OpenStreetMap's own tile servers (they block apps). Every tile request sends the
-// page's origin as Referer.
-const TILE_OPTS = { referrerPolicy: 'strict-origin-when-cross-origin' };
+// Optional online layers (FR-058, FR-075): used when the operator picks them, or as the fallback
+// when no area covers the devices, and only while the tiles load. "Map" = OpenStreetMap's standard
+// tiles, or Esri World Street Map when OSM refuses (two-tile check); "Satellite" = Esri World
+// Imagery. Tiles only for the current view, loaded when panning stops: no prefetch, no bulk
+// download (OSM tile policy). Every tile request sends the page's origin as Referer, and every
+// layer carries its attribution. Not CARTO (an API key since 2026).
+const TILE_OPTS = { referrerPolicy: 'strict-origin-when-cross-origin', updateWhenIdle: true, updateWhenZooming: false, keepBuffer: 1 };
 const ESRI = 'https://server.arcgisonline.com/ArcGIS/rest/services/';
-const TILES = {
-  map: { url: `${ESRI}World_Street_Map/MapServer/tile/{z}/{y}/{x}`,
+const SOURCES = {
+  osm: { name: 'OpenStreetMap', url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+    opts: { maxZoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' } },
+  esri_street: { name: 'Esri World Street Map', url: `${ESRI}World_Street_Map/MapServer/tile/{z}/{y}/{x}`,
     opts: { maxZoom: 19, attribution: 'Tiles © Esri — Sources: Esri, HERE, Garmin, USGS, Intermap, INCREMENT P, NRCan, Esri Japan, METI, Esri China (Hong Kong), Esri Korea, Esri (Thailand), NGCC, © OpenStreetMap contributors, and the GIS User Community' } },
-  sat: { url: `${ESRI}World_Imagery/MapServer/tile/{z}/{y}/{x}`, opts: { maxZoom: 18, attribution: 'Imagery © Esri, Maxar, Earthstar Geographics, and the GIS User Community' } },
+  esri_imagery: { name: 'Esri World Imagery', url: `${ESRI}World_Imagery/MapServer/tile/{z}/{y}/{x}`,
+    opts: { maxZoom: 18, attribution: 'Imagery © Esri, Maxar, Earthstar Geographics, and the GIS User Community' } },
 };
+const BASES = { map: ['osm', 'esri_street'], sat: ['esri_imagery'] };   // in order of preference
+const LIVE_MIN_M = 2000, LIVE_MAX_M = 5000;   // live area radius: devices' extent + 1 km, kept small (Overpass fair use)
 const reduceMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 // ---------- fonts: @font-face must live in the document, not in a shadow root ----------
@@ -379,6 +387,11 @@ class SolarisFieldConsole extends HTMLElement {
         this._areaCache[file] = pinned;
         this.PIN = { file, name: pinned.name, center: pinned.center, radius_m: pinned.radius_m, gateway: pinned.gateway };
       } else if (c.area) console.warn(`Field Console: area file ${c.area} could not be loaded`);
+      // areas fetched live earlier and kept in this browser (FR-076): usable offline like area files
+      for (const { key, area } of await store.listAreas()) {
+        this.INDEX.push({ file: `idb:${key}`, name: area.name, center: area.center, radius_m: area.radius_m, gateway: area.gateway, live: true });
+        this._areaCache[`idb:${key}`] = area;
+      }
       this.DEFAULT_AREA = this.PIN || this.INDEX.find(a => a.file === (index && index.default)) || this.INDEX[0] || null;
       if (!mod) return fail(this.t('console.no_source', { source: c.source }));
       if (!catalog) return fail('console/catalog.json could not be loaded');
@@ -428,8 +441,10 @@ class SolarisFieldConsole extends HTMLElement {
     return [s.gateway ? s.gateway() : parseLatLon(this.cfg.gateway), s.home ? s.home() : this._homeLL(), s.center ? s.center() : null];
   }
   _fallbackKind() { const [gw, home] = this._fallback(); return gw ? 'gateway' : home ? 'home' : 'center'; }
+  _areaUrl(entry) { return entry.file.startsWith('idb:') ? entry.file : new URL(entry.file, this._indexBase).href; }
   async _loadArea(entry) {
-    const url = new URL(entry.file, this._indexBase).href;
+    const url = this._areaUrl(entry);
+    if (url.startsWith('idb:') && !(url in this._areaCache)) this._areaCache[url] = await store.getArea(url.slice(4));
     if (!(url in this._areaCache)) {
       const a = await getJson(this._indexBase, entry.file);
       this._areaCache[url] = a && a.center ? a : null;
@@ -468,7 +483,7 @@ class SolarisFieldConsole extends HTMLElement {
   <div class="main">
     <section class="panel">
       <header><h2 id="h-map"></h2>
-        <div class="controls"><button type="button" id="fit" aria-pressed="true"></button>
+        <div class="controls"><button type="button" id="save-area" hidden></button><button type="button" id="fit" aria-pressed="true"></button>
         <div class="seg" role="group" id="bases">${['fields', 'map', 'sat'].map(b => `<button type="button" data-base="${b}" aria-pressed="${b === 'fields'}"></button>`).join('')}</div></div>
       </header>
       <div class="map-note" id="map-note" hidden></div>
@@ -497,6 +512,7 @@ class SolarisFieldConsole extends HTMLElement {
     }
     this.$('bases').addEventListener('click', e => { const b = e.target.closest('[data-base]'); if (b) { this._userBase = true; this._setBase(b.dataset.base); } });
     if (this._offline()) this.shadowRoot.querySelectorAll('[data-base="map"], [data-base="sat"]').forEach(b => { b.hidden = true; });
+    this.$('save-area').addEventListener('click', () => this._saveArea());
     this.$('fit').addEventListener('click', () => { this._setAuto(true); if (this._m) this._frame(this._m, true); });
     this.$('filters').addEventListener('click', e => {
       const b = e.target.closest('[data-filter]'); if (!b) return;
@@ -545,6 +561,8 @@ class SolarisFieldConsole extends HTMLElement {
     this._renderLegend();
     if (this._hqCtl) this._hqCtl.getContainer().querySelector('b').textContent = this._hqLabel();
     this.$('fit').textContent = t('console.fit');
+    this.$('save-area').textContent = t('console.save_area');
+    this.$('save-area').title = t('console.save_area_hint');
     this.$('fit').title = t('console.fit_hint');
     this._areaNote();
     this._fitNoteKey = null;
@@ -633,7 +651,7 @@ class SolarisFieldConsole extends HTMLElement {
     if (this._areaAt && distM(center, this._areaAt) < AREA_RECHECK_M) return;
     this._areaAt = center;
     const entry = this.PIN || pickArea(this.INDEX, center);
-    const file = entry ? new URL(entry.file, this._indexBase).href : null;
+    const file = entry ? this._areaUrl(entry) : null;
     if (file === this._areaFile) return;
     this._areaFile = file;
     const token = this._areaToken = (this._areaToken || 0) + 1;
@@ -644,12 +662,14 @@ class SolarisFieldConsole extends HTMLElement {
       if (this.source.setArea) this.source.setArea(A);
       this.$('subtitle').textContent = this.source.subtitle();
       this._areaNote();
-      // no area file here: Map, else Satellite, else the plain background (never with
-      // online_fallback off: the field-test profile requests no tile at all)
+      const save = this.$('save-area'); if (save) save.hidden = !(A && String(file).startsWith('idb:'));
+      // no area here: Map, else Satellite, else the plain background, and the area fetched live
+      // from Overpass (never with online_fallback off: the field-test profile requests nothing)
       if (!A && !this._offline() && !this._triedTiles && this.S.base === 'fields') {
         this._triedTiles = true;
         this._autoFallback();
       }
+      if (!A && !this._offline()) this._liveArea(center);
       // an area file matches now: back to Fields if the online map was only the fallback
       if (A && this._autoBase && this.S.base !== 'fields') this._setBase('fields');
       this._sigReset(); this._render();
@@ -659,10 +679,40 @@ class SolarisFieldConsole extends HTMLElement {
   _offline() { return this.cfg.online_fallback === false || String(this.cfg.online_fallback) === 'false'; }
   async _autoFallback() {
     for (const name of ['map', 'sat']) {
-      const ok = await this._probe(name);
+      const src = await this._resolve(name);
       if (this.AREA || this.S.base !== 'fields' || this._userBase) return;   // an area matched, or the operator chose
-      if (ok) { this._setBase(name, true); return; }
+      if (src) { this._setBase(name, true); return; }
     }
+  }
+  // FR-076: online, no area here: fetch it from Overpass once per place, keep it in the browser
+  async _liveArea(center) {
+    if (this._liveBusy || (typeof navigator !== 'undefined' && navigator.onLine === false)) return;
+    if (this._liveAt && distM(center, this._liveAt) < AREA_RECHECK_M) return;
+    this._liveAt = center; this._liveBusy = true;
+    const f = this._fit, ring = f && f.source === 'devices' ? f.ringM : 0;
+    const radius = Math.min(LIVE_MAX_M, Math.max(LIVE_MIN_M, Math.ceil((ring + 1000) / 100) * 100));
+    const [lat, lon] = [Number(center[0].toFixed(5)), Number(center[1].toFixed(5))];
+    try {
+      const area = await fetchArea(lat, lon, radius, this.t('console.live_area', { pos: `${lat.toFixed(4)}, ${lon.toFixed(4)}` }));
+      const key = store.liveKey(lat, lon, radius);
+      await store.putArea(key, area);
+      this._areaCache[`idb:${key}`] = area;
+      this.INDEX.push({ file: `idb:${key}`, name: area.name, center: area.center, radius_m: area.radius_m, live: true });
+      this._areaAt = null;   // look again: the new area contains this centre
+      this._checkArea(this._fit ? this._fit.center : center);
+    } catch (e) {
+      console.warn(`Field Console: live area from OpenStreetMap failed (${e.message}); plain background`);
+    } finally { this._liveBusy = false; }
+  }
+  // "Save area for offline": the shown live area as an area file to add to ha/www/solaris/areas/
+  _saveArea() {
+    const A = this.AREA; if (!A) return;
+    const { saved_at, ...area } = A;
+    const name = String(this._areaFile || 'area.json').replace(/^idb:/, '');
+    const url = URL.createObjectURL(new Blob([JSON.stringify(area)], { type: 'application/json' }));
+    const a = document.createElement('a'); a.href = url; a.download = name;
+    this.shadowRoot.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
   _areaNote() {
     const note = this.$('map-note');
@@ -737,10 +787,10 @@ class SolarisFieldConsole extends HTMLElement {
   // A tile server can answer 200 with a placeholder for every tile (as CARTO does without an API
   // key: "API KEY REQUIRED"). Two different world tiles with the same bytes mean the layer is unusable.
   // Checked once, when the layer is first wanted (never with online_fallback off and Fields shown).
-  async _probe(name) {
+  async _probe(src) {
     this._usable = this._usable || {};
-    if (name in this._usable) return this._usable[name];
-    const tpl = TILES[name].url;
+    if (src in this._usable) return this._usable[src];
+    const tpl = SOURCES[src].url;
     const get = (z, x, y) => fetch(tpl.replace('{z}', z).replace('{x}', x).replace('{y}', y), { referrerPolicy: TILE_OPTS.referrerPolicy })
       .then(r => (r.ok ? r.arrayBuffer() : null));
     let ok = false;
@@ -749,23 +799,35 @@ class SolarisFieldConsole extends HTMLElement {
       const ua = a && new Uint8Array(a), ub = b && new Uint8Array(b);
       ok = !!(ua && ub) && (ua.length !== ub.length || ua.some((v, i) => v !== ub[i]));
     } catch (e) { ok = false; }
-    if (!ok) {
-      console.warn(`Field Console: the ${name} tile layer answers with a placeholder or not at all; hidden`);
-      const btn = this.shadowRoot.querySelector(`[data-base="${name}"]`); if (btn) btn.hidden = true;   // only failed bases
+    if (!ok) console.warn(`Field Console: ${SOURCES[src].name} tiles refused or a placeholder; not used`);
+    return (this._usable[src] = ok);
+  }
+  // the source a base uses: the first whose check passes (Map: OSM, else Esri); null hides the button
+  async _resolve(name) {
+    this._src = this._src || {};
+    if (name in this._src) return this._src[name];
+    let found = null;
+    for (const src of BASES[name]) if (await this._probe(src)) { found = src; break; }
+    this._src[name] = found;
+    const btn = this.shadowRoot.querySelector(`[data-base="${name}"]`);
+    if (btn) {
+      btn.hidden = !found;   // only bases whose check failed are hidden
+      if (found) btn.title = this.t('console.base.via', { provider: SOURCES[found].name });
     }
-    return (this._usable[name] = ok);
+    if (found) console.info(`Field Console: ${name} layer = ${SOURCES[found].name}`);
+    return found;
   }
 
   // auto: chosen by the console (no area file here), not by the operator; Fields comes back by
   // itself when an area file matches the devices (FR-067)
   _setBase(name, auto = false) {
     this._wantBase = name;
-    if (name !== 'fields' && !(this._usable && name in this._usable)) {
+    if (name !== 'fields' && !(this._src && name in this._src)) {
       // decide once, then come back (unless another layer was picked meanwhile)
-      this._probe(name).then(() => { if (this._wantBase === name) this._setBase(name, auto); });
+      this._resolve(name).then(() => { if (this._wantBase === name) this._setBase(name, auto); });
       return;
     }
-    if (name !== 'fields' && !this._usable[name]) {
+    if (name !== 'fields' && !this._src[name]) {
       const btn = this.shadowRoot.querySelector(`[data-base="${name}"]`); if (btn) btn.hidden = true;
       if (this.S.base !== 'fields' || !auto) this._setBase('fields');
       if (!auto) { const n = this.$('map-note'); n.textContent = this.t('console.tiles_unavailable'); n.dataset.kind = 'tiles'; n.hidden = false; }
@@ -780,7 +842,7 @@ class SolarisFieldConsole extends HTMLElement {
     this.shadowRoot.querySelectorAll('[data-base]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.base === name)));
     this._tileOk = false;
     if (name === 'fields') { this.$('map-note').hidden = true; this._areaNote(); return; }
-    const def = TILES[name];
+    const def = SOURCES[this._src[name]];
     let ok = 0, err = 0;
     this._tile = L.tileLayer(def.url, { ...TILE_OPTS, ...def.opts });
     this._tile.on('tileload', () => { ok++; this._tileOk = true; this.$('map-note').hidden = true; });

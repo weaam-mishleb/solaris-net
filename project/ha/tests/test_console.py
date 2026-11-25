@@ -26,12 +26,13 @@ VENDOR = WWW / "vendor"
 SIMULATOR_HTML = PROJECT / "docs" / "design" / "mesh-field-console.html"
 SIMULATOR_SHA256 = "efefa1ec761f05fb8aec5058be5dc43d9d3e7ea123bdd325f9347db24a5c4e25"   # as received 2026-11-24
 MODULES = ("field-console.js", "network-design.js", "console/util.js", "console/fit.js", "console/ha-source.js",
-           "console/sim-source.js")
+           "console/sim-source.js", "console/osm-area.js", "console/area-store.js")
 AREAS = WWW / "areas"
 AREA_FILES = sorted(p for p in AREAS.glob("*.json") if p.name != "index.json")
 SCENARIOS = sorted((WWW / "console" / "scenarios").glob("*.json"))
 # Only the optional online layers may name an outside host (FR-058).
-ALLOWED_HOSTS = {"server.arcgisonline.com", "www.openstreetmap.org"}
+ALLOWED_HOSTS = {"tile.openstreetmap.org", "server.arcgisonline.com", "www.openstreetmap.org", "overpass-api.de",
+                 "overpass.kumi.systems"}
 
 spec = importlib.util.spec_from_file_location("fetch_osm_area", PROJECT / "simulator" / "fetch_osm_area.py")
 osm = importlib.util.module_from_spec(spec)
@@ -69,8 +70,7 @@ def test_modules_load_nothing_from_outside(module):
     hosts = set(re.findall(r"https?://([^/'\"`\s]+)", text))
     assert hosts <= ALLOWED_HOSTS, hosts - ALLOWED_HOSTS
     assert "fonts.googleapis" not in text and "cdnjs" not in text and "unpkg" not in text
-    # OpenStreetMap's tile servers block apps (403 without a Referer); CARTO needs an API key
-    assert "tile.openstreetmap.org" not in text and "cartocdn" not in text
+    assert "cartocdn" not in text   # CARTO basemaps need an API key since 2026
 
 
 def test_console_uses_vendored_files_that_exist():
@@ -251,11 +251,20 @@ def test_standalone_page_and_panel_config():
         assert f"'{key}'" in page
 
 
-def test_tile_layers_are_esri_without_key_and_send_a_referrer():
+def test_every_tile_layer_has_a_referrer_policy_and_an_attribution():
+    """FR-075: OSM tiles first, Esri World Street Map as the fallback, Esri imagery; each layer with an
+    attribution, every tile request with referrerPolicy, no prefetch (OSM tile policy)."""
     text = (WWW / "field-console.js").read_text(encoding="utf-8")
-    assert "referrerPolicy: 'strict-origin-when-cross-origin'" in text
-    assert "World_Street_Map/MapServer/tile/{z}/{y}/{x}" in text and "World_Imagery/MapServer/tile/{z}/{y}/{x}" in text
-    assert "Tiles © Esri — Sources: Esri, HERE, Garmin" in text and "Imagery © Esri, Maxar" in text
+    block = text[text.index("const SOURCES = {"):text.index("const BASES")]
+    urls = re.findall(r"url: [`']([^`']+)[`']", block)
+    assert len(urls) == 3 and urls[0] == "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+    assert block.count("attribution: ") == len(urls)
+    assert "© <a href=\"https://www.openstreetmap.org/copyright\">OpenStreetMap</a> contributors" in block
+    assert "Tiles © Esri — Sources:" in block and "Imagery © Esri" in block
+    opts = re.search(r"const TILE_OPTS = \{([^}]*)\}", text).group(1)
+    assert "referrerPolicy: 'strict-origin-when-cross-origin'" in opts and "updateWhenIdle: true" in opts
+    assert "L.tileLayer(def.url, { ...TILE_OPTS, ...def.opts })" in text and text.count("L.tileLayer(") == 1
+    assert "const BASES = { map: ['osm', 'esri_street'], sat: ['esri_imagery'] }" in text
 
 
 def test_profiles_dev_online_field_test_offline():
@@ -265,3 +274,6 @@ def test_profiles_dev_online_field_test_offline():
     src = (WWW / "console" / "ha-source.js").read_text(encoding="utf-8")
     assert "report_interval_s" in src and "this.ivMin" in src
     assert "SOLARIS_CONSOLE_PROFILE=dev" in (PROJECT / "docker" / ".env.example").read_text(encoding="utf-8")
+    prof_ft = prof["field-test"]
+    assert prof_ft["online_fallback"] is False   # FR-076: no tiles and no live area fetch in the field test
+
