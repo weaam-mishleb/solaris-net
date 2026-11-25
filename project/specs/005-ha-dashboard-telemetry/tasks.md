@@ -201,14 +201,14 @@ indicator on the Overview.
 
 **Independent Test**: quickstart V7 to V11.
 
-- [ ] T043 [P] [US1] Add `late_count(since, until, threshold_s)` to `ingestor/storage/base.py`, `memory.py` and `postgres.py`, as specified in `data-model.md §7 late_count`.
-- [ ] T044 [P] [US1] Add `late_count` cases to `ingestor/tests/test_repository_contract.py`, run on both back ends:
+- [X] T043 [P] [US1] **Done 2026-11-26**. Add `late_count(since, until, threshold_s)` to `ingestor/storage/base.py`, `memory.py` and `postgres.py`, as specified in `data-model.md §7 late_count`.
+- [X] T044 [P] [US1] **Done 2026-11-26**: `test_late_count` on both back ends (in its own time window, the test database is shared). Add `late_count` cases to `ingestor/tests/test_repository_contract.py`, run on both back ends:
   - no `gw_received_at`;
   - exactly at the threshold;
   - above the threshold;
   - outside the window.
-- [ ] T045 [US1] Add `KPI_TOPIC = "solaris/data/network/stats"`, `KPI_PERIOD_S`, `KPI_WINDOW_MIN` and `KPI_LATE_THRESHOLD_S` to `ingestor/config.py`, read from the environment with the defaults in `data-model.md §2`. This is the one place the topic name lives (constitution III). `ingestor/kpi.py` MUST refuse to start (log the reason, exit non-zero) when `KPI_PERIOD_S` is above 60, because HA's fixed 120 s expiry assumes it (`data-model.md §6`); `ingestor/tests/test_kpi.py` covers 60 (accepted) and 61 (refused).
-- [ ] T046 [US1] Create `ingestor/kpi.py`, run with `python -m ingestor.kpi`, per research R6. It builds the payload with every field of `data-model.md §6 NetworkKPISnapshot`:
+- [X] T045 [US1] **Done 2026-11-26**: also `KPI_PERIOD_MAX_S`, `KPI_HEARTBEAT_FILE`, `KPI_PUBACK_TIMEOUT_S`; `kpi.check_period` refuses 61 (and 0). Add `KPI_TOPIC = "solaris/data/network/stats"`, `KPI_PERIOD_S`, `KPI_WINDOW_MIN` and `KPI_LATE_THRESHOLD_S` to `ingestor/config.py`, read from the environment with the defaults in `data-model.md §2`. This is the one place the topic name lives (constitution III). `ingestor/kpi.py` MUST refuse to start (log the reason, exit non-zero) when `KPI_PERIOD_S` is above 60, because HA's fixed 120 s expiry assumes it (`data-model.md §6`); `ingestor/tests/test_kpi.py` covers 60 (accepted) and 61 (refused).
+- [X] T046 [US1] **Done 2026-11-26**: `ingestor/kpi.py`; a dry run on the stack's database gave a valid payload (reporting rate 8.89 %, 8/90 cycles of the day's demos). Create `ingestor/kpi.py`, run with `python -m ingestor.kpi`, per research R6. It builds the payload with every field of `data-model.md §6 NetworkKPISnapshot`:
   - `reporting_rate_pct`, `cycles_received` and `cycles_expected` from the `location_cycles` totals at `LOCATION_INTERVAL_S`
     (`ingestor/analytics/cycles.py`), as the TOTAL row of `report delivery`, and `seq_gap_skipped` = the sum of
     `missing_count` of the window's seq gaps (diagnostic only). **Never** a delivery figure from `seq_num` gaps
@@ -218,18 +218,18 @@ indicator on the Overview.
   - `store_forward_count` from `late_count`;
   - nulls for empty windows.
   It publishes retained, QoS 1, MQTT v5, as `datapublisher` every period, logs each publish, and touches the heartbeat file only on a successful PUBACK (T048).
-- [ ] T047 [P] [US1] Write `ingestor/tests/test_kpi.py`, covering:
+- [X] T047 [P] [US1] **Done 2026-11-26**: 9 tests (payload = `report delivery` TOTAL and `report latency` ALL from the CLI's CSV, seq gaps alone keep 100 %, nulls, contract fields, period, PUBACK 0x87/0x00, timeout). Write `ingestor/tests/test_kpi.py`, covering:
   - for a seeded in-memory repository, payload numbers equal `report delivery` TOTAL (reporting rate, cycles) and `report latency` ALL for the same window (SC-002); a window with seq gaps but every LOCATION cycle present gives 100 % (gaps are not losses);
   - an empty window gives nulls;
   - the payload validates against the field table in [contracts/kpi-topic.md](contracts/kpi-topic.md);
   - a PUBACK with reason code 0x87 leaves the heartbeat file untouched and logs an error; reason code 0 touches it (I2).
-- [ ] T048 [US1] Add the service `data-kpi` to `docker/docker-compose.yml`:
+- [X] T048 [US1] **Done 2026-11-26**: `data-kpi` with profile `kpi`, healthcheck heartbeat < 150 s; password step in `docker/README.md`, service in `ingestor/README.md`. Not started on the stack: the local broker has no `datapublisher` user yet (Ron's password). Add the service `data-kpi` to `docker/docker-compose.yml`:
   - same image as `data-ingestor`, command `python -m ingestor.kpi`;
   - `MQTT_USER=datapublisher`, `MQTT_PASS=${MQTT_DATAPUBLISHER_PASSWORD}`;
   - Compose profile `kpi`, so `docker compose up` on the default ACL does not start it; it runs only with `--profile kpi` (on `acl.proposed` until T073);
   - healthcheck on a heartbeat file that `ingestor/kpi.py` touches **only after the broker acknowledged a publish**: connect with MQTT v5 and treat a PUBACK reason code ≥ 0x80 (Mosquitto answers 0x87 "not authorized" for an ACL denial) as a failed publish, logged as an error, file not touched (I2).
   Document the `datapublisher` password step in `docker/README.md` and `ingestor/README.md`.
-- [ ] T049 [US1] ⛔ contract: add the `datapublisher` user and `homeassistant` read on `solaris/data/#` (contracts/kpi-topic.md, ACL lines) to `docker/mosquitto/config/acl.proposed` now. Copy them into `docker/mosquitto/config/acl` only after T039 is merged.
+- [X] T049 [US1] **Done 2026-11-26**. ⛔ contract: add the `datapublisher` user and `homeassistant` read on `solaris/data/#` (contracts/kpi-topic.md, ACL lines) to `docker/mosquitto/config/acl.proposed` now. Copy them into `docker/mosquitto/config/acl` only after T039 is merged.
 - [ ] T050 [US1] ⛔ contract: in `ha/packages/solaris.yaml`, add MQTT sensors on the KPI topic for each numeric field of `data-model.md §6 NetworkKPISnapshot`, with `expire_after: 120` (US1-AS3) and history, and a "KPI updated" timestamp sensor. Entity ids `sensor.solaris_kpi_<field>` (`data-model.md §6`; the Field Console, T078, reads them).
 - [ ] T051 [US1] Add `sensor.solaris_nodes_reporting` (attribute `known`) and `binary_sensor.solaris_network_problem` to `ha/packages/solaris.yaml`, per `data-model.md §6`. Health uses `solaris_health_min_delivery_pct` and `solaris_health_max_p95_s` (`data-model.md §2 Settings`) and any active `an_link_down` condition; it is unavailable when the KPI sensors are (FR-008, FR-010).
 - [ ] T052 [US1] Fill the Overview view in `ha/dashboards/source.yaml`:

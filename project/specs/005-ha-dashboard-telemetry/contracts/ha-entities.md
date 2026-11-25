@@ -13,7 +13,7 @@ operators and tests. Field-level detail: [data-model.md](../data-model.md).
 | `sensor.solaris_<id>_<reading_key>` | per device and reading | discovery after FR-030 |
 | `sensor.solaris_<id>_state`, `…_queue_len`, `…_duty_915`, `…_duty_433`, `binary_sensor.solaris_<id>_lte` | AN / relay | discovery after FR-032 |
 | `event.solaris_<id>_node_alert` | per device | discovery after FR-031 |
-| `sensor.solaris_network_delivery_ratio`, `…_latency_p50`, `…_latency_p95`, `…_store_forward`, `…_kpi_updated` | global | MQTT sensors on the KPI topic, `expire_after` 120 s |
+| `sensor.solaris_kpi_<field>` for each numeric field of data-model §6 (`…_reporting_rate_pct`, `…_cycles_received`, `…_cycles_expected`, `…_seq_gap_skipped`, `…_latency_p50_s`, `…_latency_p95_s`, `…_latency_samples`, `…_store_forward_count`), `sensor.solaris_kpi_updated` | global | MQTT sensors on the KPI topic, `expire_after` 120 s; the reporting rate at HQ, not a PDR from seq gaps (contract #29) |
 | `sensor.solaris_nodes_reporting` (attr `known`) | global | template (FR-008) |
 | `binary_sensor.solaris_network_problem` | global | template (FR-010) |
 
