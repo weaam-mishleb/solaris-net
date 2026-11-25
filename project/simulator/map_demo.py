@@ -1,14 +1,25 @@
-"""Put simulated nodes on the Home Assistant map (and optionally walk one around).
+"""Put simulated nodes and BLE tags on the Home Assistant map (and optionally walk one around).
 
 Each node gets a contract `location` message (plus `battery` and `heartbeat`, so its HA device
 page is complete). HA turns every location into a pin: sidebar -> Map, entity
 `device_tracker.solaris_<id>_location`. The data service stores the same points in
 `telemetry_records` (lat/lon columns).
 
+With --tags, it also plays the Gateway for the field test (spec 004, contract section 3.5): each
+node "hears" some tags and reports them in one TAG_REPORT-like frame, published as one
+`solaris/tags/<tag_id>/location` message per tag, all with that frame's seq_num. HA draws each tag
+as a circle (`device_tracker.tag_<tag_id>`); the data service stores every message in
+`tag_sightings` (`python -m ingestor.report tags`). --walk-tag moves one tag from map-01 to map-02;
+its `heard_by` switches at the midpoint. Like the real Gateway, it publishes a tag only with a newer
+timestamp than the last one it published for that tag. Tag topics need the tags contract (or the
+dev ACL `acl.proposed` before it is merged).
+
 Examples (from project/, stack up):
     .venv/Scripts/python simulator/map_demo.py                  # 6 nodes around Ariel
     .venv/Scripts/python simulator/map_demo.py --nodes 10 --spread 800
     .venv/Scripts/python simulator/map_demo.py --walk 60        # then move map-01 for 60 steps
+    .venv/Scripts/python simulator/map_demo.py --nodes 3 --tags 20           # field test: 3 nodes, 20 tags
+    .venv/Scripts/python simulator/map_demo.py --nodes 3 --tags 20 --walk-tag 20
     .venv/Scripts/python simulator/map_demo.py --clear          # remove the pins' retained topics
 
 Every message passes the shared contract validator first (constitution II). Credentials:
@@ -24,18 +35,20 @@ import os
 import random
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import paho.mqtt.client as mqtt
 
 PROJECT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT / "contracts"))
-from validate_examples import TOPIC_TEMPLATE, load_schema, validate_message  # noqa: E402
+from validate_examples import TAG_TOPIC_TEMPLATE, TOPIC_TEMPLATE, load_schema, validate_message  # noqa: E402
 
 DEFAULT_LAT, DEFAULT_LON = 32.1054, 35.1742   # Ariel (same point as test_phase_b_dummy.py)
 METERS_PER_DEG_LAT = 111_320.0
 TYPES = ("location", "battery", "heartbeat")
+TAG_BASE = 0xA1B20000       # simulated tag ids: a1b20001, a1b20002, ... (8 hex digits)
+WALKER_TAG = "a1b2ffff"     # the tag that walks with --walk-tag
 
 
 def credentials() -> tuple[str, str]:
@@ -52,9 +65,21 @@ def credentials() -> tuple[str, str]:
     return user, password
 
 
-def now_iso() -> str:
-    t = datetime.now(timezone.utc)
+def iso(t: datetime) -> str:
     return t.strftime("%Y-%m-%dT%H:%M:%S.") + f"{t.microsecond // 1000:03d}Z"
+
+
+def now_iso() -> str:
+    return iso(datetime.now(timezone.utc))
+
+
+def accuracy_from_rssi(rssi: int) -> int:
+    """Rough BLE range for the map circle: about 5 m at -55 dBm, up to 60 m when weak."""
+    return int(min(60, max(5, 5 * 10 ** ((-55 - rssi) / 25))))
+
+
+def tag_ids(n: int) -> list[str]:
+    return [f"{TAG_BASE + i:08x}" for i in range(1, n + 1)]
 
 
 def offset(lat: float, lon: float, north_m: float, east_m: float) -> tuple[float, float]:
@@ -77,17 +102,36 @@ def layout(n: int, lat: float, lon: float, spread_m: float, rng: random.Random) 
 class Publisher:
     def __init__(self, client: mqtt.Client):
         self.client, self.schema, self.seq = client, load_schema(), {}
+        self.tag_last: dict[str, datetime] = {}
 
     def send(self, device: str, msg_type: str, **fields) -> None:
         seq = self.seq.get(device, 0)
         payload = {"device_id": device, "type": msg_type, "timestamp": now_iso(), "seq_num": seq, **fields}
-        topic = TOPIC_TEMPLATE.format(device_id=device, type=msg_type)
+        self._publish(TOPIC_TEMPLATE.format(device_id=device, type=msg_type), payload)
+        self.seq[device] = seq + 1
+
+    def send_tag_frame(self, node: str, node_pos: tuple[float, float], tags: list[tuple[str, int, int]]) -> None:
+        """One TAG_REPORT frame of ``node``: per tag (tag_id, rssi, age_s) one message, one shared seq_num."""
+        seq = self.seq.get(node, 0)
+        now = datetime.now(timezone.utc)
+        for tag_id, rssi, age_s in tags:
+            heard = now - timedelta(seconds=age_s)
+            if heard <= self.tag_last.get(tag_id, datetime.min.replace(tzinfo=timezone.utc)):
+                continue  # publisher rule (contract section 3.5): only a newer sighting
+            self.tag_last[tag_id] = heard
+            payload = {"tag_id": tag_id, "type": "location", "timestamp": iso(heard),
+                       "lat": node_pos[0], "lon": node_pos[1], "accuracy_m": accuracy_from_rssi(rssi),
+                       "heard_by": node, "rssi": rssi, "via": [f"tag:{tag_id}", node, "gateway"],
+                       "hops": 1, "seq_num": seq, "gw_received_at": iso(now)}
+            self._publish(TAG_TOPIC_TEMPLATE.format(tag_id=tag_id, type="location"), payload)
+        self.seq[node] = seq + 1
+
+    def _publish(self, topic: str, payload: dict) -> None:
         errors = validate_message(topic, payload, True, self.schema)
         if errors:  # a mock must never send what the contract forbids
-            sys.exit(f"refusing to publish invalid message for {device}: {errors}")
+            sys.exit(f"refusing to publish invalid message on {topic}: {errors}")
         info = self.client.publish(topic, json.dumps(payload, separators=(",", ":")), qos=1, retain=True)
         info.wait_for_publish(timeout=10)
-        self.seq[device] = seq + 1
 
 
 def connect(host: str, port: int) -> mqtt.Client:
@@ -112,12 +156,20 @@ def main() -> int:
                     help="afterwards, move map-01 around the ring for this many steps")
     ap.add_argument("--interval", type=float, default=2, help="seconds between walk steps (default 2)")
     ap.add_argument("--seed", type=int, default=1, help="layout seed (same seed = same map)")
-    ap.add_argument("--clear", action="store_true", help="clear the nodes' retained topics instead")
+    ap.add_argument("--tags", type=int, default=0, metavar="N",
+                    help="also report N BLE tags, spread over the nodes (field test, contract section 3.5)")
+    ap.add_argument("--walk-tag", type=int, default=0, metavar="STEPS",
+                    help="afterwards, walk one tag from map-01 to map-02 in this many steps (needs --nodes >= 2)")
+    ap.add_argument("--clear", action="store_true", help="clear the nodes' (and --tags') retained topics instead")
     ap.add_argument("--host", default=os.getenv("SOLARIS_MQTT_HOST", "localhost"))
     ap.add_argument("--port", type=int, default=int(os.getenv("SOLARIS_MQTT_PORT", "1883")))
     args = ap.parse_args()
     if not 1 <= args.nodes <= 99:
         ap.error("--nodes must be 1..99")
+    if not 0 <= args.tags <= 500:
+        ap.error("--tags must be 0..500")
+    if args.walk_tag and args.nodes < 2:
+        ap.error("--walk-tag needs --nodes >= 2")
 
     devices = [f"map-{i:02d}" for i in range(1, args.nodes + 1)]
     client = connect(args.host, args.port)
@@ -127,6 +179,11 @@ def main() -> int:
                 for t in TYPES:  # an empty retained publish clears the topic
                     client.publish(TOPIC_TEMPLATE.format(device_id=d, type=t), b"", qos=1, retain=True) \
                           .wait_for_publish(timeout=10)
+            for tag in tag_ids(args.tags) + ([WALKER_TAG] if args.walk_tag else []):
+                client.publish(TAG_TOPIC_TEMPLATE.format(tag_id=tag, type="location"), b"", qos=1, retain=True) \
+                      .wait_for_publish(timeout=10)
+            if args.tags or args.walk_tag:
+                print("cleared tag topics. To delete their HA devices, run script.solaris_remove_tag per tag id.")
             print(f"cleared retained topics of {devices[0]}..{devices[-1]}. To delete the HA devices, run "
                   "script.solaris_remove_node for each id (Developer tools -> Actions).")
             return 0
@@ -142,6 +199,26 @@ def main() -> int:
             pub.send(d, "location", lat=lat, lon=lon)
             print(f"{d:8} {lat:>10} {lon:>10}  {pct:>3} %")
         print("\nOpen http://localhost:8123 -> Map (sidebar). Pins are named 'Solaris map-NN Location'.")
+
+        if args.tags:
+            frames: dict[str, list[tuple[str, int, int]]] = {d: [] for d in devices}
+            for i, tag in enumerate(tag_ids(args.tags)):  # round-robin: each node hears some tags
+                frames[devices[i % len(devices)]].append((tag, rng.randint(-95, -50), rng.randint(0, 20)))
+            for d, pos in zip(devices, points):
+                if frames[d]:
+                    pub.send_tag_frame(d, pos, frames[d])
+            print(f"{args.tags} tags reported ({', '.join(f'{d}: {len(frames[d])}' for d in devices)}). "
+                  "Tag circles are named 'Tag <id>'.")
+
+        if args.walk_tag:
+            print(f"\nwalking tag {WALKER_TAG} from map-01 to map-02 in {args.walk_tag} steps ...")
+            for step in range(args.walk_tag + 1):
+                node = devices[0] if step <= args.walk_tag // 2 else devices[1]
+                rssi = -55 - int(30 * min(step, args.walk_tag - step) / max(1, args.walk_tag // 2))
+                pub.send_tag_frame(node, points[devices.index(node)], [(WALKER_TAG, rssi, 0)])
+                print(f"  step {step:3}: heard by {node} at {rssi} dBm", end="\r")
+                time.sleep(args.interval)
+            print()
 
         if args.walk:
             print(f"\nwalking map-01 for {args.walk} steps (Ctrl-C to stop) ...")

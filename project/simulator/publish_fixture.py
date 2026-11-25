@@ -13,6 +13,8 @@ Examples (from project/):
     python simulator/publish_fixture.py --now --device-id node-02 battery__nominal
     python simulator/publish_fixture.py --now --all
     python simulator/publish_fixture.py --loop --nodes 10 --interval 1 --count 50 --drop-rate 0.1 --seed 7
+    python simulator/publish_fixture.py --now --kinds sm-91,cow-91,zz-91 battery__nominal location__nominal
+    python simulator/publish_fixture.py --loop --kinds sm-1,wx-1,cow-1,atv-1 --interval 2 --count 20
 
 Credentials: --user/--password, or env SOLARIS_MQTT_USER / SOLARIS_MQTT_PASSWORD
 (the `publisher` user created per docker/README.md). Host/port: --host/--port or
@@ -26,6 +28,7 @@ import copy
 import json
 import os
 import random
+import re
 import sys
 import threading
 import time
@@ -54,6 +57,16 @@ def utc_now_iso() -> str:
     """Current UTC time in the contract's timestamp format (millisecond precision, 'Z')."""
     now = datetime.now(timezone.utc)
     return now.strftime("%Y-%m-%dT%H:%M:%S.") + f"{now.microsecond // 1000:03d}Z"
+
+
+def device_ids(text: str) -> list[str]:
+    """--kinds value: comma-separated device ids, each valid per the contract (section 2)."""
+    ids = [t.strip() for t in text.split(",") if t.strip()]
+    pattern = load_schema()["$defs"]["base"]["properties"]["device_id"]["pattern"]
+    bad = [d for d in ids if not re.match(pattern, d)]
+    if not ids or bad:
+        raise argparse.ArgumentTypeError(f"not valid device ids: {bad or text!r}")
+    return ids
 
 
 def load_fixture(name: str) -> dict:
@@ -158,7 +171,8 @@ def run_loop(args, schema: dict) -> int:
     if args.nodes < 1 or args.interval < 0 or (args.count is not None and args.count < 1):
         raise SystemExit("--nodes and --count must be >= 1, --interval >= 0")
     rng = random.Random(args.seed)
-    nodes = [SimNode(f"sim-{i:02d}", 32.7767 + i * 0.001, 35.0231 + i * 0.001) for i in range(1, args.nodes + 1)]
+    ids = args.kinds or [f"sim-{i:02d}" for i in range(1, args.nodes + 1)]
+    nodes = [SimNode(d, 32.7767 + i * 0.001, 35.0231 + i * 0.001) for i, d in enumerate(ids, start=1)]
     client = connect(args)
     tick = 0
     try:
@@ -205,6 +219,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--list", action="store_true", help="list available fixtures and exit")
     ap.add_argument("--device-id", help="publish as this device_id (rewrites topic and payload)")
     ap.add_argument("--now", action="store_true", help="set timestamp to the current UTC time")
+    ap.add_argument("--kinds", type=device_ids, default=None, metavar="ID,ID,...",
+                    help="explicit device ids, e.g. sm-1,cow-1 (the prefix is the HA device kind, specs/005 "
+                         "FR-013): fixtures are published once per id; with --loop they replace sim-NN")
     ap.add_argument("--host", default=os.getenv("SOLARIS_MQTT_HOST", "localhost"))
     ap.add_argument("--port", type=int, default=int(os.getenv("SOLARIS_MQTT_PORT", "1883")))
     ap.add_argument("--user", default=os.getenv("SOLARIS_MQTT_USER"))
@@ -230,6 +247,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{p.stem:28} {desc}")
         return 0
 
+    if args.kinds and args.device_id:
+        ap.error("use --kinds or --device-id, not both")
     names = [p.stem for p in sorted(VALID_DIR.glob("*.json"))] if args.all else args.fixtures
     if not names:
         ap.error("give fixture names or --all (see --list)")
@@ -238,12 +257,13 @@ def main(argv: list[str] | None = None) -> int:
 
     schema = load_schema()
     messages = []
-    for name in names:
-        topic, payload, retain = prepare(load_fixture(name), args.device_id, args.now)
-        errors = validate_message(topic, payload, retain, schema)
-        if errors:  # a mock must never send what the contract forbids
-            raise SystemExit(f"{name}: refusing to publish invalid message: {errors}")
-        messages.append((name, topic, payload, retain))
+    for device in args.kinds or [args.device_id]:
+        for name in names:
+            topic, payload, retain = prepare(load_fixture(name), device, args.now)
+            errors = validate_message(topic, payload, retain, schema)
+            if errors:  # a mock must never send what the contract forbids
+                raise SystemExit(f"{name}: refusing to publish invalid message: {errors}")
+            messages.append((name, topic, payload, retain))
 
     client = connect(args)
     try:

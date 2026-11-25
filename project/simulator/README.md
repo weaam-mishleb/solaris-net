@@ -36,10 +36,61 @@ python simulator/publish_fixture.py --now --all
 |---|---|
 | `--now` | Replace `timestamp` with the current UTC time |
 | `--device-id X` | Publish as node `X` (rewrites the topic and `device_id`) |
+| `--kinds A,B,…` | Publish the fixtures once per device id. The id prefix is the HA device kind (`sm-`, `wx-`, `cow-`, `atv-`, …, specs/005); an id without a known prefix is "kind unknown". With `--loop` the ids replace `sim-NN` |
 | `--host`, `--port` | Broker address (default `localhost:1883`, or `SOLARIS_MQTT_HOST/PORT`) |
 
 Every message is validated against the contract before it is sent. The tool refuses to
 publish anything the contract forbids.
+
+## Map demo with tags (field test, `map_demo.py`)
+
+```bash
+python simulator/map_demo.py --nodes 3 --tags 20                  # 3 node pins + 20 tag circles
+python simulator/map_demo.py --nodes 3 --tags 20 --walk-tag 20    # + one tag walking map-01 -> map-02
+python simulator/map_demo.py --nodes 3 --tags 20 --walk-tag 20 --clear
+```
+
+Plays the Gateway for spec 004: each node reports the tags it "hears" in one frame, published as
+one `solaris/tags/<tag_id>/location` message per tag with that frame's `seq_num`, and only when the
+tag's timestamp is newer than the last one published (contract §3.5). Tag ids `a1b20001`…, the
+walker `a1b2ffff`. Every message passes the contract validator first. Before the tags contract PR
+is merged, the broker needs `MOSQUITTO_ACL=acl.proposed` (`docker/README.md`).
+
+## Site map for the Field Console (`fetch_osm_area.py`)
+
+```bash
+python simulator/fetch_osm_area.py --lat 31.27524 --lon 34.52484 --radius-km 3     --gateway 31.27510,34.52470 --name "Test site" --out ha/www/solaris/area.json
+python simulator/fetch_osm_area.py --from-html docs/design/mesh-field-console.html --out ha/www/solaris/area.json
+# offline: cut a smaller site out of an existing site file
+python simulator/fetch_osm_area.py --from-area ha/www/solaris/area.json --lat 31.20462 --lon 34.48853 --radius-km 2 --gateway 31.20462,34.48853 --out ha/www/solaris/console/areas/field-test-demo.json
+```
+
+A standard-library port of the design simulator's "Load area" (same OpenStreetMap Overpass queries,
+land-use classes and simplification), writing the site file the Field Console draws as its
+"Fields" base map (specs/005 data-model §11). Run it once with internet before the test; the
+console itself never goes online. `--from-html` takes the area embedded in the simulator (no
+internet). To watch the console move, run `map_demo.py` at the site centre, e.g.
+`--lat 31.275241 --lon 34.524839 --nodes 3 --tags 20 --walk-tag 30`.
+
+## Tidy Home Assistant after tests (`ha_tidy.py`)
+
+Tests leave nodes, tags and dashboards in HA. `ha_tidy.py` removes them the supported way and sets
+the operator view, so a used dev stack looks like a fresh clone. Dry run first:
+
+```bash
+python simulator/ha_tidy.py                      # shows what would change
+python simulator/ha_tidy.py --apply              # demo-* and map-01..06 nodes, the tags they heard,
+                                                 # dashboard "dashboard-test", orphaned solaris_* entries
+python simulator/ha_tidy.py --apply --nodes '*'  # every Solaris node (before the field test)
+```
+
+Per node it clears the retained data topics `solaris/nodes/<id>/{battery,heartbeat,location}` (as
+the publisher) and runs `script.solaris_remove_node`; per tag `solaris/tags/<id>/location` and
+`script.solaris_remove_tag`. It sets Field Console as the default page for every user and, for the
+user whose token it uses, a sidebar of Field Console, Solaris (English), Solaris (עברית), Map,
+Activity and Settings; HA's own panels are hidden, not deleted. HA keeps the sidebar per user:
+other users use Profile > Edit sidebar, or run the script with their own token (`HA_TOKEN`).
+Stored history in Postgres is not touched. Needs `docker/.ha-token` and `docker/.mqtt-credentials`.
 
 ## Continuous mode (`--loop`)
 
