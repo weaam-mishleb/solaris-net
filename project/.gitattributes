@@ -1,2 +1,6 @@
 # Shell scripts run inside Linux containers: keep LF on every OS.
 ingestor/entrypoint.sh text eol=lf
+
+# Checked byte-for-byte by sha256 (ha/tests/test_console.py) and served as is: never convert line endings.
+docs/design/mesh-field-console.html -text
+ha/www/solaris/vendor/** -text
