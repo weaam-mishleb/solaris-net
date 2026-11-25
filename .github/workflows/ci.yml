@@ -95,6 +95,10 @@ jobs:
       - name: Frame budget (bytes, airtime and uplink cost per day)
         run: python tools/tests/test_frame_budget.py
 
+      # Radio, flood, tags and frames of the mesh simulation (SCRUM-29).
+      - name: Mesh simulation
+        run: python tools/tests/test_mesh_sim.py
+
       - name: MQTT v0.1 contract examples
         run: python contracts/validate_examples.py
 

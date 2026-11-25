@@ -1,0 +1,21 @@
+{
+  "description": "Field test as planned in spec 004 (one Gateway, 3 sensor nodes, 50 tags placed near the nodes, now and then one walks to another node), plus one relay that only matters for the far node. Positions in metres from the origin. Radio parameters are first guesses: calibrate path_loss_exponent and shadowing_db from the field test's range results (SCRUM-26).",
+  "origin": {"lat": 32.1054, "lon": 35.1742},
+  "start_unix": 1795600000,
+  "duration_s": 3600,
+  "interval_s": 60,
+  "battery_every": 4,
+  "max_tags_per_frame": 22,
+  "seed": 7,
+  "radio": {"freq_mhz": 433.875, "bw_khz": 62.5, "sf": 8, "tx_dbm": 10, "path_loss_exponent": 3.6,
+            "shadowing_db": 7, "ttl_hops": 6},
+  "ble": {"rssi_at_1m": -59, "path_loss_exponent": 2.0, "shadowing_db": 4, "min_rssi": -95, "scan_s": 5},
+  "sites": [
+    {"name": "gateway", "x": 0, "y": 0, "kind": "gateway"},
+    {"name": "node-1", "x": 150, "y": 40, "kind": "node"},
+    {"name": "node-2", "x": -320, "y": 210, "kind": "node"},
+    {"name": "node-3", "x": 900, "y": -350, "kind": "node"},
+    {"name": "relay-1", "x": 520, "y": -180, "kind": "relay"}
+  ],
+  "tags": {"count": 50, "near_m": 40, "speed_mps": 1.0, "moves_per_hour": 0.3, "first_id": "7a900000"}
+}
