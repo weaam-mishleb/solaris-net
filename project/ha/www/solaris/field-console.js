@@ -30,14 +30,16 @@ const DEFAULTS = { source: null, profile: null, areas: 'areas/index.json', area:
 const AREA_RECHECK_M = 500;    // look for another area file when the devices' centre moved this far
 const WORLD = [[20, 0], 2];    // nothing known at all: the whole map
 // Optional online layers (FR-058): used when the operator picks them, or as the fallback when no
-// area file covers the devices, and only while the tiles load. "Map" is CARTO's basemap, the one
-// HA's own map card uses (OpenStreetMap's tile servers are not for apps and block requests without
-// a Referer), light or dark with the theme. Every tile request sends the page's origin as Referer.
+// area file covers the devices, and only while the tiles load. Both from Esri's public tile
+// services (no key): "Map" = World Street Map, "Satellite" = World Imagery. Not CARTO (an API key
+// since 2026) nor OpenStreetMap's own tile servers (they block apps). Every tile request sends the
+// page's origin as Referer.
 const TILE_OPTS = { referrerPolicy: 'strict-origin-when-cross-origin' };
+const ESRI = 'https://server.arcgisonline.com/ArcGIS/rest/services/';
 const TILES = {
-  osm: { url: { light: 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', dark: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png' },
-    opts: { subdomains: 'abcd', maxZoom: 20, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors © <a href="https://carto.com/attributions">CARTO</a>' } },
-  sat: { url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', opts: { maxZoom: 18, attribution: 'Imagery © Esri, Maxar, Earthstar Geographics, and the GIS User Community' } },
+  map: { url: `${ESRI}World_Street_Map/MapServer/tile/{z}/{y}/{x}`,
+    opts: { maxZoom: 19, attribution: 'Tiles © Esri — Sources: Esri, HERE, Garmin, USGS, Intermap, INCREMENT P, NRCan, Esri Japan, METI, Esri China (Hong Kong), Esri Korea, Esri (Thailand), NGCC, © OpenStreetMap contributors, and the GIS User Community' } },
+  sat: { url: `${ESRI}World_Imagery/MapServer/tile/{z}/{y}/{x}`, opts: { maxZoom: 18, attribution: 'Imagery © Esri, Maxar, Earthstar Geographics, and the GIS User Community' } },
 };
 const reduceMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -333,8 +335,6 @@ class SolarisFieldConsole extends HTMLElement {
     const c = this.config(), h = this._hass;
     const dark = c.theme ? c.theme === 'dark' : h && h.themes ? !!h.themes.darkMode : matchMedia('(prefers-color-scheme: dark)').matches;
     this.setAttribute('data-theme', dark ? 'dark' : 'light');
-    // the Map layer follows the theme (CARTO light_all / dark_all)
-    if (this._tile && this.S.base === 'osm' && this._tileTheme !== (dark ? 'dark' : 'light')) this._setBase('osm', this._autoBase);
     const raw = c.lang || (h && ((h.locale && h.locale.language) || h.language)) || navigator.language || 'en';
     const lang = String(raw).toLowerCase().startsWith('he') ? 'he' : 'en';
     if (lang !== this.lang) { this.lang = lang; this.setAttribute('dir', lang === 'he' ? 'rtl' : 'ltr'); if (this._ready) this._applyStatic(); }
@@ -469,7 +469,7 @@ class SolarisFieldConsole extends HTMLElement {
     <section class="panel">
       <header><h2 id="h-map"></h2>
         <div class="controls"><button type="button" id="fit" aria-pressed="true"></button>
-        <div class="seg" role="group" id="bases">${['fields', 'osm', 'sat'].map(b => `<button type="button" data-base="${b}" aria-pressed="${b === 'fields'}"></button>`).join('')}</div></div>
+        <div class="seg" role="group" id="bases">${['fields', 'map', 'sat'].map(b => `<button type="button" data-base="${b}" aria-pressed="${b === 'fields'}"></button>`).join('')}</div></div>
       </header>
       <div class="map-note" id="map-note" hidden></div>
       <div class="map-note" id="fit-note" hidden></div>
@@ -496,7 +496,7 @@ class SolarisFieldConsole extends HTMLElement {
       this.$('menu').appendChild(this._menu);
     }
     this.$('bases').addEventListener('click', e => { const b = e.target.closest('[data-base]'); if (b) { this._userBase = true; this._setBase(b.dataset.base); } });
-    if (this._offline()) this.shadowRoot.querySelectorAll('[data-base="osm"], [data-base="sat"]').forEach(b => { b.hidden = true; });
+    if (this._offline()) this.shadowRoot.querySelectorAll('[data-base="map"], [data-base="sat"]').forEach(b => { b.hidden = true; });
     this.$('fit').addEventListener('click', () => { this._setAuto(true); if (this._m) this._frame(this._m, true); });
     this.$('filters').addEventListener('click', e => {
       const b = e.target.closest('[data-filter]'); if (!b) return;
@@ -658,7 +658,7 @@ class SolarisFieldConsole extends HTMLElement {
   // online_fallback off (field-test profile): no tile is ever requested, the online bases are hidden
   _offline() { return this.cfg.online_fallback === false || String(this.cfg.online_fallback) === 'false'; }
   async _autoFallback() {
-    for (const name of ['osm', 'sat']) {
+    for (const name of ['map', 'sat']) {
       const ok = await this._probe(name);
       if (this.AREA || this.S.base !== 'fields' || this._userBase) return;   // an area matched, or the operator chose
       if (ok) { this._setBase(name, true); return; }
@@ -734,13 +734,13 @@ class SolarisFieldConsole extends HTMLElement {
     this._markers = {}; this._tagLayers = {}; this._links = {}; this._cov = {}; this._up = {}; this._pkts = [];
   }
 
-  // A tile server can answer 200 with a placeholder for every tile (CARTO without an API key:
-  // "API KEY REQUIRED"). Two different world tiles with the same bytes mean the layer is unusable.
+  // A tile server can answer 200 with a placeholder for every tile (as CARTO does without an API
+  // key: "API KEY REQUIRED"). Two different world tiles with the same bytes mean the layer is unusable.
   // Checked once, when the layer is first wanted (never with online_fallback off and Fields shown).
   async _probe(name) {
     this._usable = this._usable || {};
     if (name in this._usable) return this._usable[name];
-    const def = TILES[name], tpl = (typeof def.url === 'string' ? def.url : def.url.light).replace('{s}', 'a').replace('{r}', '');
+    const tpl = TILES[name].url;
     const get = (z, x, y) => fetch(tpl.replace('{z}', z).replace('{x}', x).replace('{y}', y), { referrerPolicy: TILE_OPTS.referrerPolicy })
       .then(r => (r.ok ? r.arrayBuffer() : null));
     let ok = false;
@@ -782,9 +782,7 @@ class SolarisFieldConsole extends HTMLElement {
     if (name === 'fields') { this.$('map-note').hidden = true; this._areaNote(); return; }
     const def = TILES[name];
     let ok = 0, err = 0;
-    this._tileTheme = this.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
-    const url = typeof def.url === 'string' ? def.url : def.url[this._tileTheme];
-    this._tile = L.tileLayer(url, { ...TILE_OPTS, ...def.opts });
+    this._tile = L.tileLayer(def.url, { ...TILE_OPTS, ...def.opts });
     this._tile.on('tileload', () => { ok++; this._tileOk = true; this.$('map-note').hidden = true; });
     this._tile.on('tileerror', e => {
       if (e.tile) e.tile.style.visibility = 'hidden';   // never a wall of error tiles

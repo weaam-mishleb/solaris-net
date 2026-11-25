@@ -2,7 +2,7 @@
  "en": {
   "console.ago": "{t} ago",
   "console.base.fields": "Fields",
-  "console.base.osm": "Map",
+  "console.base.map": "Map",
   "console.base.sat": "Satellite",
   "console.col.battery": "Battery",
   "console.col.delivered": "Delivered",
@@ -212,7 +212,7 @@
  "he": {
   "console.ago": "לפני {t}",
   "console.base.fields": "שדות",
-  "console.base.osm": "מפה",
+  "console.base.map": "מפה",
   "console.base.sat": "לוויין",
   "console.col.battery": "סוללה",
   "console.col.delivered": "נמסרו",

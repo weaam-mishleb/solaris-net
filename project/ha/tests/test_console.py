@@ -31,7 +31,7 @@ AREAS = WWW / "areas"
 AREA_FILES = sorted(p for p in AREAS.glob("*.json") if p.name != "index.json")
 SCENARIOS = sorted((WWW / "console" / "scenarios").glob("*.json"))
 # Only the optional online layers may name an outside host (FR-058).
-ALLOWED_HOSTS = {"{s}.basemaps.cartocdn.com", "server.arcgisonline.com", "www.openstreetmap.org", "carto.com"}
+ALLOWED_HOSTS = {"server.arcgisonline.com", "www.openstreetmap.org"}
 
 spec = importlib.util.spec_from_file_location("fetch_osm_area", PROJECT / "simulator" / "fetch_osm_area.py")
 osm = importlib.util.module_from_spec(spec)
@@ -69,8 +69,8 @@ def test_modules_load_nothing_from_outside(module):
     hosts = set(re.findall(r"https?://([^/'\"`\s]+)", text))
     assert hosts <= ALLOWED_HOSTS, hosts - ALLOWED_HOSTS
     assert "fonts.googleapis" not in text and "cdnjs" not in text and "unpkg" not in text
-    # OpenStreetMap's tile servers block apps (403 without a Referer): the Map layer is CARTO's
-    assert "tile.openstreetmap.org" not in text
+    # OpenStreetMap's tile servers block apps (403 without a Referer); CARTO needs an API key
+    assert "tile.openstreetmap.org" not in text and "cartocdn" not in text
 
 
 def test_console_uses_vendored_files_that_exist():
@@ -143,7 +143,7 @@ def test_console_translations_complete():
 
     # keys built at run time: console.base.<b>, console.filter.<f>, console.col.<c>, console.legend.<k>, console.kpi.<id>
     dynamic = {f"console.{group}.{k}" for group, ks in {
-        "base": ("fields", "osm", "sat"), "filter": ("all", "fixed", "mobile", "infra", "tags", "attn"),
+        "base": ("fields", "map", "sat"), "filter": ("all", "fixed", "mobile", "infra", "tags", "attn"),
         "col": ("id", "type", "mobility", "status", "last", "route", "rssi", "battery", "tags", "queue", "delivered"),
         "legend": ("node", "mobile", "gateway", "tag", "link433", "usb", "an", "lte", "relay", "stale", "offline",
                    "hop915", "backbone433", "buffering", "isolated"),
@@ -251,11 +251,11 @@ def test_standalone_page_and_panel_config():
         assert f"'{key}'" in page
 
 
-def test_tile_layers_send_a_referrer_and_follow_the_theme():
+def test_tile_layers_are_esri_without_key_and_send_a_referrer():
     text = (WWW / "field-console.js").read_text(encoding="utf-8")
     assert "referrerPolicy: 'strict-origin-when-cross-origin'" in text
-    assert "basemaps.cartocdn.com/light_all/" in text and "basemaps.cartocdn.com/dark_all/" in text
-    assert "subdomains: 'abcd'" in text and "© <a href=\"https://carto.com/attributions\">CARTO</a>" in text
+    assert "World_Street_Map/MapServer/tile/{z}/{y}/{x}" in text and "World_Imagery/MapServer/tile/{z}/{y}/{x}" in text
+    assert "Tiles © Esri — Sources: Esri, HERE, Garmin" in text and "Imagery © Esri, Maxar" in text
 
 
 def test_profiles_dev_online_field_test_offline():
