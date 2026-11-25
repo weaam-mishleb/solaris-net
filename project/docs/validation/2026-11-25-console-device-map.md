@@ -71,6 +71,18 @@ for the Map layer, or keep it hidden.
 | Devices at Ariel | opens on Fields with the Ariel area; Map hides when picked (its check fails); Satellite loads |
 | `profile=field-test` | only the Fields button; 0 requests outside the host |
 
+### Follow-up 2026-11-26 (T105, `?v=10`): Map = Esri World Street Map
+
+Ron's decision: no CARTO. Map is now Esri's public World Street Map (no key; the same provider as
+Satellite). Checked first outside the browser: z0 and z1 tiles differ (real content), a z15 tile
+over Ariel shows streets. In HA, light and dark:
+
+| Case | Seen |
+|---|---|
+| No device | opens on **Map** (first working fallback) at HA's home, zoom 13, with the "no devices yet" hint; attribution "Tiles © Esri — Sources: Esri, HERE, Garmin, … © OpenStreetMap contributors, and the GIS User Community" |
+| Devices at Ariel | opens on Fields (area file); Map shows the streets under the devices (checked on screen, not kept); Satellite loads |
+| Requests outside the host | only `server.arcgisonline.com`, street and imagery tiles, all HTTP 200; 0 errors |
+
 Not reproduced here: the 100 km view (both 1366 and 1600 px wide opened at zoom 13); the likely
 cause, a first fit while the panel had no size being recorded as done, is fixed (retried).
 

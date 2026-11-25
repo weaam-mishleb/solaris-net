@@ -1,4 +1,4 @@
-# Status: Ron's layer (Data & Home Assistant), updated 2026-11-25 (005 committed locally, rebased)
+# Status: Ron's layer (Data & Home Assistant), updated 2026-11-26 (005 rebased on main, committed locally)
 
 Handoff note so a new session starts with the same context. Read this first, then the files it
 links. Paths are relative to `project/` unless they start with `../`.
@@ -7,47 +7,60 @@ links. Paths are relative to `project/` unless they start with `../`.
 
 | | |
 |---|---|
-| Git | `main` = `babd6d5` (PR #21 merged 2026-11-25, after #17, #18, #19, #25). Branch **`005-ha-dashboard-telemetry`**: 13 local commits on `babd6d5`, **not pushed**, no PR yet; the device-map work (T095–T102) is uncommitted |
+| Git | `origin/main` = `ab2e4da` (2026-11-26: #21, #23, #24, #27, #28, #29, #30, #31, #32 merged). Branch **`005-ha-dashboard-telemetry`**: rebased onto it 2026-11-26, 19 local commits on top, **not pushed**, no PR yet |
 | Constitution | v2.0.2 (`.specify/memory/constitution.md`): `ingestor/` is Ron's folder |
-| Spec Kit feature | **`specs/005-ha-dashboard-telemetry/`** (`.specify/feature.json` points at it). US0 (field test) first, deadline Thu 2026-11-26; US9 Field Console and the operator view done early (T074–T093) |
-| Field test (spec 004, Yair, PR #23) | Contracts merged Wed 25, layers done against mocks Thu 26, bench test Fri 27, field test Sat/Sun, results Mon 30 |
-| Contract change in review | **PR #24** (`contract/mqtt-v0.1-tags`, head `2a3b495` pushed 2026-11-25 with Yair's optional `timestamp_source`): §3.5 tag topic, schema, examples, validator, `ingestor/tests/test_models.py`. **Now conflicts with main in §7** (after #21): rebase or merge main, keeping Q2–Q5 then Q6 (Ron to ask). Body: `docs/pr/contract-tags-pr-body.md` (paste the "Review change" section) |
-| Merged | PR #21 (seq_num epoch rule, `gw_received_at`, AN clock) |
+| Spec Kit feature | **`specs/005-ha-dashboard-telemetry/`** (`.specify/feature.json` points at it). US0 (field test) done on the simulator; US9 Field Console, operator view and the device-driven map done (T074–T105) |
+| Field test (spec 004, Yair, PR #23 merged) | bench test Fri 27, field test Sat/Sun, results Mon 30 |
+| Contracts | #24 (tag topic §3.5) and #29 (§5.5/Q2: a `seq_num` gap is **not** a lost message; delivery from the Gateway USB log, `tools/kpi/link_report.py`) are in `main`. **Open for Ron**: the ingestor still counts seq gaps as missing messages; change proposed 2026-11-26, waiting for Ron's go (see below) |
 
-### Working copy
+### Rebase 2026-11-26 and backups
 
-PR #24's files (`contracts/*`, `contracts/examples/v0.1/*/tag_location__*.json`,
-`ingestor/tests/test_models.py`) are **uncommitted** on 005, merged over #21's text (§7 both rows):
-they belong to #24 and disappear once #24 is in `main`. Everything else is committed. Backups:
-`backup/wip-2026-11-25`, `backup/005-ha-dashboard-telemetry-2026-11-25` (and the 2026-11-24 ones).
-Local-only: `docs/pr/`; `docker/.env` has `MOSQUITTO_ACL=acl.proposed` until #24 is merged.
+- `git fetch --prune`, then `git rebase origin/main`: **no conflicts** (main changed no file that
+  005 changes; in Ron's folders it only added others' `docs/analysis/`, `docs/validation/` files and
+  #24's `ingestor/tests/test_models.py`).
+- PR #24's uncommitted working files were stashed first (`stash@{0}`, also branch
+  `backup/pr24-wip-2026-11-26`); `contracts/` now is main's (#24 + #29). The stash is kept, not dropped.
+- After the rebase 8 checksummed files (7 under `ha/www/solaris/vendor/`, and
+  `docs/design/mesh-field-console.html`) had CRLF line endings: written while replaying a commit
+  older than the byte-exact `.gitattributes` rules, and hidden by git's stat cache. Backed up to the
+  session scratchpad, deleted and checked out again; they match their blobs. **After any rebase,
+  run `pytest ha/tests`** (the checksum tests catch it).
+- Backup branches: `backup/005-ha-dashboard-telemetry-2026-11-26` (005 before this rebase),
+  `backup/pr24-wip-2026-11-26`, plus `backup/wip-2026-11-25`, `backup/005-ha-dashboard-telemetry-2026-11-25`
+  and the 2026-11-24 ones.
+- Tests after the rebase: `validate_examples.py` OK (13 valid, 16 invalid, 4 doc examples); ingestor
+  in the stack 170 passed (both back ends); dummy demo 32/32; `ha/tests` 57 passed; host suite 219
+  passed, 33 skipped.
+- Local-only: `docs/pr/`; `docker/.env` still has `MOSQUITTO_ACL=acl.proposed`: the default `acl`
+  needs the tag lines now that #24 is merged (T073).
 
-## Feature 005, User Story 0 (field test): done on the simulator, re-run after the rebase
+## Feature 005, User Story 0 (field test): done on the simulator
 
 - T001–T018 and T094 done; T019 (bench test record) waits for Fri 27: runbook and empty record in
   `docs/validation/2026-11-27-field-test-bench.md`.
-- F1–F8 pass, first `docs/validation/2026-11-24-field-test-us0-sim.md`, again on the rebased branch
-  `docs/validation/2026-11-25-field-test-us0-rerun.md` (41 sightings, PDR 1.0, invalid rejected).
+- F1–F8 pass (`docs/validation/2026-11-24-field-test-us0-sim.md`, re-run
+  `docs/validation/2026-11-25-field-test-us0-rerun.md`). Note: F6's "PDR 1.0" uses seq gaps, which
+  #29 says are not losses; it changes with the ingestor proposal.
 - Tag KPIs on the day: `python simulator/tag_kpis.py --truth truth.csv --latest latest.csv`.
 - HA is empty and tidy (`simulator/ha_tidy.py`): Field Console is the default page, operator sidebar.
-- Next: PR #24 rebased and merged; copy the 2 tag lines from `acl.proposed` into `acl` (T073);
-  make the area file for the real site (`simulator/tools/fetch_area.py --from-ha` or `--lat/--lon`,
-  with `--gateway`); open the 005 PR.
+- Next: copy the 2 tag lines from `acl.proposed` into `acl` (T073); before leaving, make the area
+  file for the real site (`simulator/tools/fetch_area.py`) and set
+  `SOLARIS_CONSOLE_PROFILE=field-test` in `docker/.env`; open the 005 PR when Ron says so.
 
-## Feature 005 US9: map driven by device locations (2026-11-25 afternoon, **uncommitted**)
+## Feature 005 US9: map driven by device locations (T095–T105, committed)
 
-- T095–T102 done (spec FR-066 to FR-069, SC-018; quickstart V29, V30): the console frames the
-  devices (`console/fit.js`: median centre, > 20 km outliers named, stale / no-fix left out,
-  auto-fit until the operator moves the map, *Fit to devices*); area files in
-  `ha/www/solaris/areas/` + `index.json` (moved from `area.json` and `console/areas/`), picked by
-  the devices' centre; `simulator/tools/fetch_area.py` (`--from-ha`, `--lat/--lon`, `--from-area`,
-  `--reindex`); the simulation runs around `center=gateway|home|lat,lon`. Panel `?v=8`.
-- T103 (review): Map layer on CARTO by theme (never `tile.openstreetmap.org`), Referer on every
-  tile request, placeholder probe (CARTO without a key serves "API KEY REQUIRED" for every tile,
-  so Map is hidden for now; **decision open**: key or another provider), Esri Satellite works;
-  profiles `dev` / `field-test` via `SOLARIS_CONSOLE_PROFILE` (set `field-test` before the field).
-- Record: `docs/validation/2026-11-25-console-device-map.md` (3 offline screenshots, 201 KB).
-  Tests: see the record. Not committed yet.
+- The console frames the devices (`console/fit.js`: median centre, > 20 km outliers named, stale and
+  0,0 left out, auto-fit until the operator moves the map, *Fit to devices*); area files in
+  `ha/www/solaris/areas/` + `index.json`, picked by the devices' centre;
+  `simulator/tools/fetch_area.py` (`--from-ha`, `--lat/--lon`, `--from-area`, `--reindex`); the
+  simulation runs around `center=gateway|home|lat,lon`.
+- Tile layers: Map = **Esri World Street Map**, Satellite = Esri World Imagery (public, no key;
+  never `tile.openstreetmap.org`, never CARTO, which needs an API key since August 2026). Referer
+  on every tile request; a layer serving placeholders is hidden after a two-tile check. No area
+  file: Map → Satellite → plain background. No device: HA home at zoom 13 with a hint.
+- Profiles `dev` (online fallback) / `field-test` (no tile ever) via `SOLARIS_CONSOLE_PROFILE`.
+  Panel `?v=10`.
+- Record: `docs/validation/2026-11-25-console-device-map.md` (V29–V31, follow-ups 2026-11-26).
 
 ## Feature 005 after US0: Setup, Foundational and US2 done (2026-11-24, uncommitted)
 

@@ -375,6 +375,8 @@ the devices' centre; the simulation runs around any centre (spec FR-066 to FR-06
 
 - [X] T104 [US9] **Done 2026-11-26** (Ron's report: Map hidden, plain background at 100 km): CARTO diagnosed as global, not local (keyless basemaps get an "API KEY REQUIRED" placeholder since late August 2026; same bytes and CARTO ETag on the host, through Avast's HTTPS scanning, with or without Referer or `@2x`). Fallback where no area matches: Map → Satellite → plain background, hiding only bases whose check failed (Esri passes here, so it opens on Satellite). No device: HA home at zoom 13 with a "no devices yet" hint (`console.no_devices_*`); a fit skipped while the map has no size is retried (the likely cause of the 100 km view). `online_fallback: false` hides Map and Satellite (no tile request at all). `?v=9`. Re-tested no devices / devices without an area file / Ariel, light and dark (validation record V31).
 
+- [X] T105 [US9] **Done 2026-11-26** (Ron's decision: no CARTO): Map layer = Esri World Street Map (`server.arcgisonline.com/.../World_Street_Map/MapServer/tile/{z}/{y}/{x}`, no key, max zoom 19, the service's own credits "Tiles © Esri — Sources: Esri, HERE, Garmin, … © OpenStreetMap contributors, and the GIS User Community"); layer id `osm` → `map` (`console.base.map`); the theme switch of the layer removed (one style); tests forbid `tile.openstreetmap.org` and `cartocdn`. `?v=10`. In HA, light and dark: no device → opens on Map at HA's home (zoom 13); Ariel → Fields, Map and Satellite load with their attribution; 0 errors.
+
 **Checkpoint**: V29–V31 pass; `pytest ha/tests` and `build.py --check` pass.
 
 ---
@@ -430,8 +432,8 @@ the devices' centre; the simulation runs around any centre (spec FR-066 to FR-06
   once T050 exists; until then they show "–".
 - **US9 generalized (T084–T090)**: after T078. T084 → T085; T086, T087, T088 in parallel with T085;
   T089 after T086–T088; T090 last. Built early with T074–T083 (Ron, 2026-11-24/25).
-- **US9 device map (T095–T104)**: after T090. T095, T096, T100 in parallel → T097 → T098, T099 →
-  T101 → T102 → T103 → T104.
+- **US9 device map (T095–T105)**: after T090. T095, T096, T100 in parallel → T097 → T098, T099 →
+  T101 → T102 → T103 → T104 → T105.
 - **Operator view (T091–T093)**: after T080 (the Field Console panel it makes the default page).
 - **Polish**: T069 to T072 after the stories in scope. T073 only after the contracts PR merges.
 

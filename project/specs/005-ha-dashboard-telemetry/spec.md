@@ -669,8 +669,8 @@ reviewers' agreement, constitution I; who exactly is settled in task T067 of fea
   and nothing is loaded from a CDN or Google Fonts at run time. The base map is the "Fields" vector
   layer from an area file in `ha/www/solaris/areas/` (FR-067), generated before the test for the
   test site with `simulator/tools/fetch_area.py`; online tiles are optional layers that fall back
-  to Fields: Map = CARTO basemaps by theme (never `tile.openstreetmap.org`, which blocks apps),
-  Satellite = Esri World Imagery; every tile request sends the page origin as Referer
+  to Fields: Map = Esri World Street Map, Satellite = Esri World Imagery (public, no key; never
+  `tile.openstreetmap.org`, which blocks apps, nor CARTO, which needs an API key since 2026); every tile request sends the page origin as Referer
   (`strict-origin-when-cross-origin`); a layer that answers with a placeholder for every tile
   (CARTO without an API key) is hidden after one check; after 4 errors with no tile the console
   shows Fields and a short note, never error tiles.
