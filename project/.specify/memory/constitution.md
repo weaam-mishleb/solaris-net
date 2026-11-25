@@ -115,10 +115,13 @@ together form the Data & Home Assistant layer.
 
 | Contract | Between | Reviewers | File |
 | :--- | :--- | :--- | :--- |
-| Binary message format | Edge ↔ Gateway (carried by Mesh) | Oshri, Weaam, Yair | `specs/001-sensor-mesh-network/contracts/binary-protocol.md` |
-| Mesh Comm API | Edge ↔ Mesh, Mesh ↔ Gateway | Oshri, Weaam, Yair | TODO(CONTRACT_FILES) |
-| MQTT topics & payload | Gateway ↔ Data & HA | Yair, Ron | `specs/001-sensor-mesh-network/contracts/mqtt-topics.md` |
-| Command channel | Data & HA → Gateway → Mesh → Edge | Oshri, Weaam, Yair, Ron | TODO(CONTRACT_FILES) |
+| Binary message format | Edge ↔ Gateway (carried by Mesh) | Oshri, Weaam, Yair (every listed reviewer approves) | `specs/001-sensor-mesh-network/contracts/binary-protocol.md` |
+| Mesh Comm API | Edge ↔ Mesh, Mesh ↔ Gateway | Oshri, Weaam, Yair (every listed reviewer approves) | TODO(CONTRACT_FILES) |
+| MQTT topics & payload | Edge / Mesh / Gateway ↔ Data & HA | Yair, Oshri, Weaam, Ron (every listed contract reviewer approves) | `contracts/mqtt-v0.1.md` |
+| Command channel | Data & HA → Gateway → Mesh → Edge | Oshri, Weaam, Yair, Ron (every listed reviewer approves) | TODO(CONTRACT_FILES) |
+
+Every reviewer listed in a contract file (excluding the pull request's author) MUST approve any
+pull request that modifies that contract before it is merged (Principle I).
 
 `specs/001-sensor-mesh-network/contracts/home-assistant.md` is internal to the Data & HA layer
 and needs only Ron's approval.
@@ -176,4 +179,4 @@ These constraints come from the SRS and bind every layer's design.
 - Compliance is checked in every plan (Constitution Check) and at each phase milestone.
   Justified deviations MUST be recorded in the plan's Complexity Tracking table.
 
-**Version**: 2.0.2 | **Ratified**: 2026-11-21 | **Last Amended**: 2026-11-23
+**Version**: 2.0.3 | **Ratified**: 2026-11-21 | **Last Amended**: 2026-11-25
