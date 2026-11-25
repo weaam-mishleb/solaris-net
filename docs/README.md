@@ -2,13 +2,12 @@
 
 # ☀️ Solaris Net
 
-### Distributed Low-Power IoT Sensor Network
+### A LoRa mesh that tracks BLE tags and reports everything its sensor nodes can measure
 
-A modular, energy-efficient, and resilient wireless IoT sensor network based on ESP32-S3 microcontrollers and MeshCore communication.
-
-Solaris Net aims to provide long-range, multi-hop wireless connectivity between autonomous sensor nodes, enabling distributed environmental monitoring without requiring Wi-Fi connectivity at every node.
-
-The system is designed to collect sensor data, transmit it through a wireless mesh network, and deliver it to a centralized monitoring platform using an ESP32-S3 gateway and Home Assistant.
+ESP32-S3 sensor nodes hear BLE tags, read every on-board sensor and their own GPS position, and send it
+all over a MeshCore LoRa mesh to a Gateway. The Gateway publishes it over MQTT to the HQ platform and
+Home Assistant. Where LoRa cannot reach, a cellular or satellite link carries a node's position and tags
+instead.
 
 </div>
 
@@ -19,368 +18,221 @@ The system is designed to collect sensor data, transmit it through a wireless me
 | Parameter | Description |
 | :--- | :--- |
 | **Project Name** | Solaris Net |
-| **Project Type** | Distributed IoT Sensor Network |
-| **Main Controller** | ESP32-S3 |
-| **Wireless Communication** | MeshCore / LoRa |
-| **Gateway** | ESP32-S3 |
-| **Data Communication** | MQTT / HTTP API |
-| **Monitoring Platform** | Home Assistant |
+| **Project Type** | Tag tracking and sensing over a LoRa mesh, with cellular and satellite backup |
+| **Board** | LilyGO T-Beam Supreme: ESP32-S3, SX1262 LoRa, L76K GPS, BME280, QMI8658 IMU, QMC6310 compass, AXP2101 PMU |
+| **Mesh** | MeshCore over LoRa (flood with relays) |
+| **Radio band** | 433 MHz for the field test; **917–920 MHz** (AS923, Israel) in the final system |
+| **Tags** | BLE beacons (iBeacon / Eddystone-UID); phones in beacon mode for the tests |
+| **HQ link** | MQTT (contract v0.1) → data service (PostgreSQL) → Home Assistant |
+| **Backup links** | Cellular and satellite, for nodes LoRa cannot reach (planned) |
 | **Current Version** | 0.1 |
-| **Project Status** | Requirements & Architecture Planning |
-
-> **Development Status:** Solaris Net is currently in the requirements and system architecture planning stage. The features and capabilities described in this document represent project objectives and have not yet been fully implemented or experimentally verified.
+| **Project Status** | Implemented end to end; field test 28–29.11.2026, results on 30.11.2026 |
 
 ---
 
 ## 👥 Project Team
 
-**Developed by:** Oshri Zalman, Weaam Mishleb, Yair Cohen, Ron Perelman.
+| Member | Layer |
+| :--- | :--- |
+| **Oshri Zalman** | Edge Node: node firmware, sensors, GPS and BLE scan, power and energy |
+| **Weaam Mishleb** | Mesh: binary protocol, MeshCore transport, relays, radio, simulation, range KPIs |
+| **Yair Cohen** | Gateway: board over USB, translation to MQTT, clock, outage buffer |
+| **Ron Perelman** | Data & HA: MQTT contract, broker, data service, Home Assistant, alerts |
 
 The project is developed as part of an academic engineering project.
 
 ---
 
-## 🎯 Project Overview
+## 🎯 What the final system does
 
-Solaris Net is designed to address the need for autonomous, low-power sensor networks capable of operating across large areas where conventional Wi-Fi infrastructure may be unavailable, unreliable, or unsuitable.
+Requirements updated in the meeting with the advisor on 25.11.2026:
 
-The network consists of three primary node types:
-
-- **Edge Nodes:** Battery-powered devices responsible for collecting sensor measurements and transmitting telemetry.
-- **Relay Nodes:** Continuously active devices that forward messages between nodes, extending network coverage through multi-hop communication.
-- **Gateway Node:** An ESP32-S3-based device that connects the wireless mesh network to external monitoring and management services.
-
-Collected data is forwarded to Home Assistant, where users can monitor sensor readings, track device health, manage network nodes, and receive alerts.
-
-### Main Design Goals
-
-- ⚡ **Low Power Consumption:** Deep-sleep operation, optimized wake-up cycles, battery monitoring, and optional solar energy harvesting.
-- 🌐 **Extended Connectivity:** Multi-hop wireless communication through MeshCore-compatible relay nodes.
-- 🧩 **Modular Architecture:** Independent hardware, firmware, communication, and application layers.
-- 🛡️ **Reliability & Security:** Device authentication, secure communication, message validation, and recovery mechanisms.
-- 📊 **Centralized Monitoring:** Integration with Home Assistant for telemetry visualization, device management, and alerts.
-- 🔧 **Scalability:** Support for additional sensor types and network nodes without redesigning the entire system.
+1. **Every node sends all the data it can collect**: its GPS position, the BLE tags it hears, and every
+   on-board sensor (temperature, humidity, pressure and altitude, battery and USB voltage, chip
+   temperatures, acceleration and rotation on 3 axes, tilt, magnetic field on 3 axes, compass heading).
+2. **Tags are located by the node that hears them**: each tag is reported at the hearing node's position,
+   with an accuracy taken from the BLE signal strength. A tag that moves to another node shows up there.
+3. **More LoRa nodes, with relays** to reach nodes beyond one hop.
+4. **Cellular and satellite extend coverage**: when a node cannot deliver over LoRa, a cellular or
+   satellite component sends at least its position and tags instead (SCRUM-35, planned).
+5. **917–920 MHz** in the final system (the advisor's preferred band); 433 MHz stays for the field test.
+6. Security (authentication, encryption) is set aside for now; data compression is used where the link
+   charges per byte.
 
 ---
 
 ## 🏗️ System Architecture
 
-The system is organized into five logical layers:
-
-### System Architecture Diagram
-
 ```text
-       ┌──────────────────────────────┐
-       │       EDGE SENSOR NODES      │
-       │                              │
-       │  ESP32-S3 + Sensors + Battery│
-       └──────────────┬───────────────┘
-                      │
-                 MeshCore / LoRa
-                      │
-       ┌──────────────▼───────────────┐
-       │        MESH NETWORK          │
-       │                              │
-       │    Active Relay Nodes        │
-       │    Multi-Hop Communication   │
-       └──────────────┬───────────────┘
-                      │
-                 MeshCore / LoRa
-                      │
-       ┌──────────────▼───────────────┐
-       │         GATEWAY NODE         │
-       │                              │
-       │  ESP32-S3 + Packet Buffer    │
-       │  Mesh-to-MQTT Bridge         │
-       └──────────────┬───────────────┘
-                      │
-                  MQTT / HTTP
-                      │
-       ┌──────────────▼───────────────┐
-       │      DATA MANAGEMENT         │
-       │                              │
-       │  Data Ingestion & Storage    │
-       │  Validation & Processing     │
-       └──────────────┬───────────────┘
-                      │
-       ┌──────────────▼───────────────┐
-       │       HOME ASSISTANT         │
-       │                              │
-       │  Dashboard / History / Alerts│
-       │  Device & Network Management │
-       └──────────────────────────────┘
+   BLE tags (beacons, phones)
+        │  BLE advertisements
+        ▼
+ ┌───────────────────────────┐        ┌───────────────────────────┐
+ │       EDGE SENSOR NODE    │        │        RELAY NODE         │
+ │  T-Beam Supreme           │ LoRa   │  always on, repeats each  │
+ │  GPS + BLE scan + sensors ├───────►│  flood once (MeshCore)    │
+ │  deep sleep between wakes │        └─────────────┬─────────────┘
+ └─────────────┬─────────────┘                      │ LoRa
+               │ LoRa (direct or through relays)    │
+               ▼                                    ▼
+ ┌───────────────────────────────────────────────────────────────┐
+ │                           GATEWAY                             │
+ │  T-Beam board (mesh_test_sink) ── USB ── PC: gateway/publish.py│
+ │  ACKs with the network time · translates to MQTT · outbox     │
+ └───────────────────────────────┬───────────────────────────────┘
+                                 │ MQTT v0.1 (JSON)
+                                 ▼
+ ┌───────────────────────────────────────────────────────────────┐
+ │  HQ: Mosquitto ─► data service (PostgreSQL) ─► Home Assistant │
+ │      map of nodes and tags · sensors · history · alerts       │
+ └───────────────────────────────────────────────────────────────┘
+               ▲
+               │ binary frames, batched and compressed (planned)
+ ┌─────────────┴─────────────┐
+ │  CELLULAR / SATELLITE     │  for nodes LoRa cannot reach:
+ │  backup component         │  position and tags (SCRUM-35)
+ └───────────────────────────┘
 ```
 
-### System Layers
+### Layers
 
-| Layer | Responsibilities |
-| :--- | :--- |
-| **Sensor Layer** | Sensor acquisition, data validation, power management, and device health monitoring. |
-| **Mesh Network Layer** | Multi-hop forwarding, node communication, message delivery, and link monitoring. |
-| **Gateway Layer** | Mesh-to-MQTT communication, packet validation, timestamping, and offline buffering. |
-| **Data Management Layer** | Data ingestion, normalization, storage, and monitoring. |
-| **Application Layer** | Home Assistant dashboards, alerts, telemetry visualization, and remote management. |
-
-> **Important architectural distinction:** Edge nodes are optimized for low-power operation and may spend most of their time in deep sleep. Relay nodes are intended to remain available for message forwarding. The gateway provides connectivity to external services but is not intended to be a mandatory intermediary for all communication between mesh nodes.
+| Layer | Owner | Responsibilities | Code |
+| :--- | :--- | :--- | :--- |
+| **Edge Node** | Oshri | Wake-up cycle, sensors, GPS fix, BLE tag scan, battery, faults, commands | [`project/firmware/src/edge`](../project/firmware/src/edge), [`project/edge`](../project/edge) |
+| **Mesh** | Weaam | Binary protocol v1, MeshCore transport, ACKs and retries, relays, radio settings | [`project/firmware/lib`](../project/firmware/lib), [`project/firmware/src/mesh_test`](../project/firmware/src/mesh_test), [`project/firmware/src/relay`](../project/firmware/src/relay) |
+| **Gateway** | Yair | Board over USB, network clock, translation to MQTT, hold until synced, outage buffer | [`project/gateway`](../project/gateway) |
+| **Data & HA** | Ron | MQTT contract, broker, data service, Home Assistant, alerts | [`project/contracts`](../project/contracts), [`project/ingestor`](../project/ingestor), [`project/ha`](../project/ha), [`project/docker`](../project/docker) |
 
 ---
 
-## 🔌 Hardware & Technologies
+## 📡 Messages
 
-### Core Hardware
+**Over LoRa**: compact binary frames (protocol v1), a 22-byte header and a body, at most 165 bytes
+([contract](../project/specs/001-sensor-mesh-network/contracts/binary-protocol.md)).
 
-| Component | Purpose |
-| :--- | :--- |
-| **ESP32-S3** | Main processing and control unit |
-| **LoRa Transceiver** | Long-range wireless communication |
-| **Sensors** | Environmental and application-specific measurements |
-| **Battery System** | Autonomous power supply |
-| **Power Management Circuit** | Voltage monitoring and power regulation |
-| **Optional Solar Panel** | Renewable energy harvesting |
-| **Antenna** | Wireless communication and coverage |
-| **Protective Enclosure** | Environmental protection for outdoor deployment |
-
-*Final hardware selections and specifications are subject to validation.*
-
-### Software & Communication Technologies
-
-| Technology | Application |
-| :--- | :--- |
-| **ESP32-S3** | Embedded processing |
-| **MeshCore** | Wireless mesh communication |
-| **LoRa** | Long-range RF communication |
-| **MQTT** | Telemetry and command communication |
-| **HTTP / API** | External service integration where required |
-| **Home Assistant** | Monitoring and device management |
-| **ESP-IDF / Arduino Framework** | Firmware development (to be finalized) |
-
----
-
-## 💻 Firmware Architecture
-
-The firmware is planned as a modular system composed of independent services:
-
-- **System Manager:** Initialization and system-level control.
-- **Power Manager:** Battery monitoring and sleep management.
-- **Sensor Manager:** Sensor configuration and data acquisition.
-- **Mesh Communication:** Wireless communication and message handling.
-- **Data Processing:** Validation and processing of sensor measurements.
-- **Device Identity:** Unique device identification.
-- **Configuration Manager:** Local and remote configuration.
-- **Diagnostics:** Error reporting and device health monitoring.
-- **OTA Update:** Firmware update management.
-
-### Sensor Data Flow
-
-The sensor processing pipeline follows a layered architecture:
-
-```text
-Sensor Driver
-     |
-     v
-Data Acquisition
-     |
-     v
-Data Processing
-     |
-     v
-Data Validation
-     |
-     v
-Mesh Transmission
-```
-
-This separation allows additional sensor types to be integrated without modifying the communication infrastructure.
-
-### Typical Edge Node Operation
-
-1. Wake up from deep sleep.
-2. Check system health and battery status.
-3. Acquire sensor measurements.
-4. Validate and process the collected data.
-5. Evaluate reporting conditions and thresholds.
-6. Transmit telemetry through the mesh network.
-7. Check for pending commands during the configured receive window.
-8. Return to deep sleep.
-
----
-
-## 📡 Communication & Data Management
-
-The system is designed to use compact binary messages to minimize wireless transmission time and energy consumption.
-
-### Planned Message Types
-
-| Message Type | Description |
-| :--- | :--- |
-| `SENSOR_DATA` | Sensor measurements |
-| `DEVICE_STATUS` | General device health |
-| `BATTERY_STATUS` | Battery voltage and status |
-| `HEARTBEAT` | Periodic node availability |
-| `CONFIG_UPDATE` | Configuration updates |
-| `COMMAND` | Remote control instructions |
-| `ACK` | Message acknowledgment |
-| `ERROR` | Error and fault reporting |
-| `NETWORK_STATUS` | Network and connection information |
-
-Additional communication requirements include message acknowledgment policies, retry mechanisms, duplicate suppression, message prioritization, and time-to-live management.
-
-The final packet structure and communication policies will be defined in the SRS.
-
----
-
-## 🖥️ Gateway & Home Assistant Integration
-
-The gateway is responsible for connecting the wireless mesh network to the central monitoring platform.
-
-### Gateway Responsibilities
-
-- Receive and validate incoming mesh messages.
-- Translate mesh messages into MQTT-compatible data.
-- Forward telemetry to the central platform.
-- Temporarily store messages during upstream connectivity failures.
-- Forward queued messages after connectivity is restored.
-- Support bidirectional communication and remote commands.
-- Monitor gateway health and network statistics.
-
-### Home Assistant Dashboard
-
-Home Assistant will provide a centralized interface for monitoring and managing the network.
-
-Planned dashboard capabilities include:
-
-- Real-time sensor measurements.
-- Historical sensor data and trends.
-- Device identification and status.
-- Battery voltage and power monitoring.
-- RSSI / SNR and communication quality.
-- Last-seen timestamps.
-- Firmware version tracking.
-- Node configuration and management.
-- Alerts for low battery, communication failures, abnormal measurements, and hardware faults.
-
----
-
-## 🔐 Security & Reliability
-
-Security and reliability are important design considerations throughout the system.
-
-Planned mechanisms include:
-
-- Unique device identification.
-- Controlled device onboarding.
-- Authentication of remote commands.
-- Encrypted communication where supported by the selected MeshCore implementation.
-- Replay protection using sequence numbers and timestamps.
-- Secure storage of device credentials.
-- Message validation and duplicate detection.
-- Recovery and node rejoining mechanisms.
-
-The exact security implementation will be determined after evaluating the capabilities and limitations of the selected communication stack.
-
----
-
-## 🧪 Testing & Validation
-
-The system will undergo several validation stages to verify its functionality and performance.
-
-### Test Categories
-
-| Test Category | Validation Objectives |
-| :--- | :--- |
-| **Hardware** | Sensor operation, RF communication, power consumption, and hardware stability |
-| **Power Management** | Deep-sleep current, wake-up reliability, and battery lifetime |
-| **Mesh Network** | Multi-hop forwarding, packet delivery, relay behavior, and node recovery |
-| **Communication** | Message integrity, acknowledgments, retries, and duplicate suppression |
-| **Gateway** | MQTT publishing, offline buffering, and command forwarding |
-| **Home Assistant** | Telemetry visualization, device management, and alert functionality |
-| **Field Testing** | Long-term stability, RF coverage, and environmental durability |
-
-### Planned Performance Metrics
-
-- Maximum supported number of nodes.
-- Maximum practical hop depth.
-- Wireless communication range.
-- Packet Delivery Ratio (PDR).
-- End-to-end message latency.
-- Network recovery time.
-- Daily energy consumption (mWh/day).
-- Estimated battery lifetime.
-
-Performance targets will be established after the initial hardware and network experiments.
-
----
-
-## 🗺️ Development Roadmap
-
-| Phase | Description | Main Deliverables |
+| Type | Code | What |
 | :--- | :--- | :--- |
-| **A** | Requirements & Specification | Finalized SRS, hardware selection, architecture, and communication design |
-| **B** | Edge Node Prototype | ESP32-S3, LoRa, sensor integration, and power measurements |
-| **C** | Mesh Network Prototype | Multi-node communication, relay forwarding, and range testing |
-| **D** | Gateway Development | MQTT bridge, local buffering, and command handling |
-| **E** | Home Assistant Integration | Dashboard, telemetry, device management, and alerts |
-| **F** | Field Testing | Complete system integration, long-term validation, and optimization |
+| `SENSOR_DATA` | 0x01 | Sensor readings, up to 23 per frame (sensor type registry, incl. the on-board sensors 0x80–0x85) |
+| `DEVICE_STATUS` | 0x02 | Reset reason, uptime, free memory |
+| `BATTERY_STATUS` | 0x03 | Battery charge, charging, solar |
+| `HEARTBEAT` | 0x04 | Node alive |
+| `CONFIG_UPDATE` / `COMMAND` | 0x05 / 0x06 | Downlink configuration and commands |
+| `ACK` | 0x07 | Acknowledgement; from the Gateway it carries the network time |
+| `ERROR` | 0x08 | Faults, e.g. a sensor that does not answer |
+| `NETWORK_STATUS` | 0x09 | Link quality, neighbours, retries |
+| `LOCATION` | 0x0A | The node's GPS position and fix age |
+| `TAG_REPORT` | 0x0B | Up to 22 tags heard: tag id, BLE RSSI, age, at the node's position |
+
+**To HQ**: JSON over MQTT, QoS 1, retained ([contract v0.1](../project/contracts/mqtt-v0.1.md)).
+
+| Topic | What |
+| :--- | :--- |
+| `solaris/nodes/<id>/location` | Node position on the map |
+| `solaris/nodes/<id>/sensors` | All readings of a SENSOR_DATA frame, with names and units |
+| `solaris/nodes/<id>/battery` | Battery voltage and charge |
+| `solaris/nodes/<id>/heartbeat` | Node alive, uptime |
+| `solaris/tags/<tag_id>/location` | Where a tag was heard, by which node, how accurately |
 
 ---
 
-## 📚 Documentation
+## 📊 Results so far
 
-The project documentation is maintained separately from the main README.
+| What | Result | Where |
+| :--- | :--- | :--- |
+| Two-board bench, 433 MHz | LOCATION, TAG_REPORT (3 and 22 tags) and sensors delivered, 0 missing, ACKs OK | [`2026-11-25-bench-location-tags.md`](../project/docs/validation/2026-11-25-bench-location-tags.md) |
+| Bench at 918.5 MHz | Delivered, TAG_REPORT capped at 12 tags (400 ms dwell time) | same |
+| Gateway on real radio frames | Board → USB → MQTT, translated and checked against the contract | [`2026-11-25-gateway-bench.md`](../project/docs/validation/2026-11-25-gateway-bench.md) |
+| End-to-end bench, 25.11 | Node (all sensors) → Gateway → MQTT; phone tag heard on every wake-up | bench log |
+| Mesh simulation | Range with ≥ 90 % delivery about 850 m at 433 MHz and 650 m at 918 MHz (before calibration); a relay takes a 966 m node from 88 % to 100 % | [`mesh-simulation.md`](../project/docs/analysis/2026-11-25-mesh-simulation.md) |
+| Data volume | LoRa duty cycle 0.1–0.3 % per node at 15 min; binary frames to HQ cost 4–5 % of MQTT JSON, batched and compressed 2–3 % | [`data-volume.md`](../project/docs/analysis/2026-11-25-data-volume.md) |
 
-| Document | Description |
-| :--- | :--- |
-| `SRS.md` | System Requirements Specification, including system requirements, architecture, communication specifications, validation, and open decisions. |
-| `README.md` | Project overview, technologies, architecture, and development roadmap. |
-
-The SRS is the primary reference for detailed system requirements and technical design decisions.
+**Key performance indicators** for the field test (spec 004): range (farthest point with ≥ 90 %
+delivery), delivery measured from the Gateway's USB log, node position error, latency and tag detection
+rate.
 
 ---
 
 ## 🚀 Getting Started
 
-The repository currently focuses on system requirements, architecture, and project documentation.
+Everything runs from `project/`. Details are in each folder's README.
 
-A complete firmware implementation, simulator, and Home Assistant deployment are not yet available.
+**1. Flash two boards** (antenna on first), from `project/firmware`:
 
-To begin development:
+```bash
+pio run -e mesh_test_sink -t upload     # board 1: the Gateway board
+pio run -e edge_demo -t upload          # board 2: a node with every sensor, a wake-up every 30 s
+```
 
-1. Review the System Requirements Specification.
-2. Finalize the ESP32-S3 and LoRa hardware configuration.
-3. Verify MeshCore compatibility with the selected hardware.
-4. Establish basic communication between two nodes.
-5. Develop and test the edge-node firmware.
-6. Extend the system with relay nodes and multi-hop communication.
-7. Implement the gateway and MQTT integration.
-8. Integrate the system with Home Assistant.
+**2. Run the Gateway** with the Gateway board on USB (it sets the board's clock from the PC):
+
+```bash
+python gateway/publish.py --serial /dev/cu.usbmodem101 --log bench.jsonl --dry-run
+```
+
+Drop `--dry-run` to publish to the broker of the HQ stack ([`project/docker`](../project/docker)).
+
+**3. Measure delivery** from the Gateway's log, and the range with a points file:
+
+```bash
+python tools/kpi/link_report.py bench.jsonl --points points.csv
+```
+
+**4. Without boards**: simulate the whole radio side and feed the real Gateway with it:
+
+```bash
+python tools/mesh_sim/sim.py tools/mesh_sim/scenario.example.json --out sim-sink.jsonl
+python gateway/publish.py --sink-log sim-sink.jsonl --dry-run
+```
+
+| Board environment | Use |
+| :--- | :--- |
+| `edge` | Sensor node for deployment (wake-up every 15 min) |
+| `edge_demo` | Same node, every on-board sensor, wake-up every 30 s (field demo) |
+| `relay` | Relay node, always on |
+| `mesh_test_sink` / `mesh_test_node` | Gateway board / test node, 433 MHz |
+| `mesh_test_sink_918` / `mesh_test_node_918` | The same at 918.5 MHz |
 
 ---
 
-## 📌 Current Open Decisions
+## 🗺️ Roadmap
 
-The following design decisions remain under investigation:
-
-- Exact LoRa transceiver and antenna selection.
-- Relay node power architecture.
-- Target network size and communication range.
-- Required battery lifetime and power budget.
-- Sleeping-node communication and command reception strategy.
-- Final binary message format.
-- Offline operation and message recovery policies.
-- Security implementation and key management.
-
-These decisions are tracked and will be finalized throughout the specification and prototyping phases.
+| Phase | What | Status |
+| :--- | :--- | :--- |
+| **A** | Requirements, SRS, MQTT contract, HQ stack (broker, Home Assistant, alerts) | ✅ Done |
+| **B** | Edge node, binary protocol, MeshCore transport, two-board bench, data service | ✅ Done |
+| **C** | Relays, GPS position, BLE tags, Gateway on real frames, simulation | ✅ Done |
+| **D** | Field test: range, delivery, positions, tags on the map | 🔄 28–29.11.2026, results 30.11.2026 |
+| **E** | Final system: 917–920 MHz boards, cellular and satellite backup, all data within the band's limits | ⏳ After 30.11.2026 |
 
 ---
 
-## 📄 Project Summary
+## 📌 Open Decisions and Next Work
 
-Solaris Net aims to demonstrate a distributed, energy-efficient IoT sensor network combining ESP32-S3 embedded systems, MeshCore wireless mesh communication, and Home Assistant integration.
+| # | What | Owner |
+| :--- | :--- | :--- |
+| SCRUM-35 | Cellular/satellite backup: when a node switches to it, what it sends, and whether the modem sits on the node or nearby | Weaam, Yair |
+| SCRUM-36 | HQ drops duplicates when a message arrives through both LoRa and the backup (`device_id` + `msg_id`) | Yair, Ron |
+| SCRUM-37 | "All data" within 917–920 MHz rules: split SENSOR_DATA (400 ms dwell), a wake-up every 1–2 min (1 % duty cycle) | Oshri, Weaam |
+| SCRUM-31 | How binary frames reach HQ over cellular and satellite (batched and compressed) | Weaam, Yair |
+| SCRUM-32 | Move to 917–920 MHz boards; calibrate the range model from the field test | Weaam |
+| – | Security: authentication and encryption, set aside for now | All |
 
-The project focuses on developing a modular and resilient infrastructure for autonomous sensing, long-range communication, centralized monitoring, and intelligent device management.
+---
+
+## 📚 Documentation
+
+| Document | What |
+| :--- | :--- |
+| [`SRS.md`](SRS.md) | System Requirements Specification |
+| [`project/specs`](../project/specs) | Feature specs: mesh network (001), MQTT MVP (002), data service (003), field test (004) |
+| [`binary-protocol.md`](../project/specs/001-sensor-mesh-network/contracts/binary-protocol.md) | The LoRa frame format |
+| [`mqtt-v0.1.md`](../project/contracts/mqtt-v0.1.md) | The MQTT contract between the Gateway and HQ |
+| [`project/docs/validation`](../project/docs/validation) | Bench and test results |
+| [`project/docs/analysis`](../project/docs/analysis) | Simulation and data-volume analyses |
+| [`CONTRIBUTING.md`](../CONTRIBUTING.md) | How we work: branches, pull requests, reviews |
 
 ---
 
 <p align="center">
-  <strong>Solaris Net — Connecting Sensors, Extending Possibilities.</strong>
+  <strong>Solaris Net: connecting sensors and tags, wherever the mesh reaches.</strong>
 </p>
