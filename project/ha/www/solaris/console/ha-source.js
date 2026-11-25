@@ -35,6 +35,9 @@ export class HaSource {
   async start(ctx) {
     this.ctx = ctx;
     this.cfgGw = parseLatLon(ctx.config && ctx.config.gateway);
+    // profile report interval in seconds (field-test.json: 60): nodes and tags stale after 2.5 of them
+    const iv = num(ctx.config && ctx.config.report_interval_s);
+    this.ivMin = iv && iv > 0 ? iv / 60 : null;
     this.gw = this.cfgGw;
     this._area = null;
   }
@@ -125,8 +128,9 @@ export class HaSource {
           readings.push({ label: String(st.attributes.friendly_name || eid).replace(/^Solaris \S+ /, ''), value: num(st.state), unit: st.attributes.unit_of_measurement || '' });
         }
       }
+      // the profile's report interval (field test: 60 s, FR-073) wins over the kind's helper (minutes)
       const ivState = h.states[`input_number.solaris_interval_${kind}_min`];
-      const interval = ivState ? num(ivState.state) : null;
+      const interval = this.ivMin || (ivState ? num(ivState.state) : null);
       const lastRx = toDate(rec.last_rx) || (tr ? toDate(tr.last_updated) : null);
       const online = it.online && h.states[it.online];
       let status;
@@ -151,7 +155,7 @@ export class HaSource {
       const time = toDate(a.timestamp), updated = tr ? toDate(tr.last_updated) : null;
       const seen = (time || updated) ? (time || updated).getTime() : null;
       tags.push({ id: it.id, key: `tag:${it.id}`, lat: num(a.latitude), lon: num(a.longitude), acc: num(a.gps_accuracy), heardBy,
-        stale: seen === null || now - seen > TAG_STALE_MS,
+        stale: seen === null || now - seen > (this.ivMin ? STALE_INTERVALS * this.ivMin * 60e3 : TAG_STALE_MS),
         rssi: num(a.rssi), hops: num(a.hops), time: time ? time.getTime() : null, updated: updated ? updated.getTime() : null, route,
         chip: { cls: 'relay', text: heardBy ? t('console.status.heard', { node: heardBy }) : t('console.kind.tag') } });
     }

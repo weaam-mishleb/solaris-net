@@ -1,4 +1,5 @@
 {
- "_note": "Field test: never go online; run simulator/tools/fetch_area.py for the test site before leaving.",
- "online_fallback": false
+ "_note": "Field test: never go online (no tiles, no live area fetch); run simulator/tools/fetch_area.py for the test site before leaving. Nodes report every 60 s (Oshri, SCRUM-21): stale after 150 s.",
+ "online_fallback": false,
+ "report_interval_s": 60
 }
