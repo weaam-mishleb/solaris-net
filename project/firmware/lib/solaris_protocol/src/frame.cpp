@@ -85,6 +85,12 @@ const SensorTypeInfo kSensorTypes[] = {
     {SENSOR_ILLUMINANCE, "illuminance", "lx", 0, 0.0, 120000.0},
     {SENSOR_SOIL_MOISTURE, "soil_moisture", "%", -1, 0.0, 100.0},
     {SENSOR_VOLTAGE, "voltage", "V", -3, 0.0, 30.0},
+    {SENSOR_ALTITUDE, "altitude", "m", -1, -500.0, 9000.0},
+    {SENSOR_ACCELERATION, "acceleration", "g", -3, -16.0, 16.0},
+    {SENSOR_ANGULAR_RATE, "angular_rate", "deg/s", -1, -2048.0, 2048.0},
+    {SENSOR_MAGNETIC_FIELD, "magnetic_field", "uT", -1, -3000.0, 3000.0},
+    {SENSOR_HEADING, "heading", "deg", -1, 0.0, 360.0},
+    {SENSOR_TILT, "tilt", "deg", -1, 0.0, 180.0},
 };
 
 bool validPosition(int32_t lat_e7, int32_t lon_e7) {

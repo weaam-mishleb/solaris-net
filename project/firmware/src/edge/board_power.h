@@ -33,6 +33,18 @@ void setGpsPower(bool on);
 
 solaris::edge::BatteryReading readBattery();
 
+// ALDO2, 3.3 V: the magnetometer and IMU (field demo only; off otherwise).
+void setMotionRail(bool on);
+
+// The PMU's own measurements, for the field demo's board sensor.
+struct BoardSensors {
+  bool pmu_ok;
+  uint16_t battery_mv;  // 0 = no battery
+  uint16_t vbus_mv;     // 0 = no USB
+  float pmu_temp_c;
+};
+BoardSensors readBoardSensors();
+
 // USB is plugged in (VBUS present).
 bool usbPowered();
 

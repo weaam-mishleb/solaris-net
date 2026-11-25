@@ -56,6 +56,14 @@
 //   EDGE_TAG_UUID="..."        only iBeacons with this UUID (default: any)
 //   EDGE_TAG_NAMESPACE="..."   only Eddystone-UIDs with this namespace (default: any)
 //   SOLARIS_MAX_TAGS_PER_FRAME 22 (12 at 917-920 MHz), from solaris_config.h
+//
+// Field demo (env edge_demo, edge/docs/field-demo.md):
+//   EDGE_ALL_SENSORS=1         every on-board sensor: + barometric altitude,
+//                              battery/USB voltage, PMU and MCU temperature,
+//                              IMU (accel, gyro, tilt), magnetometer (heading)
+//   EDGE_INTERVAL_S=n          wake up every n s whatever the configuration says
+//                              (also the bench-mode interval)
+//   EDGE_SEA_LEVEL_HPA=x       sea-level pressure of the day, for the altitude
 #include <Arduino.h>
 #include <Mesh.h>
 #include <Preferences.h>
@@ -69,6 +77,7 @@
 #include "ble_scanner.h"
 #include "bme280_sensor.h"
 #include "board_power.h"
+#include "board_sensors.h"
 #include "config_store.h"
 #include "gps_reader.h"
 #include "solaris/device_setup.h"
@@ -104,11 +113,20 @@
 #ifndef EDGE_TAG_NAMESPACE
 #define EDGE_TAG_NAMESPACE ""
 #endif
+#ifndef EDGE_ALL_SENSORS
+#define EDGE_ALL_SENSORS 0
+#endif
+#ifndef EDGE_INTERVAL_S
+#define EDGE_INTERVAL_S 0
+#endif
+#ifndef EDGE_SEA_LEVEL_HPA
+#define EDGE_SEA_LEVEL_HPA 1013.25
+#endif
 
 using namespace solaris;
 using namespace solaris::edge;
 
-static const uint32_t kBenchIntervalMs = 30000;
+static const uint32_t kBenchIntervalMs = EDGE_INTERVAL_S > 0 ? EDGE_INTERVAL_S * 1000UL : 30000;
 // An alert or an ERROR waits this long for its ACK: the first try and one retry
 // (MeshConfig.ack_timeout_ms is 10 s). Routine frames never extend the wake-up.
 static const uint32_t kAckWaitMs = 25000;
@@ -157,6 +175,9 @@ static bool config_from_nvs = false;
 static bool cold_boot = false;
 static uint32_t device_id = 0;
 static Bme280Sensor bme280;
+static BoardSensor board_sensor;
+static Qmi8658Sensor imu;
+static Qmc6310Sensor magnetometer;
 // Qualified: MeshCore has its own global SensorManager class and a "sensors" object.
 static solaris::edge::SensorManager sensor_mgr;
 static bool pmu_ok = false;
@@ -179,7 +200,7 @@ static bool wait_for_ack = false;    // an alert or ERROR is out: wait for its A
 static bool identify_on = false;
 static uint32_t identify_until = 0;
 
-static char json[proto::kJsonMaxSize];
+static char json[proto::kJsonMaxSize * 2];  // the field demo's SENSOR_DATA is long
 static char line[200];
 static size_t line_len = 0;
 
@@ -238,9 +259,11 @@ static void printStatus() {
 // The sensor loses its settings while its rail is off, so begin() every time.
 static SensorReport readSensors(size_t* found) {
   edge_board::setSensorRail(true);
+  if (EDGE_ALL_SENSORS) edge_board::setMotionRail(true);
   size_t n = sensor_mgr.begin();
   SensorReport report = sensor_mgr.collect();
   edge_board::setSensorRail(false);
+  if (EDGE_ALL_SENSORS) edge_board::setMotionRail(false);
   if (found != NULL) *found = n;
   return report;
 }
@@ -604,6 +627,11 @@ static uint64_t wakeCycle() {
   uint32_t awake_ms = millis() - started;
   printReading(report, battery, plan, sent, found, radio_ms, awake_ms, faults, network_sent, loc,
                location_sent, tag_sent);
+  if (EDGE_INTERVAL_S > 0) {
+    NodeConfig fixed = config;  // field demo: the build's interval, not the stored one
+    fixed.report_interval_s = EDGE_INTERVAL_S;
+    return sleepTimeUs(fixed, rtc.low_battery, awake_ms);
+  }
   return sleepTimeUs(config, rtc.low_battery, awake_ms);
 }
 
@@ -766,20 +794,28 @@ void setup() {
   radio_ok = startRadio();
   if (!radio_ok) device_id = deriveDeviceId();  // interim ID, so the log still names the board
   sensor_mgr.add(&bme280);
+  if (EDGE_ALL_SENSORS) {
+    bme280.setAltitude(true, (float)EDGE_SEA_LEVEL_HPA);
+    sensor_mgr.add(&board_sensor);
+    sensor_mgr.add(&imu);
+    sensor_mgr.add(&magnetometer);
+  }
 
   if (cold_boot) {
     delay(1500);  // give USB serial time to connect, so the boot line is not lost
     Serial.printf(
         "{\"event\":\"boot\",\"role\":\"edge\",\"fw\":\"%u.%u.%u\",\"device_id\":\"%08lx\","
         "\"epoch\":%u,\"reset_reason\":%d,\"pmu\":%s,\"radio\":%s,\"freq_mhz\":%.3f,\"usb\":%s,"
-        "\"gps\":%s,\"gps_refresh_s\":%u,\"ble_scan_ms\":%u,\"tag_filter\":%s,\"max_tags_per_frame\":%u}\n",
+        "\"gps\":%s,\"gps_refresh_s\":%u,\"ble_scan_ms\":%u,\"tag_filter\":%s,\"max_tags_per_frame\":%u,"
+        "\"all_sensors\":%s,\"interval_s\":%lu}\n",
         kFwMajor, kFwMinor, kFwPatch, (unsigned long)device_id, rtc.epoch, (int)esp_reset_reason(),
         pmu_ok ? "true" : "false", radio_ok ? "true" : "false", (double)LORA_FREQ,
         edge_board::usbPowered() ? "true" : "false", EDGE_GPS ? "true" : "false",
         (unsigned)EDGE_GPS_REFRESH_S, (unsigned)EDGE_BLE_SCAN_MS,
         filter_ok ? ((tag_filter.match_uuid || tag_filter.match_namespace) ? "\"on\"" : "\"any\"")
                   : "\"invalid, any\"",
-        (unsigned)SOLARIS_MAX_TAGS_PER_FRAME);
+        (unsigned)SOLARIS_MAX_TAGS_PER_FRAME, EDGE_ALL_SENSORS ? "true" : "false",
+        (unsigned long)(EDGE_INTERVAL_S > 0 ? EDGE_INTERVAL_S : config.report_interval_s));
     printConfig("config");
   }
 

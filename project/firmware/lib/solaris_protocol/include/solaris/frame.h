@@ -96,6 +96,13 @@ const uint8_t SENSOR_PRESSURE = 0x03;
 const uint8_t SENSOR_ILLUMINANCE = 0x04;
 const uint8_t SENSOR_SOIL_MOISTURE = 0x05;
 const uint8_t SENSOR_VOLTAGE = 0x06;
+// Project types (0x80-0xFE): the T-Beam Supreme's on-board sensors (Edge field demo).
+const uint8_t SENSOR_ALTITUDE = 0x80;        // m, barometric
+const uint8_t SENSOR_ACCELERATION = 0x81;    // g, one axis
+const uint8_t SENSOR_ANGULAR_RATE = 0x82;    // deg/s, one axis
+const uint8_t SENSOR_MAGNETIC_FIELD = 0x83;  // uT, one axis
+const uint8_t SENSOR_HEADING = 0x84;         // deg from magnetic north
+const uint8_t SENSOR_TILT = 0x85;            // deg from level
 
 struct SensorTypeInfo {
   uint8_t code;
@@ -106,7 +113,7 @@ struct SensorTypeInfo {
   double valid_max;
 };
 
-// nullptr for codes outside the registry (0x80-0xFE are project/custom).
+// nullptr for codes outside the registry.
 const SensorTypeInfo* sensorTypeInfo(uint8_t sensor_type);
 
 struct Header {
