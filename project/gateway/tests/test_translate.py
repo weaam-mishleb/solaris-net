@@ -217,6 +217,46 @@ def test_tags_without_a_position_or_none_heard_are_not_published():
 def test_a_full_tag_report_gives_22_messages():
     assert len(translate(bytes.fromhex(vector("tag_report_max_22_tags")["hex"]), RX).messages) == 22
 
+
+# --- SENSOR_DATA -> sensors (contract section 3.6, Jira SCRUM-34) -----------------------------
+
+def _readings(name, **changes):
+    msg = translate(frame_bytes(name, **changes) if changes else bytes.fromhex(vector(name)["hex"]),
+                    RX).messages[0]
+    assert msg.topic.endswith("/sensors") and msg.payload["type"] == "sensors"
+    return {r["sensor_id"]: r for r in msg.payload["readings"]}
+
+
+def test_sensor_records_become_readings_with_contract_names_and_units():
+    r = _readings("sensor_data_two_records")
+    assert r[1] == {"sensor_id": 1, "name": "temperature", "unit": "°C", "value": 23.5}
+    assert r[2] == {"sensor_id": 2, "name": "humidity", "unit": "%RH", "value": 61.25}
+
+
+def test_a_failed_sensor_read_is_null_not_a_number():
+    assert _readings("sensor_data_read_failure")[3]["value"] is None
+
+
+def test_edge_demo_sensor_types_and_an_unknown_type():
+    records = [
+        {"sensor_id": 4, "sensor_type": 0x80, "raw": 1234},     # altitude 123.4 m
+        {"sensor_id": 26, "sensor_type": 0x85, "raw": 125},     # tilt 12.5 deg
+        {"sensor_id": 33, "sensor_type": 0x84, "raw": 2705},    # heading 270.5 deg
+        {"sensor_id": 30, "sensor_type": 0x83, "raw": -312},    # magnetic field -31.2 uT
+        {"sensor_id": 40, "sensor_type": 0x86, "raw": 17},      # not in the registry
+    ]
+    r = _readings("sensor_data_two_records", records=records)
+    assert r[4] == {"sensor_id": 4, "name": "altitude", "unit": "m", "value": 123.4}
+    assert r[26]["name"] == "tilt" and r[26]["value"] == 12.5
+    assert r[33]["name"] == "heading" and r[33]["value"] == 270.5
+    assert r[30]["unit"] == "µT" and r[30]["value"] == -31.2
+    assert r[40] == {"sensor_id": 40, "name": "type_86", "unit": "", "value": 17}
+
+
+def test_a_sensor_message_is_utf8_json():
+    msg = translate(bytes.fromhex(vector("sensor_data_two_records")["hex"]), RX).messages[0]
+    assert "°C".encode("utf-8") in msg.payload_bytes()
+
 if __name__ == "__main__":
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_") and callable(f)]
     failed = 0

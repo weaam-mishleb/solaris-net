@@ -42,6 +42,7 @@ contract before `translate()` returns it, so the Gateway cannot publish what the
 | `BATTERY_STATUS` | `solaris/nodes/<id>/battery` | `voltage` from the header's `battery_mv` / 1000; `percentage` from the body. Not published when `battery_mv` is 0 (not measured): 0 V would raise a false critical-battery alert |
 | `LOCATION` | `solaris/nodes/<id>/location` | `lat`/`lon` = `lat_e7`/`lon_e7` / 10⁷. `timestamp` = the **fix** time (node time − `fix_age_s`). Not published when `fix_age_s` = 65535 (stale) |
 | `TAG_REPORT` | `solaris/tags/<tag_id>/location`, **one per tag** | Placed at the hearing node's position. `timestamp` = node time − the tag's `age_s`; `heard_by`, BLE `rssi`, `via` = `[tag:<id>, <node>, gateway]`, `accuracy_m` from the BLE `rssi` (table `TAG_ACCURACY_M` in `translate.py`, to calibrate on the bench). Nothing published with no usable position or no tags. `publish.py` drops a sighting that is not newer than the one already published for that tag (contract §3.5) |
+| `SENSOR_DATA` | `solaris/nodes/<id>/sensors` | One message per frame, `readings[]` = every record: `sensor_id`, `name` and `unit` from the contract's registry table (§3.6, e.g. `°C`, `µT`), the scaled `value`, `null` for a failed read. A type not in the registry: `type_<hex>`, empty unit, raw value |
 | anything else | nothing | No v0.1 topic. `Translation.skipped` says why. |
 
 Every node message gets `timestamp_source`, `gw_received_at`, `fw_ver` and `seq_num`

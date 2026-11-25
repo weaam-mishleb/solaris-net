@@ -31,7 +31,7 @@ sys.path.insert(0, str(PROJECT / "tools"))
 sys.path.insert(0, str(PROJECT / "contracts"))
 from solaris_proto import ProtocolError, decode  # noqa: E402
 from validate_examples import (  # noqa: E402
-    TAG_TOPIC_TEMPLATE, TOPIC_TEMPLATE, load_schema, validate_message,
+    SENSOR_UNITS, TAG_TOPIC_TEMPLATE, TOPIC_TEMPLATE, load_schema, validate_message,
 )
 
 # seq_num = epoch * SEQ_PER_EPOCH + seq (contract v0.1 §5.5, Q2). The firmware moves to
@@ -47,7 +47,11 @@ V01_TYPE_FOR_FRAME = {
     "BATTERY_STATUS": "battery",
     "LOCATION": "location",
     "TAG_REPORT": "location",      # one solaris/tags/<tag_id>/location message per tag (section 3.5)
+    "SENSOR_DATA": "sensors",      # one message with every record of the frame (section 3.6)
 }
+
+# SensorRecord value that means "the read failed" (binary-protocol.md); published as null.
+SENSOR_READ_FAILURE = -(2**31)
 
 # fix_age_s = 65535: the fix is that old or older, so the position is not usable
 # (binary-protocol.md, Position fields). No position is published from it.
@@ -79,7 +83,7 @@ class MqttMessage:
     retain: bool = True
 
     def payload_bytes(self) -> bytes:
-        return json.dumps(self.payload, separators=(",", ":")).encode()
+        return json.dumps(self.payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
 
 
 @dataclass
@@ -178,6 +182,13 @@ def translate(data: bytes, received_at: datetime,
         payload["lat"] = round(body["lat_e7"] / 1e7, 7)
         payload["lon"] = round(body["lon_e7"] / 1e7, 7)
 
+    if mqtt_type == "sensors":
+        readings = [_reading(r) for r in frame["body"]["records"]]
+        if not readings:
+            result.skipped = "SENSOR_DATA with no records"
+            return result
+        payload["readings"] = readings
+
     payload["timestamp"] = iso_utc(timestamp)
     _add(result, MqttMessage(
         topic=TOPIC_TEMPLATE.format(device_id=frame["device_id"], type=mqtt_type), payload=payload))
@@ -215,6 +226,20 @@ def _tag_messages(frame: dict, result: Translation, base_time: datetime, timesta
         _add(result, MqttMessage(
             topic=TAG_TOPIC_TEMPLATE.format(tag_id=tag["tag_id"], type="location"), payload=payload))
     return result
+
+
+def _reading(record: dict) -> dict:
+    """One SensorRecord -> one readings[] entry (contract section 3.6). The name and unit come
+    from the contract's registry table (SENSOR_UNITS), so the units are the MQTT ones (e.g. °C)."""
+    name = record["name"]
+    if name in SENSOR_UNITS:
+        value = record["value"]                 # already scaled by the codec; None = failed read
+        unit = SENSOR_UNITS[name]
+    else:                                       # a type this Gateway does not know: raw value
+        name = f"type_{record['sensor_type']:02x}"
+        unit = ""
+        value = None if record["raw"] == SENSOR_READ_FAILURE else record["raw"]
+    return {"sensor_id": record["sensor_id"], "name": name, "unit": unit, "value": value}
 
 
 def _add(result: Translation, message: MqttMessage) -> None:
