@@ -7,7 +7,7 @@ links. Paths are relative to `project/` unless they start with `../`.
 
 | | |
 |---|---|
-| Git | `origin/main` = `ab2e4da` (2026-11-26: #21, #23, #24, #27, #28, #29, #30, #31, #32 merged). Branch **`005-ha-dashboard-telemetry`**: rebased onto it 2026-11-26, 19 local commits on top, **not pushed**, no PR yet |
+| Git | `origin/main` = `ab2e4da` (2026-11-26: #21, #23, #24, #27, #28, #29, #30, #31, #32 merged). Branch **`005-ha-dashboard-telemetry`**: rebased onto it 2026-11-26, local commits on top (Phase 11b included), **not pushed**, no PR yet |
 | Constitution | v2.0.2 (`.specify/memory/constitution.md`): `ingestor/` is Ron's folder |
 | Spec Kit feature | **`specs/005-ha-dashboard-telemetry/`** (`.specify/feature.json` points at it). US0 (field test) done on the simulator; US9 Field Console, operator view and the device-driven map done (T074–T105) |
 | Field test (spec 004, Yair, PR #23 merged) | bench test Fri 27, field test Sat/Sun, results Mon 30 |
@@ -33,6 +33,32 @@ links. Paths are relative to `project/` unless they start with `../`.
   passed, 33 skipped.
 - Local-only: `docs/pr/`; `docker/.env` still has `MOSQUITTO_ACL=acl.proposed`: the default `acl`
   needs the tag lines now that #24 is merged (T073).
+
+## 2026-11-26 inputs (Phase 11b, T106–T119, committed locally)
+
+- **Contract #29 (SCRUM-33 a)**: a `seq_num` gap is an INFO `seq_gap` (migration
+  `0003_seq_gap_audit`, applied on the stack), kept in `missing_data_events` as "seq gaps", never
+  called missing or lost. `report delivery` = LOCATION cycles received ÷ expected at
+  `--interval-s` (default 60 s), the **reporting rate at HQ**; the official field-test PDR is
+  `tools/kpi/link_report.py` on the Gateway USB log. Proposed wording for spec 003 (US2, FR-013–016,
+  SC-010) and spec 004 (KPI "Node position delivery") is in specs/005 research R18, for their
+  owners (Yair for 004): **to send**.
+- **SCRUM-33 b/c**: PR #26 (revert of #21) to be closed by Ron; no new topics before Monday
+  (SENSOR_DATA, DEVICE_STATUS, NETWORK_STATUS → contract v0.2). **Decide with Yair before Thu 27.**
+- **SCRUM-19**: sensor keys = the binary list (temperature, humidity, pressure, illuminance,
+  soil_moisture, voltage), `INT32_MIN` = null. **SCRUM-21**: tag ids derived by the Gateway; field
+  test 60 s → field-test profile stale after 150 s.
+- **Gateway branches** (`feature/gateway-seq-num`, `-hold`, `-outbox`, `-serial`, no PRs yet): held
+  and burst frames arrive in order with their real times; tests cover them (no `seq_gap`, latency
+  from `gw_received_at`, cycles by timestamp). `--log` is the PDR source.
+- **Broker**: the default `acl` has the tag topic (T111). Ron's local `docker/.env` still says
+  `MOSQUITTO_ACL=acl.proposed`: set it to `acl` (the running broker was restarted on `acl`).
+- **Map**: OpenStreetMap tiles online (active from HA, Esri World Street Map as fallback), live
+  area from Overpass when no area file matches (IndexedDB, "Save area for offline"); field-test
+  profile: no tiles, no fetch. Public Overpass was at capacity on 2026-11-26: the console retries
+  with backoff; for the field test the area file is made before leaving.
+- Records: `docs/validation/2026-11-26-console-osm.md`. Tests: host 236 passed / 33 skipped, stack
+  181 passed (both back ends), dummy demo 33/33, `ha/tests` 63, `validate_examples.py` OK.
 
 ## Feature 005, User Story 0 (field test): done on the simulator
 
