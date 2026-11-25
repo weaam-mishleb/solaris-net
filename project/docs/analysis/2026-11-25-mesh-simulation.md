@@ -31,7 +31,7 @@ The simulated USB log goes through the team's real software unchanged:
 |---|---|
 | Our codec (`encode` / `decode`) | every frame encodes and decodes back to itself, none above 165 B |
 | Yair's Gateway, `publish.py --sink-log … --dry-run` (feature/gateway-serial) | 408 frames read, **0 bad frames, 0 contract violations**. 45 BATTERY_STATUS published as MQTT v0.1 `battery`. LOCATION and TAG_REPORT are skipped: the Gateway does not translate them yet |
-| Our `link_report.py` (feature/kpi-link-report) | delivery, RSSI, SNR, hops and latency per node, as it will report the field test |
+| Our `link_report.py` | delivery, RSSI, SNR, hops and latency per node, as it will report the field test |
 
 ## Results
 
@@ -83,8 +83,8 @@ TTN) wins back 6 of those 9.5 dB, so one hop reaches about 80 % as far as at 433
    for HQ before any board is in the field.
 2. **LOCATION and TAG_REPORT stop at the Gateway.** The Gateway has no translation for them yet. Ron's
    contract for tag locations (PR #24, `solaris/tags/<tag_id>/location`) and our LOCATION/TAG_REPORT
-   frames (SCRUM-24) are both waiting for review. Once they are merged, the Gateway needs its
-   translation (Yair), and this simulator can feed it 50 moving tags.
+   frames (SCRUM-24, PR #27) are merged now, so the Gateway translation (Yair) is unblocked, and this
+   simulator can feed it 50 moving tags.
 3. **The relay makes the far node pass the 90 % KPI.** Without it, node-3 at 966 m gets 88 % at
    433 MHz and 69 % at 918 MHz. Place the relay between the Gateway and the farthest node, in the open.
 4. **917–920 MHz costs about 20 % of the range per hop, even at 16 dBm.** The final system (SCRUM-32)
@@ -112,5 +112,5 @@ points' spread as `shadowing_db`.
 | # | What | Owner |
 |---|---|---|
 | N1 | Calibrate with the field-test log (28–29.11) and update the range table for the presentation | Weaam |
-| N2 | Gateway translation of LOCATION and TAG_REPORT, tested on `sim-sink.jsonl` | Yair, after PR #24 and SCRUM-24 |
+| N2 | Gateway translation of LOCATION and TAG_REPORT, tested on `sim-sink.jsonl` | Yair (unblocked: PR #24 and #27 merged) |
 | N3 | Ron's ingestor and Home Assistant on the simulated tags, through the Gateway (full chain without boards) | Ron, Yair |
