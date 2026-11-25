@@ -92,6 +92,20 @@ Activity and Settings; HA's own panels are hidden, not deleted. HA keeps the sid
 other users use Profile > Edit sidebar, or run the script with their own token (`HA_TOKEN`).
 Stored history in Postgres is not touched. Needs `docker/.ha-token` and `docker/.mqtt-credentials`.
 
+## Tag KPIs after the field test (`tag_kpis.py`)
+
+Tag detection rate and tag placement (spec 004) from the table of true positions written on the day
+and the data service's newest sighting per tag:
+
+```bash
+docker compose -f docker/docker-compose.yml exec -T data-ingestor python -m ingestor.report     tags --since <start> --until <end> --latest --format csv > latest.csv
+python simulator/tag_kpis.py --truth truth.csv --latest latest.csv --csv tag_kpis.csv
+```
+
+`truth.csv`: `tag_id,placed_next_to,lat,lon,note` (`placed_next_to` empty for tags between nodes or
+carried). Tests: `python -m pytest -q simulator/test_tag_kpis.py`. Runbook:
+`docs/validation/2026-11-27-field-test-bench.md`.
+
 ## Continuous mode (`--loop`)
 
 ```bash
