@@ -1,0 +1,82 @@
+"""
+serial_source.py - read frames from the Gateway board over USB.
+
+The Gateway T-Beam (firmware based on Weaam's `mesh_test_sink`) prints one JSON line per
+event on USB serial (115200 baud). A received frame looks like:
+
+    {"event":"rx","rssi":-97.0,"snr":7.25,"hops":1,"rx_ms":123456,"rx_unix":0,
+     "frame":{"type":"HEARTBEAT","device_id":"f0000001",...,"body":{}}}
+
+`frame` has the same shape as tools/solaris_proto decode(). This file turns those lines into
+the `<hex> <rssi> <snr>` lines that publish.py reads: the frame is encoded back to its wire
+bytes, so it goes through exactly the same checks as a frame from any other source.
+
+Every other event (tx, delivery, status, time, help, errors) is not a frame. Errors are
+printed so they are seen; the rest is ignored. Lines that are not JSON (boot messages from
+the ESP32) are ignored too.
+
+Usage (from project/), see publish.py:
+    python gateway/publish.py --serial COM5           # live, from the board (Windows port name)
+    python gateway/publish.py --serial COM5 --log usb.jsonl   # and keep the raw lines
+    python gateway/publish.py --sink-log usb.jsonl    # replay a recorded log (field test data)
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Callable, Iterable, Iterator, TextIO
+
+from solaris_proto import ProtocolError, encode
+
+BAUD = 115200
+ERROR_EVENTS = {"rx_error", "tx_error", "fatal"}
+
+
+def sink_to_frame_lines(raw: Iterable[str], log: Callable[[str], None] = print,
+                        keep: TextIO | None = None) -> Iterator[str]:
+    """Turn the board's JSON lines into publish.py frame lines. `keep` gets every raw line."""
+    for line in raw:
+        if keep is not None:
+            keep.write(line if line.endswith("\n") else line + "\n")
+            keep.flush()
+        text = line.strip()
+        if not text.startswith("{"):
+            continue                          # ESP32 boot text, partial lines
+        try:
+            event = json.loads(text)
+        except json.JSONDecodeError:
+            continue                          # a line cut by a reset or a full buffer
+        kind = event.get("event")
+        if kind in ERROR_EVENTS:
+            log(f"board: {text}")
+            continue
+        if kind != "rx" or "frame" not in event:
+            continue
+        try:
+            data = encode(event["frame"])
+        except (ProtocolError, KeyError, TypeError, ValueError) as exc:
+            log(f"board sent a frame that does not encode ({exc!r}): {text[:120]}")
+            yield "zz"                        # counted by publish.py as "not a frame line"
+            continue
+        rssi = event.get("rssi")
+        snr = event.get("snr")
+        yield " ".join(str(x) for x in (data.hex(), rssi, snr) if x is not None)
+
+
+def serial_lines(port: str, baud: int = BAUD) -> Iterator[str]:
+    """Lines from a serial port, until Ctrl+C. Needs pyserial (gateway/requirements.txt)."""
+    try:
+        import serial  # pyserial
+    except ImportError:
+        raise SystemExit("pyserial is missing: python -m pip install -r gateway/requirements.txt")
+    try:
+        link = serial.Serial(port, baud, timeout=1)
+    except serial.SerialException as exc:
+        raise SystemExit(f"cannot open {port}: {exc}\n"
+                         "Is the board plugged in, and is no other program (e.g. a serial "
+                         "monitor) using the port?")
+    with link:
+        while True:
+            raw = link.readline()             # b"" after the 1 s timeout: just read again
+            if raw:
+                yield raw.decode("utf-8", errors="replace")

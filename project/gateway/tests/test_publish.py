@@ -13,7 +13,8 @@ from datetime import datetime, timezone
 GATEWAY = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(GATEWAY))
 
-from publish import parse_line, run, vector_lines  # noqa: E402
+from clock import ManualClock  # noqa: E402
+from publish import SendFailed, parse_line, run, vector_lines  # noqa: E402
 
 VECTORS = json.loads((GATEWAY.parent / "firmware" / "test" / "vectors" / "frames.json")
                      .read_text())["vectors"]
@@ -26,7 +27,7 @@ RX = datetime(2026, 11, 23, 21, 0, 0, tzinfo=timezone.utc)
 
 def collect(lines):
     sent = []
-    stats = run(lines, sent.append, clock=lambda: RX, log=lambda _msg: None)
+    stats = run(lines, sent.append, clock=ManualClock(RX), log=lambda _msg: None)
     return sent, stats
 
 
@@ -69,6 +70,107 @@ def test_every_golden_frame_goes_through_without_a_contract_violation():
     assert stats.published + stats.skipped == len(valid)
     assert stats.published == len(sent) > 0
 
+
+
+# --- clock rule: hold frames until the receiving device's clock is synced (§5.5) --------------
+
+BATTERY = next(v["hex"] for v in VECTORS if v.get("frame", {}).get("type") == "BATTERY_STATUS")
+SYNC = datetime(2026, 11, 24, 7, 0, 30, tzinfo=timezone.utc)
+
+
+def timed(clock, steps):
+    """Yield lines while moving the clock: steps are (seconds to wait first, line or callable)."""
+    for wait, item in steps:
+        clock.advance(wait)
+        if callable(item):
+            item()
+        else:
+            yield item
+
+
+def test_unsynced_frames_wait_then_go_out_in_order_with_their_real_receive_time():
+    clock = ManualClock()                     # not synced
+    sent = []
+    steps = [(0, HEARTBEAT), (10, BATTERY),   # received at mono 0 and 10, while unsynced
+             (20, lambda: clock.sync(SYNC)),  # mono 30: GPS fix, wall time is SYNC
+             (5, SENSOR)]                     # the next frame triggers the flush
+    stats = run(timed(clock, steps), sent.append, clock=clock, log=lambda _m: None)
+    assert [m.topic.rsplit("/", 1)[1] for m in sent] == ["heartbeat", "battery"]
+    got = [json.loads(m.payload_bytes())["gw_received_at"] for m in sent]
+    assert got == ["2026-11-24T07:00:00.000Z", "2026-11-24T07:00:10.000Z"]   # SYNC - 30 s, - 20 s
+    assert stats.held == 2 and stats.held_at_exit == 0
+
+
+def test_nothing_is_published_with_an_unsynced_clock():
+    clock = ManualClock()
+    sent = []
+    stats = run([HEARTBEAT, BATTERY], sent.append, clock=clock, log=lambda _m: None)
+    assert sent == [] and stats.held == 2 and stats.held_at_exit == 2   # counted as lost
+
+
+def test_full_hold_buffer_drops_the_oldest_and_counts_it():
+    clock = ManualClock()
+    sent = []
+    steps = [(1, HEARTBEAT), (1, BATTERY), (1, HEARTBEAT), (1, lambda: clock.sync(SYNC)),
+             (1, SENSOR)]
+    stats = run(timed(clock, steps), sent.append, clock=clock, log=lambda _m: None, capacity=2)
+    assert stats.dropped_full == 1
+    assert [m.topic.rsplit("/", 1)[1] for m in sent] == ["battery", "heartbeat"]   # oldest gone
+
+
+def test_bad_frame_is_dropped_at_once_even_while_unsynced():
+    clock = ManualClock()
+    stats = run([TRUNCATED], [].append, clock=clock, log=lambda _m: None)
+    assert stats.bad_frame == 1 and stats.held == 0 and stats.held_at_exit == 0
+
+
+# --- outage buffer: the broker goes away and comes back ---------------------------------------
+
+class Broker:
+    """A fake broker that can be switched off. Records what it accepted."""
+
+    def __init__(self):
+        self.up = True
+        self.got = []
+
+    def send(self, message):
+        if not self.up:
+            raise SendFailed("broker down")
+        self.got.append(json.loads(message.payload_bytes())["gw_received_at"])
+
+
+def switch(broker, up):
+    def flip():
+        broker.up = up
+    return flip
+
+
+def test_messages_wait_during_an_outage_and_go_out_in_order():
+    clock, broker = ManualClock(RX), Broker()
+    steps = [(0, HEARTBEAT), (1, switch(broker, False)), (1, BATTERY), (1, HEARTBEAT),
+             (1, switch(broker, True)), (1, HEARTBEAT)]
+    stats = run(timed(clock, steps), broker.send, clock=clock, log=lambda _m: None)
+    assert broker.got == ["2026-11-23T21:00:00.000Z", "2026-11-23T21:00:02.000Z",
+                          "2026-11-23T21:00:03.000Z", "2026-11-23T21:00:05.000Z"]   # all, in order
+    assert stats.published == 4 and stats.queued == 2 and stats.unsent_at_exit == 0
+
+
+def test_messages_still_waiting_when_stopped_are_counted():
+    clock, broker = ManualClock(RX), Broker()
+    broker.up = False
+    stats = run([HEARTBEAT, BATTERY], broker.send, clock=clock, log=lambda _m: None)
+    assert broker.got == [] and stats.unsent_at_exit == 2 and stats.published == 0
+    assert stats.queued == 2
+
+
+def test_full_outage_buffer_drops_the_oldest_and_counts_it():
+    clock, broker = ManualClock(RX), Broker()
+    steps = [(0, switch(broker, False)), (1, HEARTBEAT), (1, BATTERY), (1, HEARTBEAT),
+             (1, switch(broker, True)), (1, SENSOR)]          # SENSOR: no message, just a flush
+    stats = run(timed(clock, steps), broker.send, clock=clock, log=lambda _m: None,
+                outbox_capacity=2)
+    assert stats.dropped_outbox == 1
+    assert broker.got == ["2026-11-23T21:00:02.000Z", "2026-11-23T21:00:03.000Z"]  # oldest gone
 
 if __name__ == "__main__":
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_")]
