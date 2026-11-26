@@ -58,10 +58,14 @@ SENSOR_READ_FAILURE = -(2**31)
 FIX_AGE_STALE = 0xFFFF
 
 # BLE signal strength at the hearing node -> how far the tag may be from that node, in
-# metres (contract section 3.5, accuracy_m). A first table, to calibrate on the bench test
-# (spec 004): (weakest rssi in the band, metres).
-TAG_ACCURACY_M = ((-60, 10), (-70, 20), (-80, 30), (-90, 50))
-TAG_ACCURACY_FAR_M = 80
+# metres (contract section 3.5, accuracy_m): an upper bound, so the circle on the map holds
+# the tag. Measured on 2026-11-26 with a phone in iBeacon mode (the field test's tags) and
+# edge_demo node 631fb25d outdoors: 1 m -62/-63, 2-3 m -72/-73, 5 m -68/-70, 10 m -78/-80,
+# 20 m -93 dBm (docs/validation/2026-11-26-gateway-tags.md). BLE RSSI varies by about
+# 10 dB at one distance (phone orientation, hand, body), so the bands overlap on purpose.
+# A dedicated beacon transmits stronger: re-measure if the tags change.
+TAG_ACCURACY_M = ((-65, 3), (-75, 8), (-85, 15), (-95, 25))
+TAG_ACCURACY_FAR_M = 40
 
 
 def tag_accuracy_m(rssi: int) -> int:
