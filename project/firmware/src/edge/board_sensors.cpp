@@ -75,8 +75,12 @@ bool Qmi8658Sensor::begin() {
     imu_spi.begin(kImuSck, kImuMiso, kImuMosi, kImuCs);
     spi_started = true;
   }
+  // The first transactions right after the rail comes up can read 0: try a few.
   uint8_t id = 0;
-  imuRead(kWhoAmI, &id, 1);
+  for (int attempt = 0; attempt < 5 && id != kWhoAmIValue; attempt++) {
+    if (attempt > 0) delay(10);
+    imuRead(kWhoAmI, &id, 1);
+  }
   found_ = id == kWhoAmIValue;
   if (!found_) return false;
   imuWrite(kCtrl1, 0x40);  // 4-wire SPI, address auto-increment, little-endian
@@ -92,16 +96,19 @@ size_t Qmi8658Sensor::read(Measurement* out, size_t cap) {
   uint8_t d[14];
   bool ok = found_;
   if (ok) {
-    // Gyroscope start-up is the slow part; wait for both data-ready bits.
+    // Gyroscope start-up (~60 ms) is the slow part. Wait for both data-ready
+    // bits, but read anyway after 200 ms: the output registers are updated
+    // continuously, and STATUS0 behaves differently between chip revisions.
     uint32_t start = millis();
     uint8_t status = 0;
     do {
       delay(5);
       imuRead(kStatus0, &status, 1);
-    } while ((status & 0x03) != 0x03 && millis() - start < 150);
-    ok = (status & 0x03) == 0x03;
-    if (ok) imuRead(kTempL, d, sizeof(d));  // TEMP_L .. GZ_H
-    imuWrite(kCtrl7, 0x00);                 // both off until the next wake-up
+    } while ((status & 0x03) != 0x03 && millis() - start < 200);
+    imuRead(kTempL, d, sizeof(d));  // TEMP_L .. GZ_H
+    imuWrite(kCtrl7, 0x00);         // both off until the next wake-up
+    // Gravity is always there: all-zero acceleration means no data, not a reading.
+    ok = (d[2] | d[3] | d[4] | d[5] | d[6] | d[7]) != 0;
   }
   double ax = ok ? le16(d + 2) / solaris::edge::kImuAccelLsbPerG : NAN;
   double ay = ok ? le16(d + 4) / solaris::edge::kImuAccelLsbPerG : NAN;
@@ -120,30 +127,36 @@ size_t Qmi8658Sensor::read(Measurement* out, size_t cap) {
 // ---- QMC6310 magnetometer on I2C ------------------------------------------------------
 // On Wire (GPIO 17/18) with the BME280, address 0x1C, powered from ALDO2.
 
-static const uint8_t kMagAddress = 0x1C;
+// QMC6310U is 0x1C (MeshCore's Supreme variant); the QMC6310N variant is 0x3C.
+static const uint8_t kMagAddresses[] = {0x1C, 0x3C};
+static uint8_t mag_address = 0x1C;  // the one that answered
 static const uint8_t kMagChipId = 0x00, kMagChipIdValue = 0x80;
 static const uint8_t kMagData = 0x01, kMagStatus = 0x09, kMagCtrl1 = 0x0A, kMagCtrl2 = 0x0B, kMagSign = 0x29;
 
 static bool magWrite(uint8_t reg, uint8_t value) {
-  Wire.beginTransmission(kMagAddress);
+  Wire.beginTransmission(mag_address);
   Wire.write(reg);
   Wire.write(value);
   return Wire.endTransmission() == 0;
 }
 
 static bool magRead(uint8_t reg, uint8_t* buf, size_t n) {
-  Wire.beginTransmission(kMagAddress);
+  Wire.beginTransmission(mag_address);
   Wire.write(reg);
   if (Wire.endTransmission(false) != 0) return false;
-  if (Wire.requestFrom((int)kMagAddress, (int)n) != (int)n) return false;
+  if (Wire.requestFrom((int)mag_address, (int)n) != (int)n) return false;
   for (size_t i = 0; i < n; i++) buf[i] = Wire.read();
   return true;
 }
 
 bool Qmc6310Sensor::begin() {
   Wire.begin(PIN_BOARD_SDA, PIN_BOARD_SCL);
-  uint8_t id = 0;
-  found_ = magRead(kMagChipId, &id, 1) && id == kMagChipIdValue;
+  found_ = false;
+  for (size_t a = 0; a < sizeof(kMagAddresses) && !found_; a++) {
+    mag_address = kMagAddresses[a];
+    uint8_t id = 0;
+    found_ = magRead(kMagChipId, &id, 1) && id == kMagChipIdValue;
+  }
   if (!found_) return false;
   // Datasheet start-up: axis signs, set/reset on with the 8 gauss range, then
   // continuous mode at 200 Hz.
@@ -162,8 +175,10 @@ size_t Qmc6310Sensor::read(Measurement* out, size_t cap) {
       delay(5);
       if (!magRead(kMagStatus, &status, 1)) status = 0;
     } while (!(status & 0x01) && millis() - start < 100);
-    ok = (status & 0x01) && magRead(kMagData, d, sizeof(d));
+    ok = magRead(kMagData, d, sizeof(d));
     magWrite(kMagCtrl1, 0x00);  // suspend until the next wake-up
+    // The Earth's field is never exactly zero on all three axes.
+    ok = ok && (d[0] | d[1] | d[2] | d[3] | d[4] | d[5]) != 0;
   }
   double mx = ok ? le16(d) / solaris::edge::kMagLsbPerUt : NAN;
   double my = ok ? le16(d + 2) / solaris::edge::kMagLsbPerUt : NAN;

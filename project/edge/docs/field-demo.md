@@ -53,6 +53,36 @@ Every wake-up also has, as in `edge`:
 Codes 0x80–0x85 are new in the sensor type registry (binary-protocol.md). The C++ and Python
 codecs print their names and values.
 
+## Check every board before the demo (5 minutes per board)
+
+With USB plugged in (bench mode), type `sensors` in the serial monitor. The node reads every chip
+now and prints it without sending:
+
+```
+{"event":"sensors","drivers":4,"found":4,"records":20,"failed":0,"out_of_range":0,...}
+```
+
+- **`"found":4` and `"failed":0`**: all four drivers answered (BME280, board/PMU, IMU, magnetometer).
+  `"found":3` with null values for ids 20–27 (or 30–33) means the IMU (or the magnetometer) did not
+  answer: reflash, power-cycle (unplug USB **and** battery), try again. If it persists, that board
+  shows only the other sensors; the rest of the demo is not affected.
+- Sanity values, board lying flat on a table:
+
+| Check | Expect |
+|---|---|
+| Acceleration Z (id 22) | about +1.0 g, X and Y near 0 |
+| Tilt (26) | near 0; on its side ~90 |
+| Rotation (23–25) | near 0 while still; jumps when you turn it during the reading |
+| Heading (33) | changes as you rotate the board flat (not calibrated, keep it away from laptops and metal) |
+| Temperature (1) | room temperature, a few °C high inside a box |
+| Pressure (3), altitude (4) | ~1000–1020 hPa; altitude within tens of metres (set `EDGE_SEA_LEVEL_HPA` to the day's value for better) |
+| Battery (10) / USB (11) | ~3.6–4.2 V with a cell / ~5 V on USB |
+
+- The BME280 is tried at 0x77 and 0x76, and the magnetometer at 0x1C and 0x3C (QMC6310U / N), so
+  either version of the board works.
+- While sensors are read, the PMU powers the magnetometer/IMU rail (ALDO2) and the SD slot (BLDO1),
+  about 50 ms per wake-up; both are off the rest of the time.
+
 ## Where to see it
 
 - **On the Gateway laptop**: the `mesh_test_sink` board prints every frame it receives as a JSON
@@ -60,9 +90,8 @@ codecs print their names and values.
   `rssi`, `snr`, `hops`. `gateway/publish.py --serial … --log demo.jsonl` keeps them in a file.
 - **On the node** (USB, `pio device monitor`): the `wake` line has the same reading, plus GPS and BLE
   counters.
-- **Home Assistant**: node positions and tags (spec 004). SENSOR_DATA has no MQTT topic yet (the
-  Gateway skips it), so the extra sensors show on the laptop, not in HA, until Yair and Ron add it
-  (SCRUM-19, spec 005).
+- **Home Assistant**: node positions and tags (spec 004), and every sensor reading on
+  `solaris/nodes/<device_id>/sensors` (contract #37, Gateway #41, SCRUM-34).
 
 ## Demo script (suggested)
 
