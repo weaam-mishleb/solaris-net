@@ -452,16 +452,27 @@ and `validate_examples.py` pass.
 **Goal**: every on-board sensor of the `edge_demo` build shown in HA and in the Field Console
 (spec US11, FR-082 to FR-087, SC-022). **Independent Test**: quickstart V35–V37.
 
-- [X] T121 [US11] ⛔ contract: branch `contract/mqtt-v0.1-sensors` from `origin/main`, `contracts/` only: §3.6 `sensors` (topic, `readings[]`, registry names/units, `null` = failed read), §1, §2, §4, §5.5, §6, Q7, sign-off; schema def `sensors`; validator (type, unique `sensor_id`, registry units); examples; push and open the PR with the reviewers named (needed by Sat 28). Done: c209571 pushed; PR opened from the compare link by Ron (gh not logged in here), body `docs/pr/contract-sensors-pr-body.md`; 18 valid, 25 invalid examples OK.
-- [X] T122 [P] [US11] `docker/mosquitto/config/acl.proposed`: `publisher` may write `solaris/nodes/+/sensors` (FR-087). Done (plus the header note); the stack runs on it for V35.
+- [X] T121 [US11] Contract PR #37 (`contract/mqtt-v0.1-sensors`) **merged into `main` (2026-11-26)**: §3.6 `sensors` (`readings[]`, registry names/units incl. #38 `°C`/`µT`, `null` = failed read), schema, validator, examples (`18 valid, 25 invalid, 5 doc examples -> OK`).
+- [X] T122 [P] [US11] Promoted `solaris/nodes/+/sensors` and `datapublisher`/`solaris/data/#` from `acl.proposed` into default `docker/mosquitto/config/acl`; `MOSQUITTO_ACL=acl` active.
 - [X] T123 [US11] Ingestor: `SensorsMessage` in `ingestor/models/telemetry.py`; `SensorReading` and `IngestResult.readings` in `ingestor/storage/base.py`; migration `0004_sensor_readings` (data-model.md §12 `SensorReading.device_id`, `.timestamp`, `.received_at`, `.gw_received_at`, `.seq_num`, `.sensor_id`, `.name`, `.unit`, `.value`); `memory.py`/`postgres.py` save and `sensor_readings(since, until, device_id, latest)`; worker stores one row per reading (FR-082). Done; migration applied on the stack (0003 -> 0004).
-- [X] T124 [US11] `report sensors` (`--device`, `--latest`, CSV) in `ingestor/report.py`; tests on both back ends (`ingestor/tests/test_sensors.py`), skipped while the shared validator lacks `sensors` (FR-083, FR-087). Done: 208 passed in the stack.
+- [X] T124 [US11] `report sensors` (`--device`, `--latest`, CSV) in `ingestor/report.py`; tests on both back ends (`ingestor/tests/test_sensors.py`) (FR-083, FR-087). Done: 213 passed in the stack.
 - [X] T125 [US11] HA: `solaris_ingest` takes `solaris/nodes/+/sensors` (contract checks), registers new `<name>_<sensor_id>` keys through one script `solaris_publish_sensor_discovery` with the mapping `&solaris_sensor_classes` and the diagnostic ids (data-model.md §12), adds them to `NodeRecord.readings`; `solaris_remove_node` clears them; `ha/tests` check the mapping and the removal (FR-084). Done: `ha/tests/test_sensors_ha.py`; V35 live.
-- [X] T126 [US11] Field Console: HaSource readings with sparklines (HA history over the last hours, then live state changes), up to 12 tiles ordered by `sensor_id`; no per-type code (FR-085). Done: panel `?v=12`; V37 12 tiles, 11 sparklines.
+- [X] T126 [US11] Field Console: HaSource readings with sparklines (HA history over the last hours, then live state changes), all 20 `edge_demo` channels ordered by `sensor_id` with 4 visible states (`value`, `failed`, `stale`, `never`) and `20/20` counter; no per-type code (FR-085, FT-01 F03). Done: panel `?v=14`.
 - [X] T127 [P] [US11] Simulator: `map_demo.py --sensors` publishes the 20 `edge_demo` readings per node every `--interval` (slow random walks, the tilt failing), validated by the shared contract validator (FR-086). Done.
-- [X] T128 [US11] Validation V35–V37 on the stack with screenshots, `docs/validation/2026-11-27-node-sensors.md`; READMEs (SC-022). Done: PASS with simulated readings; boards pending the Gateway topic (SCRUM-33 c).
+- [X] T128 [US11] Validation V35–V37 on the stack (`docs/validation/2026-11-27-node-sensors.md`) and 10-minute end-to-end Gateway validation with Yair's merged PRs #39/#40/#41 (`docs/validation/2026-11-26-e2e-gateway.md`; FR-005/FR-007 and SCRUM-34 no longer block). Done: PASS.
 
-**Checkpoint**: V35–V37 pass on the `acl.proposed` broker; the contract PR is open with its reviewers.
+### Phase 12b: FT-01 v1.2 Field-Test HQ Readiness (2026-11-26)
+
+- [X] T131 [US0] **Done 2026-11-26**: Offline detection in seconds (`input_number.solaris_report_interval_s`, default 30 s, min 10 s, step 5 s, 10 s sweep, migration `solaris_defaults_seeded_v3`) shared by HA and Field Console (`ha-source.js`) so both agree on stale (`75 s`) and offline (`90 s`) (FT-01 F06).
+- [X] T132 [US0] **Done 2026-11-26**: Node link metrics (`RSSI`, `SNR`, `hops`, `seq_num`) published via `solaris/ha/nodes/<id>/link` as HA diagnostic sensors and shown with sparklines in Field Console device panel; `seq_gap` stays `INFO` only (FT-01 F02).
+- [X] T133 [US11] **Done 2026-11-26**: 4 visible sensor states (`value`, `failed (null)`, `stale` with age via `in_last_frame`, `never received`) and `20/20` channel counter per node in Field Console (`?v=14`) (FT-01 F03).
+- [X] T134 [US0] **Done 2026-11-26**: Exact unrounded lat/lon on node trackers with `fix_age_s` and `satellites` attributes displayed in Field Console (FT-01 F04, §6).
+- [X] T135 [US0] **Done 2026-11-26**: Clean start helper `simulator/tools/clean_for_field.py` (process check, retained `solaris/#` & discovery clear, HA tidy, session start marker) and software versions reporter `simulator/tools/hq_versions.py` (FT-01 §6, §8).
+- [X] T136 [US0] **Done 2026-11-26**: Evidence exporter `python -m ingestor.report export --since ... --until ... --out <dir>` writing per-kind CSVs + `summary.json`/`summary.txt` (incl. `20/20` channels and `offline_periods`) with unit tests (FT-01 §8).
+- [X] T137 [US9] **Done 2026-11-26**: Automatic online/offline map in `field-console.js` (1-tile online probe every 60 s, `Online map`/`Offline map`/`No map data` badge, Overpass background fetch `2–15 km` with ≥ 60 s cooldown, `Prepare map for site`, `My location` click-only, `Set Gateway`, and `50 m – 1 km` Gateway distance rings ON by default when offline) + `ha/tests` coverage (`71 passed`).
+- [X] T138 [US0] **Done 2026-11-26**: Field-day material (`docs/field-test/hq-runbook.md`, `docs/field-test/hq-results-template.md`) and 10-minute E2E Gateway validation (`docs/validation/2026-11-26-e2e-gateway.md` with light + dark screenshots).
+
+**Checkpoint**: #37/#38/#39/#40/#41 merged on `main`; default `acl` active; 10-minute E2E Gateway validation (F01–F06, 50 tags, 20/20 channels) PASS.
 
 ---
 
