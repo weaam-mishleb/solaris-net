@@ -59,8 +59,8 @@ FIX_AGE_STALE = 0xFFFF
 
 # BLE signal strength at the hearing node -> how far the tag may be from that node, in
 # metres (contract section 3.5, accuracy_m): an upper bound, so the circle on the map holds
-# the tag. Measured on 2026-11-26 with a phone in iBeacon mode (the field test's tags) and
-# edge_demo node 631fb25d outdoors: 1 m -62/-63, 2-3 m -72/-73, 5 m -68/-70, 10 m -78/-80,
+# the tag. First calibration, 2026-11-26: a phone in iBeacon mode (the field test's tags) and
+# edge_demo node 631fb25d outdoors, distances estimated by eye (no tape measure): 1 m -62/-63, 2-3 m -72/-73, 5 m -68/-70, 10 m -78/-80,
 # 20 m -93 dBm (docs/validation/2026-11-26-gateway-tags.md). BLE RSSI varies by about
 # 10 dB at one distance (phone orientation, hand, body), so the bands overlap on purpose.
 # A dedicated beacon transmits stronger: re-measure if the tags change.

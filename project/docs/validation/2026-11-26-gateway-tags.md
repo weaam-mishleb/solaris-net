@@ -5,7 +5,7 @@
 board without Weaam's USB flush fix, PR #43). **Gateway code**: `main` plus PR #45.
 **Status**: ✅ A phone in iBeacon mode was heard by the node, sent in TAG_REPORT with the node's GPS
 position, and published by the Gateway as `solaris/tags/00000001/location`: 36 frames, 36 published,
-0 bad frames, 0 contract violations. The RSSI measured at 1–20 m sets a new `accuracy_m` table.
+0 bad frames, 0 contract violations. The RSSI at distances estimated by eye (about 1–20 m) sets a first `accuracy_m` table.
 
 ## Setup
 
@@ -23,6 +23,9 @@ On the subscriber (`watch.py`), each tag message carried `tag_id` `00000001`, `h
 the frame's `seq_num`. The tag time (node time − `age_s`) was about 3 s before `gw_received_at`.
 
 ## RSSI against distance (phone as the tag)
+
+**The distances were estimated by eye, not measured** (no tape measure), so each one is approximate;
+the table below is a first calibration. Re-measure with a tape at the bench or field test.
 
 | Distance from the node | RSSI dBm (each TAG_REPORT) |
 |---|---|
