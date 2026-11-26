@@ -277,3 +277,38 @@ def test_profiles_dev_online_field_test_offline():
     prof_ft = prof["field-test"]
     assert prof_ft["online_fallback"] is False   # FR-076: no tiles and no live area fetch in the field test
 
+
+def test_ft01_map_rings_online_probe_prepare_site_and_my_location():
+    """Part 3.2: distance rings (50 m..1 km), online/offline badge, Overpass cooldown & bounds,
+    Prepare map for site, and My location (click-only)."""
+    text = (WWW / "field-console.js").read_text(encoding="utf-8")
+    assert "const RING_RADII_M = [50, 100, 150, 200, 300, 500, 750, 1000]" in text
+    assert "const LIVE_MIN_M = 2000, LIVE_MAX_M = 15000" in text
+    assert "const LIVE_COOLDOWN_MS = 60_000" in text
+    assert "const NET_CHECK_MS = 60_000" in text
+    assert "id=\"map-badge\"" in text and "id=\"rings\"" in text
+    assert "id=\"prep-site\"" in text and "id=\"prep-bar\"" in text
+    assert "id=\"set-gw\"" in text and "id=\"my-loc\"" in text
+    # My location is invoked ONLY inside _myLocation() wired to #my-loc click, never automatically
+    assert text.count("geolocation.getCurrentPosition") == 1
+    assert "this.$('my-loc').addEventListener('click', () => this._myLocation())" in text
+
+
+def test_ft01_offline_seconds_link_metrics_and_four_sensor_states():
+    """Part 2.1-2.4: report interval in seconds, 10 s offline sweep, link diagnostic sensors,
+    20-channel 4-state sensors, and exact lat/lon with fix_age_s/satellites."""
+    pkg_text = (PROJECT / "ha" / "packages" / "solaris.yaml").read_text(encoding="utf-8")
+    assert "solaris_report_interval_s:" in pkg_text
+    assert 'seconds: "/10"' in pkg_text
+    for obj in ("sensor/rssi", "sensor/snr", "sensor/hops", "sensor/seq_num"):
+        assert f"- {obj}" in pkg_text
+    assert "'in_last_frame'" in pkg_text and '"fix_age_s"' in pkg_text and '"satellites"' in pkg_text
+
+    src = (WWW / "console" / "ha-source.js").read_text(encoding="utf-8")
+    assert "input_number.solaris_report_interval_s" in src
+    assert "input_number.solaris_offline_missed_reports" in src
+    assert "const MAX_TILES = 20" in src
+    for st in ("'failed'", "'stale'", "'never'"):
+        assert st in src
+    assert "console.fact.channels" in src and "console.fact.snr" in src and "console.fact.seq" in src
+

@@ -117,3 +117,40 @@ def test_delivery_default_interval_is_the_field_test_s(filled, capsys):
                     "--device", "sim-01", "--format", "csv")
     assert config.LOCATION_INTERVAL_S == 30 and code == 0
     assert out.splitlines()[1].split(",")[:4] == ["sim-01", "4", "3", "10"]   # cycles 0, 2 and 6 of 10
+
+
+def test_export_writes_all_csvs_and_per_node_summary(memory_repo, tmp_path, capsys):
+    import json
+    from ingestor.storage.base import SensorReading, TagSighting
+
+    memory_repo.save(IngestResult(record=TelemetryRow("n1", "heartbeat", at(0), at(0), seq_num=1)))
+    memory_repo.save(IngestResult(record=TelemetryRow("n1", "battery", at(10), at(10), seq_num=2, voltage=4.0, percentage=88.0)))
+    memory_repo.save(IngestResult(record=TelemetryRow("n1", "location", at(20), at(20), seq_num=3, lat=32.1, lon=35.17)))
+    memory_repo.save(IngestResult(
+        record=TelemetryRow("n1", "sensors", at(30), at(30), seq_num=4),
+        readings=[SensorReading("n1", at(30), at(30), sid, "temperature", "°C", 23.0, seq_num=4)
+                  for sid in report.EDGE_DEMO_SENSOR_IDS],
+    ))
+    memory_repo.save(IngestResult(tag=TagSighting(
+        tag_id="a1b20001", heard_by="n1", timestamp=at(35), received_at=at(35),
+        lat=32.1, lon=35.17, accuracy_m=15.0, rssi=-62, via=["tag:a1b20001", "n1", "gateway"],
+        seq_num=5, timestamp_source="node",
+    )))
+    memory_repo.save(IngestResult(audits=[
+        AuditEntry(AuditEvent.NODE_OFFLINE, "n1", at(100), Severity.WARNING, {}),
+        AuditEntry(AuditEvent.NODE_ONLINE, "n1", at(280), Severity.INFO, {}),
+        AuditEntry(AuditEvent.MESSAGE_REJECTED, "n1", at(40), Severity.WARNING, {"reason": "bad"}),
+    ]))
+
+    code, out = run(memory_repo, capsys, "export", "--since", "2026-11-23T09:59Z",
+                    "--until", "2026-11-23T10:10Z", "--out", str(tmp_path))
+    assert code == 0 and "channels=20/20" in out
+    for fname in ("positions.csv", "tag_sightings.csv", "sensor_readings.csv", "battery.csv",
+                  "heartbeat.csv", "rejected.csv", "audit.csv", "summary.json", "summary.txt"):
+        assert (tmp_path / fname).is_file(), fname
+    summary = json.loads((tmp_path / "summary.json").read_text(encoding="utf-8"))
+    n1 = summary["nodes"]["n1"]
+    assert n1["channels"] == "20/20"
+    assert n1["unique_messages"] == 5
+    assert len(n1["offline_periods"]) == 1 and n1["offline_periods"][0]["duration_s"] == 180.0
+    assert summary["rejected_count"] == 1 and summary["unique_tags"] == ["a1b20001"]

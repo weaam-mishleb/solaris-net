@@ -18,6 +18,7 @@ import io
 import json
 import sys
 from datetime import datetime, timezone
+from pathlib import Path
 
 from ingestor import config
 from ingestor.analytics.cycles import location_cycles, totals
@@ -76,6 +77,11 @@ def build_parser() -> _Parser:
     common(p)
     p.add_argument("--tag", default=None, help="one tag_id (8 hex digits)")
     p.add_argument("--latest", action="store_true", help="only the newest sighting of each tag")
+    p = sub.add_parser("export", help="export FT-01 §8 evidence CSVs and per-node summary to a folder")
+    p.add_argument("--since", type=parse_time, required=True)
+    p.add_argument("--until", type=parse_time, default=None, help="default: now")
+    p.add_argument("--device", default=None)
+    p.add_argument("--out", type=Path, required=True, help="output directory for CSVs and summary")
     return ap
 
 
@@ -187,8 +193,177 @@ def cmd_sensors(repo: TelemetryRepository, a) -> str:
     return render(SENSOR_HEADER, rows, a.format, numeric_from=99)
 
 
+# Expected edge_demo sensor_ids (edge/docs/field-demo.md, FT-01 F03): 20 channels per node.
+EDGE_DEMO_SENSOR_IDS = (1, 2, 3, 4, 10, 11, 12, 13, 20, 21, 22, 23, 24, 25, 26, 27, 30, 31, 32, 33)
+
+
+def _write_csv(path: Path, header: list[str], rows: list[list]) -> int:
+    path.write_text(render(header, rows, "csv"), encoding="utf-8")
+    return len(rows)
+
+
+def cmd_export(repo: TelemetryRepository, a) -> str:
+    """FT-01 §8 evidence export: CSV per telemetry/audit kind + per-node summary."""
+    out_dir: Path = a.out
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    all_recs = [r for r in repo.records(since=a.since, until=a.until, device_id=a.device)]
+    locs = [r for r in all_recs if r.msg_type == "location"]
+    bats = [r for r in all_recs if r.msg_type == "battery"]
+    hbs = [r for r in all_recs if r.msg_type == "heartbeat"]
+    tags = repo.tag_sightings(a.since, a.until, heard_by=a.device, latest=False)
+    sensors = repo.sensor_readings(a.since, a.until, device_id=a.device, latest=False)
+    audits = repo.audit_entries(device_id=a.device, since=a.since, until=a.until)
+    rejected = [e for e in audits if e.event_type == AuditEvent.MESSAGE_REJECTED]
+
+    def _extra_json(d: dict | None) -> str:
+        return json.dumps(d or {}, separators=(",", ":"), sort_keys=True)
+
+    counts = {
+        "positions.csv": _write_csv(
+            out_dir / "positions.csv",
+            ["received_at", "timestamp", "device_id", "lat", "lon", "location_age_sec",
+             "seq_num", "gw_received_at", "timestamp_source", "extra_data"],
+            [[iso(r.received_at), iso(r.timestamp), r.device_id, r.lat, r.lon, r.location_age_sec,
+              r.seq_num, iso(r.gw_received_at) if r.gw_received_at else None, r.timestamp_source,
+              _extra_json(r.extra_data)] for r in locs],
+        ),
+        "tag_sightings.csv": _write_csv(
+            out_dir / "tag_sightings.csv",
+            TAG_HEADER,
+            [[iso(t.received_at), iso(t.timestamp), t.tag_id, t.heard_by, t.lat, t.lon, t.accuracy_m,
+              t.rssi, t.hops, t.path, t.seq_num, iso(t.gw_received_at) if t.gw_received_at else None,
+              "true" if t.frame_repeat else "false", t.timestamp_source] for t in tags],
+        ),
+        "sensor_readings.csv": _write_csv(
+            out_dir / "sensor_readings.csv",
+            SENSOR_HEADER,
+            [[iso(r.received_at), iso(r.timestamp), r.device_id, r.sensor_id, r.name,
+              None if r.value is None else f"{r.value:g}", r.unit, r.seq_num] for r in sensors],
+        ),
+        "battery.csv": _write_csv(
+            out_dir / "battery.csv",
+            ["received_at", "timestamp", "device_id", "voltage", "percentage", "seq_num",
+             "latency_sec", "gw_received_at", "timestamp_source", "extra_data"],
+            [[iso(r.received_at), iso(r.timestamp), r.device_id, r.voltage, r.percentage, r.seq_num,
+              r.latency_sec, iso(r.gw_received_at) if r.gw_received_at else None, r.timestamp_source,
+              _extra_json(r.extra_data)] for r in bats],
+        ),
+        "heartbeat.csv": _write_csv(
+            out_dir / "heartbeat.csv",
+            ["received_at", "timestamp", "device_id", "seq_num", "latency_sec",
+             "gw_received_at", "timestamp_source", "extra_data"],
+            [[iso(r.received_at), iso(r.timestamp), r.device_id, r.seq_num, r.latency_sec,
+              iso(r.gw_received_at) if r.gw_received_at else None, r.timestamp_source,
+              _extra_json(r.extra_data)] for r in hbs],
+        ),
+        "rejected.csv": _write_csv(
+            out_dir / "rejected.csv",
+            ["occurred_at", "event_type", "severity", "device_id", "details"],
+            [[iso(e.occurred_at), e.event_type.value, e.severity.value, e.device_id,
+              _extra_json(e.details)] for e in rejected],
+        ),
+        "audit.csv": _write_csv(
+            out_dir / "audit.csv",
+            ["occurred_at", "event_type", "severity", "device_id", "details"],
+            [[iso(e.occurred_at), e.event_type.value, e.severity.value, e.device_id,
+              _extra_json(e.details)] for e in audits],
+        ),
+    }
+
+    # Build per-node summary
+    devs = sorted(
+        {r.device_id for r in all_recs}
+        | {t.heard_by for t in tags}
+        | {r.device_id for r in sensors}
+        | {e.device_id for e in audits if e.device_id}
+    )
+    nodes_summary: dict[str, dict] = {}
+    for dev in devs:
+        d_recs = [r for r in all_recs if r.device_id == dev]
+        d_tags = [t for t in tags if t.heard_by == dev]
+        d_sens = [r for r in sensors if r.device_id == dev]
+        d_auds = sorted([e for e in audits if e.device_id == dev], key=lambda e: e.occurred_at)
+
+        by_type: dict[str, int] = {}
+        unique_keys: set[tuple[str, str, int | None]] = set()
+        times: list[datetime] = []
+        for r in d_recs:
+            by_type[r.msg_type] = by_type.get(r.msg_type, 0) + 1
+            unique_keys.add((r.device_id, r.msg_type, r.seq_num))
+            times.append(r.received_at)
+        tag_frames = sum(1 for t in d_tags if not t.frame_repeat)
+        if d_tags:
+            by_type["tag_frames"] = tag_frames
+            by_type["tag_sightings"] = len(d_tags)
+            for t in d_tags:
+                if not t.frame_repeat:
+                    unique_keys.add((dev, "tag_location", t.seq_num))
+                times.append(t.received_at)
+
+        seen_sids = {r.sensor_id for r in d_sens}
+        expected_hit = sorted(seen_sids & set(EDGE_DEMO_SENSOR_IDS))
+        expected_absent = sorted(set(EDGE_DEMO_SENSOR_IDS) - seen_sids)
+
+        offline_periods: list[dict] = []
+        off_start: datetime | None = None
+        for e in d_auds:
+            if e.event_type == AuditEvent.NODE_OFFLINE:
+                if off_start is None:
+                    off_start = e.occurred_at
+            elif e.event_type == AuditEvent.NODE_ONLINE and off_start is not None:
+                offline_periods.append({
+                    "offline_at": iso(off_start),
+                    "online_at": iso(e.occurred_at),
+                    "duration_s": round((e.occurred_at - off_start).total_seconds(), 2),
+                })
+                off_start = None
+        if off_start is not None:
+            offline_periods.append({"offline_at": iso(off_start), "online_at": None, "duration_s": None})
+
+        seq_gaps = [e for e in d_auds if e.event_type == AuditEvent.SEQ_GAP]
+        nodes_summary[dev] = {
+            "messages_by_type": by_type,
+            "unique_messages": len(unique_keys),
+            "first_seen": iso(min(times)) if times else None,
+            "last_seen": iso(max(times)) if times else None,
+            "channels": f"{len(expected_hit)}/{len(EDGE_DEMO_SENSOR_IDS)}",
+            "channels_seen": sorted(seen_sids),
+            "channels_not_seen": expected_absent,
+            "offline_periods": offline_periods,
+            "seq_gap_info_events": len(seq_gaps),
+            "seq_skipped_total": sum(int(e.details.get("skipped_count", 0)) for e in seq_gaps),
+        }
+
+    summary = {
+        "window": {"since": iso(a.since), "until": iso(a.until)},
+        "files": counts,
+        "rejected_count": len(rejected),
+        "unique_tags": sorted({t.tag_id for t in tags}),
+        "nodes": nodes_summary,
+    }
+    (out_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+
+    lines = [
+        f"Solaris FT-01 Evidence Export ({iso(a.since)} .. {iso(a.until)})",
+        "Files: " + ", ".join(f"{k}={v}" for k, v in counts.items()),
+        f"Unique tags: {len(summary['unique_tags'])} | Rejected messages: {len(rejected)}",
+        "",
+    ]
+    for dev, info in nodes_summary.items():
+        lines.append(
+            f"{dev}: unique={info['unique_messages']} by_type={info['messages_by_type']} "
+            f"channels={info['channels']} seq_gaps(INFO)={info['seq_gap_info_events']} "
+            f"offline_periods={len(info['offline_periods'])} "
+            f"window={info['first_seen']}..{info['last_seen']}"
+        )
+    txt = "\n".join(lines) + "\n"
+    (out_dir / "summary.txt").write_text(txt, encoding="utf-8")
+    return txt
+
+
 COMMANDS = {"delivery": cmd_delivery, "latency": cmd_latency, "stats": cmd_stats, "audit": cmd_audit,
-            "tags": cmd_tags, "sensors": cmd_sensors}
+            "tags": cmd_tags, "sensors": cmd_sensors, "export": cmd_export}
 
 
 def main(argv: list[str] | None = None, repo: TelemetryRepository | None = None) -> int:

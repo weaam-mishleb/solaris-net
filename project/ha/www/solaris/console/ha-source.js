@@ -14,7 +14,18 @@ const LOG_ROWS = 80;                  // ingest log length (FR-056)
 const TAG_RECENT_MS = 15 * 60e3;      // "Tags seen" KPI: heard in the last 15 min
 const HIST_MS = 6 * 3600e3;           // sparkline history loaded from HA for a reading (US11, FR-085)
 const HIST_POINTS = 60;               // ... thinned to this many points, then live values appended
-const MAX_TILES = 12;                 // sensor tiles in the device panel
+const MAX_TILES = 20;                 // all 20 edge_demo sensor channels in the device panel (FT-01 F03)
+// Expected edge_demo sensor channels (edge/docs/field-demo.md): 20 channels per node.
+const EDGE_DEMO_CHANNELS = [
+  [1, 'Temperature 1', '°C'], [2, 'Humidity 2', '%'], [3, 'Pressure 3', 'hPa'], [4, 'Altitude 4', 'm'],
+  [10, 'Voltage 10', 'V'], [11, 'Voltage 11', 'V'], [12, 'Temperature 12', '°C'], [13, 'Temperature 13', '°C'],
+  [20, 'Acceleration 20', 'g'], [21, 'Acceleration 21', 'g'], [22, 'Acceleration 22', 'g'],
+  [23, 'Angular rate 23', 'deg/s'], [24, 'Angular rate 24', 'deg/s'], [25, 'Angular rate 25', 'deg/s'],
+  [26, 'Tilt 26', 'deg'], [27, 'Temperature 27', '°C'],
+  [30, 'Magnetic field 30', 'µT'], [31, 'Magnetic field 31', 'µT'], [32, 'Magnetic field 32', 'µT'],
+  [33, 'Heading 33', 'deg'],
+];
+const EDGE_DEMO_IDS = new Set(EDGE_DEMO_CHANNELS.map(c => c[0]));
 // a tag's position is stale (faded, left out of the framing) after 2.5 × the default node report
 // interval (15 min, spec Defaults): tags are reported in the frames of the nodes that hear them
 const TAG_STALE_MS = STALE_INTERVALS * 15 * 60e3;
@@ -47,8 +58,15 @@ export class HaSource {
   }
   setArea(area) {
     this._area = area || null;
-    const g = area && area.gateway;
-    const gw = this.cfgGw || (g ? [g.lat, g.lon] : null);
+    this._syncGateway();
+  }
+  setUserGateway(ll) {
+    this._userGw = ll || null;
+    this._syncGateway();
+  }
+  _syncGateway() {
+    const g = this._area && this._area.gateway;
+    const gw = this._gwNodePos || this._userGw || this.cfgGw || (g ? [g.lat, g.lon] : null) || this.home();
     if (String(gw) !== String(this.gw)) { this.gw = gw; this._model = null; this._emit({ type: 'change' }); }
   }
   stop() { if (this._unsub) { this._unsub.then(u => u && u()).catch(() => {}); this._unsub = null; } }
@@ -97,7 +115,7 @@ export class HaSource {
       const hit = e.device_id && devs[e.device_id];
       if (!hit) continue;
       const domain = e.entity_id.split('.')[0];
-      byEntity[e.entity_id] = { ...hit, domain, category: e.entity_category || null };
+      byEntity[e.entity_id] = { ...hit, domain, category: e.entity_category || null, uid: e.unique_id || '' };
       const key = `${hit.type}:${hit.id}`, it = items[key] || (items[key] = { type: hit.type, id: hit.id, sensors: [] });
       if (domain === 'device_tracker') it.tracker = e.entity_id;
       else if (domain === 'binary_sensor') it.online = e.entity_id;
@@ -115,43 +133,85 @@ export class HaSource {
     const h = this.h, t = this.ctx.t, now = Date.now(), ix = this._index();
     const regState = h.states[REGISTRY];
     const reg = (regState && regState.attributes && regState.attributes.nodes) || {};
+    // FT-01 F06: share the exact two HA helpers so HA and Field Console never disagree on stale/offline
+    const ivSecSt = h.states['input_number.solaris_report_interval_s'];
+    const missedSt = h.states['input_number.solaris_offline_missed_reports'];
+    const globalIvSec = (ivSecSt && num(ivSecSt.state)) || (this.ivMin ? this.ivMin * 60 : 30);
+    const missedReports = (missedSt && num(missedSt.state)) || 3;
+    const staleFactor = Math.min(STALE_INTERVALS, Math.max(1.5, missedReports - 0.5));
     const nodes = [], tags = [];
     const ids = new Set([...Object.keys(reg), ...Object.values(ix.items).filter(i => i.type === 'node').map(i => i.id)]);
+    let gwNodePos = null;
     for (const id of ids) {
       const rec = reg[id] || {}, it = ix.items[`node:${id}`] || { sensors: [] };
       const kind = rec.kind || 'unknown', K = this._kind(kind);
       const tr = it.tracker && h.states[it.tracker];
       const lat = tr ? num(tr.attributes.latitude) : null, lon = tr ? num(tr.attributes.longitude) : null;
-      let battery = null, rssi = null; const readings = [];
+      const fixAgeS = tr ? num(tr.attributes.fix_age_s) : null;
+      const satellites = tr ? num(tr.attributes.satellites) : null;
+      if ((id === 'gateway' || id.startsWith('gw-')) && lat !== null && lon !== null) gwNodePos = [lat, lon];
+      let battery = null, rssi = num(rec.rssi), snr = num(rec.snr), hops = num(rec.hops), seqNum = num(rec.seq_num);
+      let rssiEid = null, snrEid = null;
+      const seenBySid = {}, extraReadings = [];
       for (const eid of it.sensors) {
         const st = h.states[eid]; if (!st) continue;
-        const dc = st.attributes.device_class, diag = ix.byEntity[eid] && ix.byEntity[eid].category;
-        if (dc === 'battery' && usable(st)) battery = num(st.state);
-        else if (dc === 'signal_strength' && usable(st)) rssi = num(st.state);
-        // every non-diagnostic reading, also a failed one (unknown -> value null, shown as "—")
-        if (!diag && dc !== 'timestamp' && st.state !== 'unavailable' && dc !== 'battery' && dc !== 'signal_strength') {
-          const label = String(st.attributes.friendly_name || eid).replace(/^Solaris \S+ /, '');
-          const order = Number((/(\d+)$/.exec(label) || [0, 9999])[1]);   // "Temperature 1" .. "Heading 33"
-          readings.push({ eid, label, order, value: num(st.state), unit: st.attributes.unit_of_measurement || '',
-            hist: this._hist[eid] ? this._hist[eid].slice() : null });
-        }
+        const meta = ix.byEntity[eid] || {}, dc = st.attributes.device_class, uid = meta.uid || '';
+        const suffix = uid.startsWith(`solaris_${id}_`) ? uid.slice(`solaris_${id}_`.length) : '';
+        if (suffix === 'battery_percentage' || (dc === 'battery' && !suffix)) { if (usable(st)) battery = num(st.state); continue; }
+        if (suffix === 'battery_voltage' || suffix === 'last_seen' || dc === 'timestamp') continue;
+        if (suffix === 'rssi' || (dc === 'signal_strength' && !suffix)) { rssiEid = eid; if (usable(st)) rssi = num(st.state); continue; }
+        if (suffix === 'snr') { snrEid = eid; if (usable(st)) snr = num(st.state); continue; }
+        if (suffix === 'hops') { if (usable(st)) hops = num(st.state); continue; }
+        if (suffix === 'seq_num') { if (usable(st)) seqNum = num(st.state); continue; }
+        if (st.state === 'unavailable') continue;
+        const label = String(st.attributes.friendly_name || eid).replace(/^Solaris \S+ /, '');
+        const sidAttr = num(st.attributes.sensor_id);
+        const sid = sidAttr !== null ? sidAttr : Number((/(\d+)$/.exec(label) || [0, 9999])[1]);
+        const inLast = st.attributes.in_last_frame;
+        const lastUpdated = toDate(st.last_changed || st.last_updated);
+        const val = num(st.state);
+        let state = 'ok';
+        if (inLast === false) state = 'stale';
+        else if (st.state === 'unknown' || val === null) state = 'failed';
+        const entry = {
+          eid, sid, label, order: sid, value: val, unit: st.attributes.unit_of_measurement || '',
+          state, ageMs: lastUpdated ? Math.max(0, now - lastUpdated.getTime()) : null,
+          hist: this._hist[eid] ? this._hist[eid].slice() : null,
+        };
+        if (EDGE_DEMO_IDS.has(sid)) seenBySid[sid] = entry;
+        else extraReadings.push(entry);
       }
+      const channelsSeen = Object.keys(seenBySid).length;
+      const readings = [];
+      for (const [sid, label, unit] of EDGE_DEMO_CHANNELS) {
+        if (seenBySid[sid]) readings.push(seenBySid[sid]);
+        else if (channelsSeen > 0) readings.push({ eid: null, sid, label, order: sid, value: null, unit, state: 'never', ageMs: null, hist: null });
+      }
+      readings.push(...extraReadings);
       readings.sort((a, b) => a.order - b.order || a.label.localeCompare(b.label));
-      // the profile's report interval (field test: 30 s, FR-073) wins over the kind's helper (minutes)
-      const ivState = h.states[`input_number.solaris_interval_${kind}_min`];
-      const interval = this.ivMin || (ivState ? num(ivState.state) : null);
+      const intervalSec = globalIvSec;
+      const interval = intervalSec / 60;
       const lastRx = toDate(rec.last_rx) || (tr ? toDate(tr.last_updated) : null);
       const online = it.online && h.states[it.online];
       let status;
       if (rec.offline === true || (!reg[id] && online && online.state === 'off')) status = 'offline';
-      else if (interval && lastRx && now - lastRx.getTime() > STALE_INTERVALS * interval * 60e3) status = 'stale';
+      else if (intervalSec && lastRx && now - lastRx.getTime() > staleFactor * intervalSec * 1000) status = 'stale';
       else status = 'ok';
       const chip = status === 'offline' ? { cls: 'crit', text: t('console.status.offline') } : status === 'stale' ? { cls: 'warn', text: t('console.status.stale') } : { cls: 'ok', text: t('console.status.ok') };
       const an = rec.an_id || null;
-      nodes.push({ id, kind, shape: K.shape || 'node', mobile: !!K.mobile, infra: !!K.infra, list: true, interval, status, chip,
-        ring: status === 'offline' ? 'crit' : status === 'stale' ? 'warn' : 'ok', lat, lon, stale: status !== 'ok', battery, rssi, readings,
+      nodes.push({ id, kind, shape: K.shape || 'node', mobile: !!K.mobile, infra: !!K.infra, list: true,
+        interval, intervalSec, missedReports, status, chip,
+        ring: status === 'offline' ? 'crit' : status === 'stale' ? 'warn' : 'ok',
+        lat, lon, fixAgeS, satellites, stale: status !== 'ok',
+        battery, rssi, snr, hops, seqNum, rssiEid, snrEid,
+        readings, channelsSeen, channelsTotal: EDGE_DEMO_CHANNELS.length,
         lastRx: lastRx ? lastRx.getTime() : null, an, inRegistry: !!reg[id], route: [id, ...(an ? [an] : []), 'gateway', 'HQ'] });
     }
+    if (String(gwNodePos) !== String(this._gwNodePos)) {
+      this._gwNodePos = gwNodePos;
+      this.gw = gwNodePos || this._userGw || this.cfgGw || (this._area && this._area.gateway ? [this._area.gateway.lat, this._area.gateway.lon] : null) || this.home();
+    }
+    const tagStaleMs = globalIvSec ? staleFactor * globalIvSec * 1000 : TAG_STALE_MS;
     for (const it of Object.values(ix.items)) {
       if (it.type !== 'tag') continue;
       const tr = it.tracker && h.states[it.tracker];
@@ -164,14 +224,15 @@ export class HaSource {
       const time = toDate(a.timestamp), updated = tr ? toDate(tr.last_updated) : null;
       const seen = (time || updated) ? (time || updated).getTime() : null;
       tags.push({ id: it.id, key: `tag:${it.id}`, lat: num(a.latitude), lon: num(a.longitude), acc: num(a.gps_accuracy), heardBy,
-        stale: seen === null || now - seen > (this.ivMin ? STALE_INTERVALS * this.ivMin * 60e3 : TAG_STALE_MS),
+        stale: seen === null || now - seen > tagStaleMs,
         rssi: num(a.rssi), hops: num(a.hops), timeSource: a.timestamp_source || 'node',
         time: time ? time.getTime() : null, updated: updated ? updated.getTime() : null, route,
         chip: { cls: 'relay', text: heardBy ? t('console.status.heard', { node: heardBy }) : t('console.kind.tag') } });
     }
     nodes.sort((a, b) => a.id.localeCompare(b.id)); tags.sort((a, b) => a.id.localeCompare(b.id));
     for (const n of nodes) n.tagsHeard = tags.filter(g => g.heardBy === n.id).map(g => g.id);
-    if (this.gw) nodes.push({ id: 'gateway', kind: 'gateway', shape: 'gw', label: t('console.kind.gateway'), infra: true, list: false, ring: 'ok', chip: { cls: 'ok', text: t('console.status.ok') }, lat: this.gw[0], lon: this.gw[1], route: ['gateway', 'HQ'], tagsHeard: [], readings: [] });
+    const gwPos = this.gw || this.home();
+    if (gwPos) nodes.push({ id: 'gateway', kind: 'gateway', shape: 'gw', label: t('console.kind.gateway'), infra: true, list: false, ring: 'ok', chip: { cls: 'ok', text: t('console.status.ok') }, lat: gwPos[0], lon: gwPos[1], route: ['gateway', 'HQ'], tagsHeard: [], readings: [] });
     this._model = { nodes, tags, now };
     return this._model;
   }
@@ -195,14 +256,25 @@ export class HaSource {
     facts.push([t('console.fact.kind'), esc(fmt.kindName(d.kind))]);
     facts.push([t('console.fact.position'), fmt.latlon(d)]);
     if (d.kind !== 'gateway') {
+      if (d.fixAgeS !== null && d.fixAgeS !== undefined) facts.push([t('console.fact.fix_age'), iso(`${Math.round(d.fixAgeS)} s`)]);
+      if (d.satellites !== null && d.satellites !== undefined) facts.push([t('console.fact.satellites'), String(d.satellites)]);
       facts.push([t('console.fact.last'), fmt.ago(d.lastRx)]);
-      facts.push([t('console.fact.interval'), d.interval ? iso(`${d.interval} min`) : '—']);
+      facts.push([t('console.fact.interval'), d.intervalSec ? iso(`${d.intervalSec} s (offline ${d.missedReports || 3}×)`) : '—']);
       facts.push([t('console.fact.route'), fmt.route(d.route)]);
       facts.push([t('console.fact.battery'), d.battery === null ? '—' : iso(`${d.battery}%`)]);
+      if (d.rssi !== null && d.rssi !== undefined) facts.push([t('console.fact.rssi'), iso(`${Math.round(d.rssi)} dBm`)]);
+      if (d.snr !== null && d.snr !== undefined) facts.push([t('console.fact.snr'), iso(`${Number(d.snr).toFixed(1)} dB`)]);
+      if (d.hops !== null && d.hops !== undefined) facts.push([t('console.fact.hops'), String(d.hops)]);
+      if (d.seqNum !== null && d.seqNum !== undefined) facts.push([t('console.fact.seq'), String(d.seqNum)]);
+      if (d.channelsTotal) facts.push([t('console.fact.channels'), iso(`${d.channelsSeen || 0}/${d.channelsTotal}`)]);
       if (d.an) facts.push([t('console.fact.via'), esc(d.an)]);
       if (d.tagsHeard.length) facts.push([t('console.fact.tags'), `<span class="ltr">${d.tagsHeard.map(esc).join(', ')}</span>`]);
     }
-    return { sub: `${fmt.kindName(d.kind)} · ${t(d.mobile ? 'console.mobility.mobile' : 'console.mobility.fixed')}`, hint: t('console.hint_node'), facts, readings: this._withHistory(d.readings.slice(0, MAX_TILES)) };
+    const linkTiles = [];
+    if (d.rssiEid && d.rssi !== null) linkTiles.push({ eid: d.rssiEid, label: 'RSSI', value: d.rssi, unit: 'dBm', dp: 0, state: 'ok', hist: this._hist[d.rssiEid] ? this._hist[d.rssiEid].slice() : null });
+    if (d.snrEid && d.snr !== null) linkTiles.push({ eid: d.snrEid, label: 'SNR', value: d.snr, unit: 'dB', dp: 1, state: 'ok', hist: this._hist[d.snrEid] ? this._hist[d.snrEid].slice() : null });
+    const tiles = [...linkTiles, ...d.readings.slice(0, MAX_TILES)];
+    return { sub: `${fmt.kindName(d.kind)} · ${t(d.mobile ? 'console.mobility.mobile' : 'console.mobility.fixed')}`, hint: t('console.hint_node'), facts, readings: this._withHistory(tiles) };
   }
 
   kpis() {

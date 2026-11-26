@@ -48,7 +48,10 @@ const SOURCES = {
     opts: { maxZoom: 18, attribution: 'Imagery © Esri, Maxar, Earthstar Geographics, and the GIS User Community' } },
 };
 const BASES = { map: ['osm', 'esri_street'], sat: ['esri_imagery'] };   // in order of preference
-const LIVE_MIN_M = 2000, LIVE_MAX_M = 5000;   // live area radius: devices' extent + 1 km, kept small (Overpass fair use)
+const LIVE_MIN_M = 2000, LIVE_MAX_M = 15000;  // live area radius: devices' extent + 2 km (2–15 km, Overpass fair use)
+const LIVE_COOLDOWN_MS = 60_000;              // ≥ 60 s between background Overpass fetches, one at a time
+const NET_CHECK_MS = 60_000;                  // re-check online/offline every minute
+const RING_RADII_M = [50, 100, 150, 200, 300, 500, 750, 1000];  // FT-01 §5 distance rings around Gateway
 const reduceMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 // ---------- fonts: @font-face must live in the document, not in a shadow root ----------
@@ -145,6 +148,16 @@ button.fault[aria-pressed="true"] { background: var(--crit); border-color: var(-
 .wtr { fill: var(--water); stroke: none; fill-opacity: 1; }
 .rd { fill: none; stroke: var(--road); stroke-width: 1.2; } .rd-major { stroke: var(--road-major); stroke-width: 2.2; } .rd-track { stroke-dasharray: 3 3; }
 .area-ring { fill: none; stroke: var(--ink); stroke-opacity: .5; stroke-width: 1.5; stroke-dasharray: 8 6; }
+.dist-ring { fill: none; stroke: var(--c915); stroke-opacity: .45; stroke-width: 1; stroke-dasharray: 4 4; }
+.dist-lbl { background: none; border: 0; font: 500 10.5px/1 var(--font-data); color: var(--c915); white-space: nowrap; text-shadow: 0 0 3px var(--panel), 0 0 3px var(--panel); pointer-events: none; }
+.prep-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--panel-2); font-size: 12px; }
+.prep-bar label { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); }
+.prep-bar input { width: 92px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 4px; background: var(--panel); color: var(--ink); font-family: var(--font-data); font-size: 12px; }
+.prep-bar input.rad { width: 58px; }
+.sensor .st { font-size: 10.5px; color: var(--muted); }
+.sensor.failed { border-color: var(--crit); } .sensor.failed .st { color: var(--crit); }
+.sensor.stale { border-color: var(--warn); opacity: .82; } .sensor.stale .st { color: var(--warn); }
+.sensor.never { border-style: dashed; opacity: .55; }
 .tiles .fld { fill-opacity: .25; } .tiles .wtr, .tiles .rd { opacity: 0; }
 .sat .fld { fill-opacity: 0; stroke: var(--sat-line); stroke-width: 1.3; } .sat .area-ring { stroke: var(--sat-line); stroke-opacity: .9; }
 .cov915 { fill: var(--c915); fill-opacity: .05; stroke: var(--c915); stroke-opacity: .5; stroke-width: 1; stroke-dasharray: 5 4; }
@@ -283,9 +296,10 @@ class SolarisFieldConsole extends HTMLElement {
     super();
     this.attachShadow({ mode: 'open' });
     // auto: the map frames the devices until the operator pans or zooms (FR-066)
-    this.S = { selected: null, filter: 'all', base: 'fields', auto: true };
+    this.S = { selected: null, filter: 'all', base: 'fields', auto: true, rings: false, setGw: false };
     this._markers = {}; this._tagLayers = {}; this._links = {}; this._cov = {}; this._up = {}; this._pkts = [];
     this._framed = new Set(); this._areaCache = {}; this._areaFile = undefined;
+    this._online = null; this._liveLastAt = 0; this._ringsUserSet = false;
   }
 
   // ----- HA panel API (also used by the standalone page console.html) -----
@@ -315,6 +329,7 @@ class SolarisFieldConsole extends HTMLElement {
   disconnectedCallback() {
     clearInterval(this._timer); this._timer = null;
     clearInterval(this._clockTimer); this._clockTimer = null;
+    clearInterval(this._netTimer); this._netTimer = null;
     if (this._raf) { cancelAnimationFrame(this._raf); this._raf = null; }
   }
 
@@ -483,9 +498,24 @@ class SolarisFieldConsole extends HTMLElement {
   <div class="main">
     <section class="panel">
       <header><h2 id="h-map"></h2>
-        <div class="controls"><button type="button" id="save-area" hidden></button><button type="button" id="fit" aria-pressed="true"></button>
-        <div class="seg" role="group" id="bases">${['fields', 'map', 'sat'].map(b => `<button type="button" data-base="${b}" aria-pressed="${b === 'fields'}"></button>`).join('')}</div></div>
+        <div class="controls">
+          <span class="chip mute" id="map-badge"></span>
+          <button type="button" id="rings" aria-pressed="false"></button>
+          <button type="button" id="my-loc"></button>
+          <button type="button" id="set-gw" aria-pressed="false"></button>
+          <button type="button" id="prep-site"></button>
+          <button type="button" id="save-area" hidden></button>
+          <button type="button" id="fit" aria-pressed="true"></button>
+          <div class="seg" role="group" id="bases">${['fields', 'map', 'sat'].map(b => `<button type="button" data-base="${b}" aria-pressed="${b === 'fields'}"></button>`).join('')}</div>
+        </div>
       </header>
+      <div class="prep-bar" id="prep-bar" hidden>
+        <label><span id="prep-lat-lbl"></span><input id="prep-lat" type="number" step="0.0001" placeholder="32.1054"></label>
+        <label><span id="prep-lon-lbl"></span><input id="prep-lon" type="number" step="0.0001" placeholder="35.1742"></label>
+        <label><span id="prep-rad-lbl"></span><input id="prep-rad" class="rad" type="number" min="1" max="15" step="0.5" value="2"></label>
+        <button type="button" id="prep-go" class="primary"></button>
+        <button type="button" id="prep-cancel"></button>
+      </div>
       <div class="map-note" id="map-note" hidden></div>
       <div class="map-note" id="fit-note" hidden></div>
       <div id="map" dir="ltr" role="application"></div>
@@ -512,6 +542,24 @@ class SolarisFieldConsole extends HTMLElement {
     }
     this.$('bases').addEventListener('click', e => { const b = e.target.closest('[data-base]'); if (b) { this._userBase = true; this._setBase(b.dataset.base); } });
     if (this._offline()) this.shadowRoot.querySelectorAll('[data-base="map"], [data-base="sat"]').forEach(b => { b.hidden = true; });
+    this.$('rings').addEventListener('click', () => { this._ringsUserSet = true; this.S.rings = !this.S.rings; this.$('rings').setAttribute('aria-pressed', String(this.S.rings)); this._drawRings(); });
+    this.$('my-loc').addEventListener('click', () => this._myLocation());
+    this.$('set-gw').addEventListener('click', () => {
+      this.S.setGw = !this.S.setGw;
+      this.$('set-gw').setAttribute('aria-pressed', String(this.S.setGw));
+      const n = this.$('map-note');
+      if (this.S.setGw) { n.dataset.kind = 'gw'; n.textContent = this.t('console.set_gw_prompt'); n.hidden = false; }
+      else if (n.dataset.kind === 'gw') n.hidden = true;
+    });
+    this.$('prep-site').addEventListener('click', () => {
+      const bar = this.$('prep-bar'); bar.hidden = !bar.hidden;
+      if (!bar.hidden && !this.$('prep-lat').value) {
+        const c = (this._fit && this._fit.center) || this._homeLL();
+        if (c) { this.$('prep-lat').value = c[0].toFixed(5); this.$('prep-lon').value = c[1].toFixed(5); }
+      }
+    });
+    this.$('prep-cancel').addEventListener('click', () => { this.$('prep-bar').hidden = true; });
+    this.$('prep-go').addEventListener('click', () => this._prepareSite());
     this.$('save-area').addEventListener('click', () => this._saveArea());
     this.$('fit').addEventListener('click', () => { this._setAuto(true); if (this._m) this._frame(this._m, true); });
     this.$('filters').addEventListener('click', e => {
@@ -564,6 +612,20 @@ class SolarisFieldConsole extends HTMLElement {
     this.$('save-area').textContent = t('console.save_area');
     this.$('save-area').title = t('console.save_area_hint');
     this.$('fit').title = t('console.fit_hint');
+    this.$('rings').textContent = t('console.rings');
+    this.$('rings').title = t('console.rings_hint');
+    this.$('my-loc').textContent = t('console.my_loc');
+    this.$('my-loc').title = t('console.my_loc_hint');
+    this.$('set-gw').textContent = t('console.set_gw');
+    this.$('set-gw').title = t('console.set_gw_hint');
+    this.$('prep-site').textContent = t('console.prep_site');
+    this.$('prep-site').title = t('console.prep_site_hint');
+    this.$('prep-lat-lbl').textContent = t('console.prep_lat');
+    this.$('prep-lon-lbl').textContent = t('console.prep_lon');
+    this.$('prep-rad-lbl').textContent = t('console.prep_radius');
+    this.$('prep-go').textContent = t('console.prep_fetch');
+    this.$('prep-cancel').textContent = t('console.prep_cancel');
+    this._updateMapBadge();
     this._areaNote();
     this._fitNoteKey = null;
     if (src.controls) {
@@ -613,6 +675,7 @@ class SolarisFieldConsole extends HTMLElement {
     const HQ = L.Control.extend({ onAdd() { const d = L.DomUtil.create('div', 'hqbox'); d.innerHTML = `<b>${esc(self._hqLabel())}</b><span id="hq-count">–</span>`; return d; } });
     this._hqCtl = new HQ({ position: 'topright' }).addTo(map);
     this.gArea = L.layerGroup().addTo(map);
+    this.gRings = L.layerGroup().addTo(map);
     this._ring = L.circle([0, 0], { radius: 1, className: 'area-ring', interactive: false });   // the devices' extent
     this.gCov = L.layerGroup().addTo(map);
     this.gLinks = L.layerGroup().addTo(map);
@@ -628,6 +691,16 @@ class SolarisFieldConsole extends HTMLElement {
     // ends auto-fit; the console's own fits are flagged by _fitting
     map.on('movestart', () => { if (!this._fitting) this._setAuto(false); });
     map.on('moveend zoomend resize', () => { this._drawUplinks(); this._drawPath(); });
+    map.on('click', e => {
+      if (!this.S.setGw) return;
+      this.S.setGw = false;
+      this.$('set-gw').setAttribute('aria-pressed', 'false');
+      const n = this.$('map-note'); if (n && n.dataset.kind === 'gw') n.hidden = true;
+      if (this.source && this.source.setUserGateway) this.source.setUserGateway([e.latlng.lat, e.latlng.lng]);
+      this._drawRings();
+    });
+    this._checkOnline();
+    this._netTimer = setInterval(() => this._checkOnline(), NET_CHECK_MS);
   }
 
   // ----- the base map: the area file whose circle contains the devices' centre (FR-067) -----
@@ -685,12 +758,16 @@ class SolarisFieldConsole extends HTMLElement {
     }
   }
   // FR-076: online, no area here: fetch it from Overpass once per place, keep it in the browser
-  async _liveArea(center) {
+  async _liveArea(center, explicitRadiusM = null) {
     if (this._liveBusy || (typeof navigator !== 'undefined' && navigator.onLine === false)) return;
-    if (this._liveAt && distM(center, this._liveAt) < AREA_RECHECK_M) return;
-    this._liveAt = center; this._liveBusy = true;
+    const now = Date.now();
+    if (!explicitRadiusM) {
+      if (this._liveAt && distM(center, this._liveAt) < AREA_RECHECK_M) return;
+      if (this._liveLastAt && now - this._liveLastAt < LIVE_COOLDOWN_MS) return;
+    }
+    this._liveAt = center; this._liveBusy = true; this._liveLastAt = now;
     const f = this._fit, ring = f && f.source === 'devices' ? f.ringM : 0;
-    const radius = Math.min(LIVE_MAX_M, Math.max(LIVE_MIN_M, Math.ceil((ring + 1000) / 100) * 100));
+    const radius = explicitRadiusM || Math.min(LIVE_MAX_M, Math.max(LIVE_MIN_M, Math.ceil((ring + 2000) / 100) * 100));
     const [lat, lon] = [Number(center[0].toFixed(5)), Number(center[1].toFixed(5))];
     try {
       const area = await fetchArea(lat, lon, radius, this.t('console.live_area', { pos: `${lat.toFixed(4)}, ${lon.toFixed(4)}` }));
@@ -699,10 +776,85 @@ class SolarisFieldConsole extends HTMLElement {
       this._areaCache[`idb:${key}`] = area;
       this.INDEX.push({ file: `idb:${key}`, name: area.name, center: area.center, radius_m: area.radius_m, live: true });
       this._areaAt = null;   // look again: the new area contains this centre
-      this._checkArea(this._fit ? this._fit.center : center);
+      this._checkArea(explicitRadiusM ? [lat, lon] : (this._fit ? this._fit.center : center));
+      return area;
     } catch (e) {
       console.warn(`Field Console: live area from OpenStreetMap failed (${e.message}); plain background`);
-    } finally { this._liveBusy = false; }
+      const n = this.$('map-note');
+      if (n) { n.dataset.kind = 'area'; n.textContent = this.t('console.prep_err', { err: e.message }); n.hidden = false; }
+      return null;
+    } finally { this._liveBusy = false; this._updateMapBadge(); }
+  }
+  async _prepareSite() {
+    const lat = Number(this.$('prep-lat').value), lon = Number(this.$('prep-lon').value);
+    const radKm = Math.min(15, Math.max(1, Number(this.$('prep-rad').value) || 2));
+    if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) return;
+    const n = this.$('map-note');
+    if (n) { n.dataset.kind = 'prep'; n.textContent = this.t('console.prep_busy'); n.hidden = false; }
+    const area = await this._liveArea([lat, lon], Math.round(radKm * 1000));
+    if (area) {
+      this.$('prep-bar').hidden = true;
+      if (n) { n.dataset.kind = 'prep'; n.textContent = this.t('console.prep_done', { name: area.name }); n.hidden = false; }
+      this._fitting = true; this.map.setView([lat, lon], 14, { animate: false }); this._fitting = false;
+    }
+  }
+  _myLocation() {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) return;
+    navigator.geolocation.getCurrentPosition(pos => {
+      this._setAuto(false);
+      this._fitting = true;
+      this.map.setView([pos.coords.latitude, pos.coords.longitude], 15, { animate: true });
+      this._fitting = false;
+    }, () => {}, { enableHighAccuracy: true, timeout: 8000 });
+  }
+  async _checkOnline() {
+    // Field-test profile skips tile probes when a saved area already covers the devices
+    if (this._offline() && this.AREA) { this._online = false; this._applyNetState(); return; }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) { this._online = false; this._applyNetState(); return; }
+    if (this._offline()) { this._online = false; this._applyNetState(); return; }
+    const probeOne = async url => {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 4000);
+      try {
+        const r = await fetch(url, { referrerPolicy: TILE_OPTS.referrerPolicy, signal: ctrl.signal });
+        return r.ok;
+      } catch { return false; } finally { clearTimeout(timer); }
+    };
+    let ok = await probeOne(SOURCES.osm.url.replace('{z}', '0').replace('{x}', '0').replace('{y}', '0'));
+    if (!ok) ok = await probeOne(SOURCES.esri_street.url.replace('{z}', '0').replace('{x}', '0').replace('{y}', '0'));
+    this._online = ok;
+    this._applyNetState();
+  }
+  _applyNetState() {
+    if (this._online === false && !this._ringsUserSet && !this.S.rings) {
+      this.S.rings = true;
+      const rb = this.$('rings'); if (rb) rb.setAttribute('aria-pressed', 'true');
+    }
+    this._updateMapBadge();
+    this._drawRings();
+  }
+  _updateMapBadge() {
+    const b = this.$('map-badge'); if (!b) return;
+    let key = 'console.map_badge.none', cls = 'warn';
+    if (this._online === true && (this._tileOk || this.S.base !== 'fields' || this.AREA)) { key = 'console.map_badge.online'; cls = 'ok'; }
+    else if (this.AREA) { key = 'console.map_badge.offline'; cls = 'mute'; }
+    else if (this._online === true) { key = 'console.map_badge.online'; cls = 'ok'; }
+    b.className = `chip ${cls}`;
+    b.textContent = this.t(key);
+  }
+  _drawRings() {
+    if (!this.gRings || !this.L) return;
+    this.gRings.clearLayers();
+    if (!this.S.rings) return;
+    const gw = (this.source && this.source.gateway && this.source.gateway()) || this._homeLL();
+    if (!gw) return;
+    const [lat, lon] = gw, cosl = Math.cos(lat * Math.PI / 180);
+    for (const r of RING_RADII_M) {
+      this.L.circle([lat, lon], { radius: r, className: 'dist-ring', interactive: false }).addTo(this.gRings);
+      const lbl = r >= 1000 ? `${r / 1000} km` : `${r} m`;
+      const pt = [lat + r / 111320, lon + 0 / (111320 * cosl)];
+      this.L.marker(pt, { icon: this.L.divIcon({ className: 'dist-lbl', html: esc(lbl), iconSize: null }), interactive: false, keyboard: false }).addTo(this.gRings);
+    }
   }
   // "Save area for offline": the shown live area as an area file to add to ha/www/solaris/areas/
   _saveArea() {
@@ -897,7 +1049,7 @@ class SolarisFieldConsole extends HTMLElement {
   _fmt() {
     return {
       ago: ms => (ms ? this.t('console.ago', { t: iso(this._durS((this.source.now() - ms) / 1000)) }) : '—'),
-      latlon: d => (d.lat === null || d.lon === null ? this.t('console.status.nopos') : iso(`${d.lat.toFixed(5)}, ${d.lon.toFixed(5)}`)),
+      latlon: d => (d.lat === null || d.lon === null ? this.t('console.status.nopos') : iso(`${d.lat.toFixed(6)}, ${d.lon.toFixed(6)}`)),
       route: ids => `<span class="ltr">${this._routeText(ids)}</span>`,
       kindName: k => this._kindName(k),
     };
@@ -1002,6 +1154,8 @@ class SolarisFieldConsole extends HTMLElement {
     }
     for (const k of Object.keys(this._tagLayers)) if (!seenTags.has(k)) { this.gTags.removeLayer(this._tagLayers[k].circ); this.gTags.removeLayer(this._tagLayers[k].dot); delete this._tagLayers[k]; }
     this._frame(m);
+    this._drawRings();
+    this._updateMapBadge();
     this._drawUplinks();
     this._drawPath();
   }
@@ -1063,7 +1217,11 @@ class SolarisFieldConsole extends HTMLElement {
     const html0 = `<div class="dtitle"><div><b class="ltr">${esc(d.key ? `tag:${d.id}` : d.label || d.id)}</b> <small>${esc(v.sub)}</small></div><span class="chip ${d.chip.cls}">${esc(d.chip.text)}</span></div>`
       + (v.readings.length ? '<div class="sensors">' + v.readings.map(r => {
         const val = r.value === undefined || r.value === null ? '—' : r.dp !== undefined ? Number(r.value).toFixed(r.dp) : Number.isInteger(r.value) ? r.value : Number(r.value).toFixed(2);
-        return `<div class="sensor"><span class="n">${esc(r.label)}</span><span class="val">${esc(val)}<small>${esc(r.unit)}</small></span>${spark(r.hist)}</div>`;
+        const stCls = r.state && r.state !== 'ok' ? ` ${r.state}` : '';
+        const stLbl = r.state === 'failed' ? `<span class="st">${esc(this.t('console.sensor.failed'))}</span>`
+          : r.state === 'stale' ? `<span class="st">${esc(this.t('console.sensor.stale', { t: iso(this._durS((r.ageMs || 0) / 1000)) }))}</span>`
+          : r.state === 'never' ? `<span class="st">${esc(this.t('console.sensor.never'))}</span>` : '';
+        return `<div class="sensor${stCls}"><span class="n">${esc(r.label)}</span><span class="val">${esc(val)}<small>${esc(r.unit)}</small></span>${stLbl}${spark(r.hist)}</div>`;
       }).join('') + '</div>' : '')
       + '<dl class="facts">' + v.facts.map(([a, b]) => `<dt>${esc(a)}</dt><dd>${b}</dd>`).join('') + '</dl>';
     if (html0 === this._sig.detail) return;
