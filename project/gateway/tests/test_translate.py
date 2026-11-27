@@ -257,6 +257,16 @@ def test_a_sensor_message_is_utf8_json():
     msg = translate(bytes.fromhex(vector("sensor_data_two_records")["hex"]), RX).messages[0]
     assert "°C".encode("utf-8") in msg.payload_bytes()
 
+
+def test_tag_accuracy_bands_hold_the_measured_distances():
+    # 2026-11-26 phone-as-tag measurements: each distance must fit inside its accuracy circle.
+    from translate import tag_accuracy_m
+    measured = [(1, -63), (1, -62), (3, -73), (3, -72), (5, -68), (5, -70),
+                (10, -80), (10, -78), (20, -93)]
+    for metres, rssi in measured:
+        assert tag_accuracy_m(rssi) >= metres, (metres, rssi, tag_accuracy_m(rssi))
+    assert tag_accuracy_m(-62) <= 5          # close by: a small circle, not 30 m
+
 if __name__ == "__main__":
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_") and callable(f)]
     failed = 0
