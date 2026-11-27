@@ -66,12 +66,21 @@ struct MeshConfig {
   uint8_t retry_limit;      // retries after the first attempt (CONFIG_RETRY_LIMIT)
   uint32_t ack_timeout_ms;  // wait before retry 1; doubles per retry, capped at 4x
   uint32_t max_jitter_ms;   // random spread for priority 2-3 sends and every retry
+  // Node only. LoRa is half-duplex: while the Gateway transmits an ACK it hears
+  // nothing. Frames already leave in the order they were queued (scheduleDelay), so
+  // after a frame that asks for an ACK the next frames wait this long after its
+  // scheduled start (its own
+  // airtime, the queue ahead of it, the Gateway's turnaround and the ACK's airtime).
+  // 0 = off. Bench test 25-27.11: without it the frame right after BATTERY_STATUS
+  // was lost every time.
+  uint32_t ack_hold_ms;
   MeshConfig()
       : role(ROLE_NODE),
         ack_policy(proto::defaultAckPolicy()),
         retry_limit(3),
         ack_timeout_ms(10000),
-        max_jitter_ms(2000) {}
+        max_jitter_ms(2000),
+        ack_hold_ms(3000) {}
 };
 
 class MeshComm {
@@ -177,6 +186,7 @@ class MeshCommBase : public MeshComm {
   void deliver(const proto::Frame& f, float rssi_dbm, float snr_db, uint8_t hops);
   void deliverEmbedded(const uint8_t* data, size_t len, float rssi_dbm, float snr_db, uint8_t hops);
   uint32_t retryDelay(uint8_t attempt);
+  uint32_t scheduleDelay(uint32_t delay, bool asks_ack);
   uint16_t takeSeq();
 
   uint32_t device_id_;
@@ -195,6 +205,11 @@ class MeshCommBase : public MeshComm {
   uint8_t status_;
   uint16_t battery_mv_;
   uint8_t fw_ver_[3];
+  // scheduleDelay() bookkeeping: the latest scheduled start, and until when to hold.
+  bool sched_set_;
+  uint32_t last_sched_ms_;
+  bool hold_set_;
+  uint32_t hold_until_ms_;
 };
 
 }  // namespace solaris
