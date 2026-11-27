@@ -1,0 +1,8 @@
+{
+ "default": "western-negev.json",
+ "areas": [
+  {"file": "ariel-map-demo.json", "name": "Ariel (map_demo)", "center": [32.1054, 35.1742], "radius_m": 2000},
+  {"file": "field-test-demo.json", "name": "Field-test demo (Western Negev)", "center": [31.20462, 34.48853], "radius_m": 2000, "gateway": {"lat": 31.20462, "lon": 34.48853}},
+  {"file": "western-negev.json", "name": "Western Negev, 10 km", "center": [31.275241, 34.524839], "radius_m": 10000}
+ ]
+}

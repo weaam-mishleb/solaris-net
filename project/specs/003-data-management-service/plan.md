@@ -94,7 +94,7 @@ No item is left as NEEDS CLARIFICATION. All are resolved in [research.md](resear
 ## Constitution Check
 
 *GATE: Must pass before Phase 0 research. Re-checked after Phase 1 design.* Constitution
-**v2.0.1**.
+**v2.0.3** (`contracts/mqtt-v0.1.md`, all listed reviewers approve).
 
 | # | Principle | Pre-research | Post-design | Evidence / action |
 |---|---|---|---|---|

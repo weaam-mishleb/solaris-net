@@ -1,0 +1,150 @@
+{
+ "about": "Full network design (the simulator docs/design/mesh-field-console.html): sensors on the real fields, Relays on a hex grid, Advanced Nodes near villages with LTE-M to HQ, a tractor repeater, an ATV, a herd, BLE tags. Every number here is the simulator's; change them here, not in code.",
+ "name": {"en": "Network design", "he": "תכנון הרשת"},
+ "subtitle": {"en": "Simulated MeshCore network on real fields · {area} · {sensors} sensors, {sinks} Advanced Nodes, {relays} Relays · example data", "he": "רשת MeshCore מדומה על שדות אמיתיים · {area} · {sensors} חיישנים, {sinks} צמתים מתקדמים, {relays} ממסרים · נתונים לדוגמה"},
+ "footnote": {"en": "Simulation, not live data. Fields, roads and villages: © OpenStreetMap contributors (ODbL). Radio model: log-distance path loss calibrated to SF9/125 kHz (≈ 2.7 km usable at 915 MHz, ≈ 12 km at 433 MHz between masts); Israeli limits of 1% (915) and 10% (433) duty cycle enforced per transmitter; frame sizes from payload format v1. Sensors never relay; Relays, Advanced Nodes and the tractor act as MeshCore repeaters. Readings are generated, not measured.", "he": "סימולציה, לא נתונים חיים. שדות, דרכים ויישובים: © תורמי OpenStreetMap ‏(ODbL). מודל רדיו: אובדן מסלול לוגריתמי מכויל ל-SF9/125 kHz (כ-2.7 ק״מ שמיש ב-915 MHz, כ-12 ק״מ ב-433 MHz בין תרנים); מגבלות מחזור שידור ישראליות של 1% (915) ו-10% (433) לכל משדר; גודלי מסגרות לפי פורמט מטען v1. חיישנים אינם מממסרים; ממסרים, צמתים מתקדמים והטרקטור משמשים כממסרי MeshCore. הקריאות מחוללות, לא נמדדות."},
+ "hq_label": {"en": "HQ · cloud", "he": "מטה · ענן"},
+ "uplink_note": {"en": "LTE-M via Partner / Pelephone", "he": "LTE-M דרך פרטנר / פלאפון"},
+ "start_hour": 6,
+ "warmup_h": 3,
+ "speeds": [30, 120, 600, 1800],
+ "speed": 120,
+ "coverage": true,
+ "ble_range_m": 80,
+ "ids": {"format": "{kind}-{n}", "pad": {"default": 2, "an": 1, "r": 1, "trk": 1, "atv": 1, "cow": 1}},
+ "radio": {
+  "access_band": 915,
+  "backbone_band": 433,
+  "sf": 9, "bw_hz": 125000,
+  "sensitivity_dbm": -122, "slope_db": 1.5,
+  "bands": {
+   "915": {"tx_dbm": 14, "pl0_db": 40, "n": 28, "budget_s": 36, "duty_pct": 1},
+   "433": {"tx_dbm": 10, "pl0_db": 34, "n": 24, "budget_s": 360, "duty_pct": 10}
+  },
+  "header_bytes": 17, "position_bytes": 27, "tag_bytes": [13, 7], "alert_bytes": 18,
+  "advert_s": 60, "flush_per_advert": 8,
+  "uplink": {"period_s": 300, "failover_after_s": 600}
+ },
+ "alerts": [{"sensor": "soil_moisture", "below": 16, "clear_above": 20}],
+ "generator": {
+  "type": "auto",
+  "sensors": {"per_km_radius": 3, "min": 8, "max": 32,
+   "by_crop": {"orchard": ["sm", "tr"], "vineyard": ["lw"], "pasture": ["wl"], "greenhouse": ["wx"], "default": ["sm"]},
+   "mix": [{"every": 6, "at": 3, "kind": "wx"}, {"every": 9, "at": 5, "kind": "lw"}]},
+  "repeaters": {"kind": "r", "spacing_m": 4200, "needed_within_m": 2500, "attach_within_m": 2300},
+  "sinks": {"kind": "an", "min": 2, "max": 4, "per_cells": 5, "spread_m": 5000},
+  "pump": {"enabled": true, "kind": "wl", "clear_m": 3300, "clear_frac": 0.33, "note": {"en": "Reservoir pump, beyond fixed coverage", "he": "משאבת מאגר, מחוץ לכיסוי הקבוע"}},
+  "fleet": {
+   "mule": {"kind": "trk", "speed": 5.5, "pause_s": 1500, "via_fields": 3, "report_s": 300},
+   "rover": {"kind": "atv", "speed": 7, "fields": 6},
+   "herd": {"kind": "cow", "count": 4, "speed": 0.35}
+  },
+  "tags": [
+   {"id": "a1b20001", "name": {"en": "Seed drill", "he": "מזרעה"}, "pick": 0},
+   {"id": "a1b20002", "name": {"en": "Irrigation valve", "he": "מגוף השקיה"}, "pick": 1},
+   {"id": "a1b20003", "name": {"en": "Sprayer tank", "he": "מיכל מרסס"}, "pick": 2},
+   {"id": "a1b20004", "name": {"en": "Fruit bins", "he": "משטחי פרי"}, "pick": 3},
+   {"id": "a1b20005", "name": {"en": "Pump spares", "he": "חלפים למשאבה"}, "near": "pump"},
+   {"id": "a1b20006", "name": {"en": "Trailer", "he": "עגלה"}, "on": "rover"}
+  ]
+ },
+ "faults": [
+  {"id": "uplink", "type": "uplink_down", "target": {"busiest": "an"}, "label": {"en": "Cut {target} cellular", "he": "ניתוק הסלולר של {target}"}},
+  {"id": "power", "type": "power_off", "target": {"busiest": "r"}, "label": {"en": "Power off {target}", "he": "כיבוי {target}"}},
+  {"id": "storm", "type": "fade", "db": 6, "label": {"en": "Storm −6 dB", "he": "סערה −6 dB"}}
+ ],
+ "roles": {
+  "relayed": {"pick": "relayed"},
+  "pump": {"pick": "pump"},
+  "mule": {"pick": "mule"},
+  "relay": {"pick": "fault", "fault": "power"},
+  "reroute": {"pick": "reroute", "fault": "power"},
+  "an": {"pick": "fault", "fault": "uplink"},
+  "an_peer": {"pick": "peer", "fault": "uplink"},
+  "storm": {"pick": "edge"}
+ },
+ "walkthrough": {
+  "intro_title": {"en": "{n} guided scenarios, about a minute each", "he": "{n} תרחישים מודרכים, כדקה כל אחד"},
+  "intro": {"en": "Each step sets up the faults, speed and device for you, says what to watch, and confirms live when the behaviour has happened.", "he": "כל שלב מגדיר עבורכם את התקלות, המהירות והמכשיר, אומר במה לצפות ומאשר בזמן אמת כשההתנהגות קרתה."},
+  "steps": [
+   {
+    "title": {"en": "Normal operation: direct and relayed routes", "he": "פעולה רגילה: מסלולים ישירים ודרך ממסר"},
+    "desc": {"en": "Every sensor reports every 5–15 minutes. Sensors never relay; they hand each frame to the best repeater they can hear.", "he": "כל חיישן מדווח כל 5–15 דקות. חיישנים אינם מממסרים; הם מוסרים כל מסגרת לממסר הטוב ביותר שהם שומעים."},
+    "points": [
+     {"en": "<b>{relayed}</b> (selected) is closer to Relay <b>{relayed_via}</b> than to any Advanced Node", "he": "<b>{relayed}</b> (נבחר) קרוב יותר לממסר <b>{relayed_via}</b> מאשר לכל צומת מתקדם"},
+     {"en": "Its frames go 915 MHz to the Relay, then over the 433 MHz backbone (violet) to an Advanced Node, then LTE-M to HQ", "he": "המסגרות שלו עוברות ב-915 MHz לממסר, משם בשדרת 433 MHz (סגול) לצומת מתקדם, ואז ב-LTE-M למטה"},
+     {"en": "Sensors near an Advanced Node report directly, in one hop", "he": "חיישנים ליד צומת מתקדם מדווחים ישירות, בקפיצה אחת"}
+    ],
+    "setup": {"faults": [], "select": "relayed", "speed": 120},
+    "live": [{"en": "{relayed} last route: {relayed.route}", "he": "המסלול האחרון של {relayed}: {relayed.route}"}, {"en": "Delivered to HQ: {delivered_since} frames since this step began", "he": "נמסרו למטה: {delivered_since} מסגרות מתחילת השלב"}],
+    "done": {"check": "relayed_seen", "role": "relayed"},
+    "done_text": {"en": "Relayed frame seen at HQ", "he": "מסגרת שעברה דרך ממסר הגיעה למטה"}
+   },
+   {
+    "title": {"en": "Isolated sensor: store and forward by the tractor", "he": "חיישן מבודד: אגירה והעברה על ידי הטרקטור"},
+    "desc": {"en": "Reservoir pump <b>{pump}</b> is beyond every fixed repeater. It keeps each reading in flash instead of dropping it.", "he": "משאבת המאגר <b>{pump}</b> נמצאת מחוץ לטווח של כל ממסר קבוע. היא שומרת כל קריאה בזיכרון במקום לאבד אותה."},
+    "points": [
+     {"en": "Its queue badge on the map grows by one frame per report", "he": "תג התור שלה במפה גדל במסגרת אחת בכל דיווח"},
+     {"en": "Tractor <b>{mule}</b> is a mobile MeshCore repeater; on its loop it stops near the pump for about 25 minutes", "he": "הטרקטור <b>{mule}</b> הוא ממסר MeshCore נייד; בסיבוב שלו הוא עוצר ליד המשאבה כ-25 דקות"},
+     {"en": "The pump unloads its backlog to the tractor, which carries it until a Relay or Advanced Node is in range. Those frames arrive at HQ marked <b>S&amp;F</b>", "he": "המשאבה פורקת את המאגר שלה לטרקטור, שנושא אותו עד שממסר או צומת מתקדם בטווח. המסגרות האלה מגיעות למטה מסומנות <b>S&amp;F</b>"}
+    ],
+    "setup": {"faults": [], "select": "pump", "speed": 600},
+    "live": [{"en": "{pump} storing {pump.queue} frame(s), oldest {pump.oldest}", "he": "{pump} אוגרת {pump.queue} מסגרות, הישנה {pump.oldest}"}, {"en": "Tractor {mule}: {mule_eta}", "he": "הטרקטור {mule}: {mule_eta}"}, {"en": "Tractor carrying {mule.queue} frame(s)", "he": "הטרקטור נושא {mule.queue} מסגרות"}],
+    "done": {"check": "sf_from", "role": "pump"},
+    "done_text": {"en": "Pump backlog delivered to HQ", "he": "המאגר של המשאבה נמסר למטה"}
+   },
+   {
+    "title": {"en": "Relay failure: sensors reroute", "he": "תקלת ממסר: החיישנים מנותבים מחדש"},
+    "desc": {"en": "Relay <b>{relay}</b> loses power. Its sensors stop hearing its adverts within a minute and pick the next best repeater.", "he": "הממסר <b>{relay}</b> מאבד מתח. החיישנים שלו מפסיקים לשמוע את ההכרזות שלו תוך דקה ובוחרים בממסר הבא הטוב ביותר."},
+    "points": [
+     {"en": "<b>{reroute}</b> (selected) moves to another repeater, or stores its readings if none is in range", "he": "<b>{reroute}</b> (נבחר) עובר לממסר אחר, או אוגר את הקריאות אם אין אחד בטווח"},
+     {"en": "Watch the coverage circle around {relay} disappear and the route line change", "he": "צפו בעיגול הכיסוי סביב {relay} נעלם ובקו המסלול משתנה"},
+     {"en": "Nothing is configured by hand: MeshCore path discovery finds the new route", "he": "דבר אינו מוגדר ידנית: גילוי המסלולים של MeshCore מוצא את המסלול החדש"}
+    ],
+    "setup": {"faults": ["power"], "select": "reroute", "speed": 300},
+    "live": [{"en": "{reroute} next hop: {reroute.next}", "he": "הקפיצה הבאה של {reroute}: {reroute.next}"}, {"en": "{reroute} last route: {reroute.route}", "he": "המסלול האחרון של {reroute}: {reroute.route}"}],
+    "done": {"check": "rerouted", "role": "reroute", "avoid": "relay"},
+    "done_text": {"en": "Rerouted around the failed Relay", "he": "נותב מחדש סביב הממסר שנפל"}
+   },
+   {
+    "title": {"en": "Cellular outage: failover over 433 MHz", "he": "נפילת סלולר: העברה ב-433 MHz"},
+    "desc": {"en": "<b>{an}</b> loses its LTE-M connection. It keeps accepting frames and holds them.", "he": "<b>{an}</b> מאבד את חיבור ה-LTE-M. הוא ממשיך לקבל מסגרות ומחזיק אותן."},
+    "points": [
+     {"en": "Relays switch their backbone traffic to an Advanced Node that still has cellular", "he": "הממסרים מעבירים את תעבורת השדרה לצומת מתקדם שעדיין יש לו סלולר"},
+     {"en": "After 10 minutes without cellular, {an} hands its held frames to {an_peer} over the 433 MHz backbone", "he": "אחרי 10 דקות ללא סלולר, {an} מוסר את המסגרות שהוא מחזיק ל-{an_peer} בשדרת 433 MHz"},
+     {"en": "Those frames arrive at HQ marked <b>FAILOVER</b>, with a longer latency but nothing lost", "he": "המסגרות האלה מגיעות למטה מסומנות <b>FAILOVER</b>, עם השהיה ארוכה יותר אבל בלי אובדן"}
+    ],
+    "setup": {"faults": ["uplink"], "select": "an", "speed": 300},
+    "live": [{"en": "{an} holding {an.queue} frame(s)", "he": "{an} מחזיק {an.queue} מסגרות"}, {"en": "{failover_text}", "he": "{failover_text}"}, {"en": "Failover frames at HQ: {failover_since}", "he": "מסגרות שהועברו והגיעו למטה: {failover_since}"}],
+    "done": {"check": "failover_since"},
+    "done_text": {"en": "Failover frames reached HQ", "he": "מסגרות שהועברו הגיעו למטה"}
+   },
+   {
+    "title": {"en": "Storm: range shrinks, data waits", "he": "סערה: הטווח מתכווץ, הנתונים ממתינים"},
+    "desc": {"en": "Heavy rain and wet foliage cost about 6 dB. Usable 915 MHz range drops from about 2.7 km to 1.6 km.", "he": "גשם כבד ועלווה רטובה עולים כ-6 dB. הטווח השמיש ב-915 MHz יורד מכ-2.7 ק״מ לכ-1.6 ק״מ."},
+    "points": [
+     {"en": "Coverage circles shrink; sensors at the edge become <b>Isolated</b> and store their readings", "he": "עיגולי הכיסוי מתכווצים; חיישנים בשוליים הופכים ל<b>מבודדים</b> ואוגרים את הקריאות"},
+     {"en": "Weather readings react: humidity up, light and pressure down, leaf wetness near 100%", "he": "קריאות מזג האוויר מגיבות: הלחות עולה, האור והלחץ יורדים, רטיבות העלים קרובה ל-100%"},
+     {"en": "Nothing is lost while it lasts: queues grow and are delivered when the next step clears the storm", "he": "דבר אינו אובד בזמן הסערה: התורים גדלים ונמסרים כשהשלב הבא מסיר אותה"}
+    ],
+    "setup": {"faults": ["storm"], "select": "storm", "speed": 300},
+    "live": [{"en": "Isolated sensors: {isolated} (was {isolated_base})", "he": "חיישנים מבודדים: {isolated} (היו {isolated_base})"}, {"en": "Frames stored network-wide: {held}", "he": "מסגרות שמורות ברשת: {held}"}],
+    "done": {"check": "isolated_rise"},
+    "done_text": {"en": "Sensors isolated and storing", "he": "חיישנים מבודדים ואוגרים"}
+   },
+   {
+    "title": {"en": "Recovery: queues drain", "he": "התאוששות: התורים מתרוקנים"},
+    "desc": {"en": "All faults clear. Sensors hear their repeaters again and flush their stored frames, up to 8 per advert.", "he": "כל התקלות מוסרות. החיישנים שומעים שוב את הממסרים ומרוקנים את המסגרות השמורות, עד 8 בכל הכרזה."},
+    "points": [
+     {"en": "The store-and-forward tile counts down and the <b>recovered</b> total rises", "he": "אריח האגירה וההעברה יורד וסך <b>המשוחזרות</b> עולה"},
+     {"en": "Duty cycle stays inside 1% on 915 MHz and 10% on 433 MHz while the backlog moves", "he": "מחזור השידור נשאר בתוך 1% ב-915 MHz ו-10% ב-433 MHz בזמן שהמאגר זורם"},
+     {"en": "Delivery to HQ should settle back near 99%; the remaining losses are frames that failed all three hop attempts", "he": "המסירה למטה אמורה לחזור לכ-99%; האובדן שנותר הוא מסגרות שנכשלו בכל שלושת ניסיונות הקפיצה"}
+    ],
+    "setup": {"faults": [], "select": "storm", "speed": 300},
+    "live": [{"en": "Storm backlog still waiting: {backlog_left} of {backlog_total} frames", "he": "מאגר הסערה שעדיין ממתין: {backlog_left} מתוך {backlog_total} מסגרות"}, {"en": "Recovered by store and forward: {sf_since} this step", "he": "שוחזרו באגירה והעברה: {sf_since} בשלב זה"}, {"en": "{pump} keeps storing until the tractor next visits", "he": "{pump} ממשיכה לאגור עד הביקור הבא של הטרקטור"}],
+    "done": {"check": "backlog_drained"},
+    "done_text": {"en": "Backlog delivered", "he": "המאגר נמסר"}
+   }
+  ]
+ }
+}

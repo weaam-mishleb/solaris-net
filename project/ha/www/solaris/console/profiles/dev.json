@@ -1,0 +1,4 @@
+{
+ "_note": "Development: online map tiles (OpenStreetMap, then Esri fallback, then Satellite) where no area file covers the devices.",
+ "online_fallback": true
+}

@@ -1,7 +1,8 @@
 """Storage boundary: the abstract ``TelemetryRepository`` and the dataclasses that cross it.
 
 Contract: specs/003-data-management-service/contracts/repository.md. Field definitions:
-data-model.md sections 3-7. Nothing here imports a storage library (spec FR-026).
+data-model.md sections 3-7; tag sightings: specs/005-ha-dashboard-telemetry/data-model.md section 10.
+Nothing here imports a storage library (spec FR-026).
 """
 
 from __future__ import annotations
@@ -22,7 +23,8 @@ class AuditEvent(str, enum.Enum):
     NODE_REMOVED = "node_removed"
     CLOCK_UNSYNCHRONIZED = "clock_unsynchronized"
     CLOCK_RESYNCHRONIZED = "clock_resynchronized"
-    SEQUENCE_GAP = "sequence_gap"
+    SEQUENCE_GAP = "sequence_gap"   # history only (before contract #29); never written again
+    SEQ_GAP = "seq_gap"             # INFO: seq_num values skipped; not lost messages (contract §5.5, #29)
     SEQUENCE_RESET = "sequence_reset"
     MESSAGE_REJECTED = "message_rejected"
     ANOMALY = "anomaly"
@@ -83,6 +85,44 @@ class TelemetryRow:
 
 
 @dataclass(frozen=True)
+class TagSighting:
+    """One tag message (contract section 3.5), stored as one row of ``tag_sightings``."""
+
+    tag_id: str
+    timestamp: datetime
+    received_at: datetime
+    heard_by: str
+    lat: float
+    lon: float
+    accuracy_m: float
+    rssi: int
+    via: tuple[str, ...]
+    seq_num: int
+    hops: int | None = None
+    gw_received_at: datetime | None = None
+    timestamp_source: str | None = None
+    frame_repeat: bool = False
+    """True when the frame's seq_num was already counted for ``heard_by`` (another tag of it)."""
+    extra_data: dict = field(default_factory=dict)
+
+    @property
+    def replay_key(self) -> "TagReplayKey":
+        return TagReplayKey(self.tag_id, self.heard_by, self.timestamp, self.seq_num)
+
+    @property
+    def path(self) -> str:
+        return " › ".join(self.via)
+
+
+@dataclass(frozen=True)
+class TagReplayKey:
+    tag_id: str
+    heard_by: str
+    timestamp: datetime
+    seq_num: int
+
+
+@dataclass(frozen=True)
 class AuditEntry:
     event_type: AuditEvent
     device_id: str | None
@@ -95,6 +135,9 @@ class AuditEntry:
 
 @dataclass(frozen=True)
 class MissingDataEvent:
+    """One `seq_num` gap (table missing_data_events): `missing_count` = values skipped, not lost
+    messages (contract v0.1 §5.5 after #29). Also called ``SeqGapEvent``."""
+
     device_id: str
     detected_at: datetime
     expected_seq: int
@@ -103,6 +146,27 @@ class MissingDataEvent:
     id: int | None = None
     audit_id: int | None = None
     """Both set by the repository (on read); ignored on save."""
+
+
+SeqGapEvent = MissingDataEvent   # the name data-model §7 uses
+
+
+@dataclass(frozen=True)
+class SensorReading:
+    """One reading of a `sensors` message (contract v0.1 section 3.6; specs/005 data-model section 12).
+    ``value`` None = failed read, never 0 in its place."""
+
+    device_id: str
+    timestamp: datetime
+    received_at: datetime
+    sensor_id: int
+    name: str
+    unit: str
+    value: float | None
+    gw_received_at: datetime | None = None
+    seq_num: int | None = None
+    id: int | None = None
+    """Set by the repository on read; ignored on save."""
 
 
 @dataclass(frozen=True)
@@ -132,6 +196,10 @@ class IngestResult:
     audits: list[AuditEntry] = field(default_factory=list)
     missing: MissingDataEvent | None = None
     state: NodeState | None = None
+    tag: TagSighting | None = None
+    readings: list[SensorReading] = field(default_factory=list)
+    """Readings of a `sensors` message; saved only when ``record`` is new (a replay stores nothing)."""
+    """A tag message (skipped if its replay key exists). ``record`` and ``tag`` are never both set."""
 
 
 @dataclass(frozen=True)
@@ -160,13 +228,30 @@ class TelemetryRepository(ABC):
         """Store audits (in order), the missing event, the record (skipped if its replay key
         exists) and the node state, all or nothing.
 
-        When ``result.missing`` is set, the repository links it to the ``sequence_gap`` audit in
-        the same result both ways: the event's ``audit_id`` and the audit's
-        ``details["missing_event_id"]`` (both rows are immutable, so the ids are reserved first).
+        When ``result.missing`` (a seq gap) is set, the repository links it to the ``seq_gap`` audit
+        in the same result both ways: the event's ``audit_id`` and the audit's
+        ``details["seq_gap_id"]`` (both rows are immutable, so the ids are reserved first).
         """
 
     @abstractmethod
     def is_replay(self, key: ReplayKey) -> bool: ...
+
+    @abstractmethod
+    def is_tag_replay(self, key: TagReplayKey) -> bool: ...
+
+    @abstractmethod
+    def tag_sightings(self, since: datetime | None = None, until: datetime | None = None,
+                      tag_id: str | None = None, heard_by: str | None = None,
+                      latest: bool = False) -> list[TagSighting]:
+        """Window ``[since, until)`` on ``received_at``, ordered by ``received_at``. ``latest``: only
+        the newest sighting (by ``timestamp``, then ``received_at``) of each tag, ordered by tag."""
+
+    @abstractmethod
+    def sensor_readings(self, since: datetime | None = None, until: datetime | None = None,
+                        device_id: str | None = None, latest: bool = False) -> list[SensorReading]:
+        """Window ``[since, until)`` on ``received_at``, ordered by ``received_at`` then ``sensor_id``.
+        ``latest``: only the newest reading (by ``timestamp``, then ``received_at``) per (node,
+        ``sensor_id``), ordered by node and ``sensor_id``."""
 
     @abstractmethod
     def get_node_state(self, device_id: str) -> NodeState | None: ...
@@ -195,11 +280,18 @@ class TelemetryRepository(ABC):
 
     @abstractmethod
     def delivery_counts(self, since: datetime, until: datetime,
-                        device_id: str | None = None) -> list[DeliveryCounts]: ...
+                        device_id: str | None = None) -> list[DeliveryCounts]:
+        """Per node. ``received`` also counts the node's tag sightings that are not
+        ``frame_repeat``, so each TAG_REPORT frame counts once for its ``heard_by``."""
 
     @abstractmethod
     def latency_values(self, since: datetime, until: datetime,
                        device_id: str | None = None) -> dict[str, list[float]]: ...
+
+    @abstractmethod
+    def late_count(self, since: datetime, until: datetime, threshold_s: float) -> int:
+        """Records in ``[since, until)`` on ``received_at`` with ``gw_received_at`` set and
+        ``received_at - gw_received_at > threshold_s`` (store and forward; spec 005 data-model §7)."""
 
     @abstractmethod
     def health(self) -> bool: ...

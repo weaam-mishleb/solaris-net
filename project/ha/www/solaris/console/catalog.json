@@ -1,0 +1,288 @@
+{
+ "kinds": {
+  "sm": {
+   "shape": "node",
+   "sensors": [
+    "soil_moisture",
+    "soil_temp",
+    "temperature",
+    "humidity"
+   ],
+   "interval_min": 15,
+   "name_key": "kind.sm"
+  },
+  "wx": {
+   "shape": "node",
+   "sensors": [
+    "temperature",
+    "humidity",
+    "pressure",
+    "illuminance"
+   ],
+   "interval_min": 15,
+   "name_key": "kind.wx"
+  },
+  "tr": {
+   "shape": "node",
+   "sensors": [
+    "insects",
+    "temperature"
+   ],
+   "interval_min": 15,
+   "name_key": "kind.tr"
+  },
+  "lw": {
+   "shape": "node",
+   "sensors": [
+    "leaf_wetness",
+    "temperature",
+    "humidity"
+   ],
+   "interval_min": 15,
+   "name_key": "kind.lw"
+  },
+  "wl": {
+   "shape": "node",
+   "sensors": [
+    "water_level",
+    "temperature"
+   ],
+   "interval_min": 15,
+   "name_key": "kind.wl"
+  },
+  "cow": {
+   "shape": "mobile",
+   "mobile": true,
+   "sensors": [
+    "activity",
+    "body_temp"
+   ],
+   "interval_min": 10,
+   "name_key": "kind.cow"
+  },
+  "atv": {
+   "shape": "mobile",
+   "mobile": true,
+   "sensors": [
+    "speed"
+   ],
+   "interval_min": 5,
+   "name_key": "kind.atv"
+  },
+  "trk": {
+   "shape": "mule",
+   "mobile": true,
+   "infra": true,
+   "role": "mule",
+   "sensors": [
+    "speed"
+   ],
+   "interval_min": 5,
+   "name_key": "kind.trk"
+  },
+  "r": {
+   "shape": "r",
+   "infra": true,
+   "role": "relay",
+   "interval_min": 5,
+   "name_key": "kind.r"
+  },
+  "an": {
+   "shape": "an",
+   "infra": true,
+   "role": "sink",
+   "uplink": "lte",
+   "failover": true,
+   "interval_min": 5,
+   "name_key": "kind.an"
+  },
+  "tg": {
+   "shape": "node",
+   "interval_min": 15,
+   "name_key": "kind.tg"
+  },
+  "unknown": {
+   "shape": "node",
+   "interval_min": 15,
+   "name_key": "kind.unknown"
+  },
+  "gateway": {
+   "shape": "gw",
+   "infra": true,
+   "role": "sink",
+   "uplink": "usb",
+   "coverage": false,
+   "name_key": "console.kind.gateway"
+  }
+ },
+ "sensors": {
+  "soil_moisture": {
+   "unit": "%",
+   "dp": 1,
+   "bytes": 3,
+   "model": {
+    "type": "sawtooth",
+    "start_lo": 26,
+    "start_hi": 38,
+    "period_h": 40,
+    "rate_per_h": 0.42,
+    "noise": 0.3,
+    "storm_add": 3,
+    "min": 5
+   }
+  },
+  "soil_temp": {
+   "unit": "°C",
+   "dp": 1,
+   "bytes": 3,
+   "model": {
+    "type": "diurnal",
+    "base": 18,
+    "amp": 3.5,
+    "peak": 16,
+    "false": 1,
+    "noise": 0.15
+   }
+  },
+  "temperature": {
+   "unit": "°C",
+   "dp": 1,
+   "bytes": 3,
+   "model": {
+    "type": "diurnal",
+    "base": 21,
+    "amp": 8,
+    "peak": 14,
+    "false": 1,
+    "noise": 0.4,
+    "storm_add": -4
+   }
+  },
+  "humidity": {
+   "unit": "%",
+   "dp": 0,
+   "bytes": 2,
+   "model": {
+    "type": "diurnal",
+    "base": 58,
+    "amp": -24,
+    "peak": 14,
+    "noise": 2,
+    "storm_add": 25,
+    "min": 15,
+    "max": 100
+   }
+  },
+  "pressure": {
+   "unit": "hPa",
+   "dp": 1,
+   "bytes": 3,
+   "model": {
+    "type": "wave",
+    "base": 1012,
+    "amp": 2.5,
+    "div": 30000,
+    "noise": 0.2,
+    "storm_add": -9
+   }
+  },
+  "illuminance": {
+   "unit": "lx",
+   "dp": 0,
+   "bytes": 3,
+   "model": {
+    "type": "daylight",
+    "peak": 95000,
+    "from": 6,
+    "to": 18,
+    "noise": 3000,
+    "storm_mul": 0.25
+   }
+  },
+  "voltage": {
+   "unit": "V",
+   "dp": 2,
+   "bytes": 3,
+   "model": {
+    "type": "wave",
+    "base": 3.95,
+    "amp": 0.05,
+    "div": 40000,
+    "noise": 0.01,
+    "min": 3.3,
+    "max": 4.2
+   }
+  },
+  "leaf_wetness": {
+   "unit": "%",
+   "dp": 0,
+   "bytes": 2,
+   "model": {
+    "type": "diurnal",
+    "base": 30,
+    "amp": -35,
+    "peak": 15,
+    "noise": 4,
+    "min": 0,
+    "max": 100,
+    "storm_value": 92,
+    "storm_noise": 3
+   }
+  },
+  "insects": {
+   "unit": "",
+   "dp": 0,
+   "bytes": 6,
+   "model": {
+    "type": "counter",
+    "p": 0.35
+   }
+  },
+  "water_level": {
+   "unit": "cm",
+   "dp": 0,
+   "bytes": 6,
+   "model": {
+    "type": "sawtooth",
+    "start": 180,
+    "period_h": 30,
+    "rate_per_h": 5,
+    "noise": 1,
+    "min": 10
+   }
+  },
+  "activity": {
+   "unit": "idx",
+   "dp": 0,
+   "bytes": 6,
+   "model": {
+    "type": "diurnal",
+    "base": 35,
+    "amp": 40,
+    "peak": 9,
+    "noise": 12,
+    "min": 0
+   }
+  },
+  "body_temp": {
+   "unit": "°C",
+   "dp": 1,
+   "bytes": 6,
+   "model": {
+    "type": "diurnal",
+    "base": 38.6,
+    "amp": 0,
+    "false": 0.1,
+    "noise": 0.15
+   }
+  },
+  "speed": {
+   "unit": "km/h",
+   "dp": 1,
+   "bytes": 6,
+   "model": {
+    "type": "speed"
+   }
+  }
+ }
+}

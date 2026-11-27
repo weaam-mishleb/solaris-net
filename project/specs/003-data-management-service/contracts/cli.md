@@ -12,19 +12,20 @@ unreachable.
 
 | Command | Options | Output columns |
 |---|---|---|
-| `delivery` | `--since T` (required), `--until T`, `--device ID` | `device_id, received, missing, uncountable, pdr` (pdr with 4 decimals, empty if undefined), plus a `TOTAL` row |
+| `delivery` | `--since T` (required), `--until T`, `--device ID`, `--interval-s SEC` (default `LOCATION_INTERVAL_S=30`) | `device_id, location_msgs, cycles_received, cycles_expected, reporting_rate, received, seq_skipped, uncountable` (`reporting_rate` with 4 decimals; `seq_skipped` = `seq_num` values skipped, not losses per contract #29; official PDR is `tools/kpi/link_report.py`), plus a `TOTAL` row |
 | `latency` | `--since T` (required), `--until T`, `--device ID` | `device_id, count, mean_s, min_s, max_s, p50_s, p95_s` (3 decimals), plus `ALL` |
 | `stats` | `--device ID` (required) | per metric (`voltage`, `latency`): `count, mean, min, max, std, p50, p95, latest, scaled` (p50/p95 for latency only) |
 | `audit` | `--since T` (required), `--until T`, `--device ID`, `--type EVENT` | `occurred_at, event_type, severity, device_id, details` (details as compact JSON) |
+| `tags` | `--since T` (required), `--until T`, `--device ID`, `--tag TAG_ID`, `--latest` | `received_at, timestamp, tag_id, heard_by, lat, lon, accuracy_m, rssi, hops, path, seq_num, gw_received_at, frame_repeat, timestamp_source` |
+| `sensors` | `--since T` (required), `--until T`, `--device ID`, `--latest` | `received_at, timestamp, device_id, sensor_id, name, value, unit, seq_num` |
 
 Example:
 
 ```text
-$ python -m ingestor.report delivery --since 2026-11-23T10:00Z --until 2026-11-23T11:00Z
-device_id  received  missing  uncountable  pdr
-sim-01          654       71            0  0.9021
-sim-02          649       76            0  0.8952
-TOTAL          1303      147            0  0.8986
+$ python -m ingestor.report delivery --since 2026-11-25T20:00Z --until 2026-11-25T21:00Z
+device_id  location_msgs  cycles_received  cycles_expected  reporting_rate  received  seq_skipped  uncountable
+sim-01               115              115              120          0.9583       654           71            0
+TOTAL                115              115              120          0.9583       654           71            0
 ```
 
 ## 2. `simulator/publish_fixture.py --loop` (developers): research R15, R18 (revised D2/D3)

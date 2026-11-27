@@ -1,0 +1,3 @@
+# Always-present member of notify.solaris_operators, so the group exists on a fresh clone with no
+# phones (specs/005 research R9). It discards the message. Do not delete; add phones next to it.
+action: solaris_noop

@@ -173,8 +173,8 @@ def test_audit_entries_filters_and_order(repo, device_id):
 def test_missing_events_order_and_window(repo, device_id):
     for sec, (exp, rec) in ((30, (5, 8)), (10, (2, 4))):
         repo.save(IngestResult(
-            audits=[AuditEntry(AuditEvent.SEQUENCE_GAP, device_id, at(sec), Severity.WARNING,
-                               {"expected_seq": exp, "received_seq": rec, "missing_count": rec - exp})],
+            audits=[AuditEntry(AuditEvent.SEQ_GAP, device_id, at(sec), Severity.INFO,
+                               {"expected_seq": exp, "received_seq": rec, "skipped_count": rec - exp})],
             missing=MissingDataEvent(device_id, at(sec), exp, rec, rec - exp)))
     got = repo.missing_events(device_id=device_id)
     assert [m.detected_at for m in got] == [at(10), at(30)]
@@ -182,14 +182,14 @@ def test_missing_events_order_and_window(repo, device_id):
 
 
 def test_missing_event_links_to_gap_audit(repo, device_id):
-    gap = AuditEntry(AuditEvent.SEQUENCE_GAP, device_id, at(1), Severity.WARNING,
-                     {"expected_seq": 2, "received_seq": 4, "missing_count": 2})
+    gap = AuditEntry(AuditEvent.SEQ_GAP, device_id, at(1), Severity.INFO,
+                     {"expected_seq": 2, "received_seq": 4, "skipped_count": 2})
     repo.save(IngestResult(record=row(device_id, seq=4), audits=[audit(device_id), gap],
                            missing=MissingDataEvent(device_id, at(1), 2, 4, 2)))
     (ev,) = repo.missing_events(device_id=device_id)
-    (stored_gap,) = repo.audit_entries(device_id=device_id, event_type=AuditEvent.SEQUENCE_GAP)
+    (stored_gap,) = repo.audit_entries(device_id=device_id, event_type=AuditEvent.SEQ_GAP)
     assert ev.audit_id == stored_gap.id
-    assert stored_gap.details["missing_event_id"] == ev.id
+    assert stored_gap.details["seq_gap_id"] == ev.id
     assert (ev.expected_seq, ev.received_seq, ev.missing_count) == (2, 4, 2)
 
 
@@ -226,7 +226,7 @@ def test_delivery_counts(repo, device_id):
     for sec, seq, extra in ((0, 1, {}), (10, 4, {}), (20, 3, dup), (30, None, {}), (40, 5, {})):
         repo.save(IngestResult(record=row(device_id, sec=sec, seq=seq, extra_data=extra, received_at=at(sec))))
     repo.save(IngestResult(
-        audits=[AuditEntry(AuditEvent.SEQUENCE_GAP, device_id, at(10), Severity.WARNING, {})],
+        audits=[AuditEntry(AuditEvent.SEQ_GAP, device_id, at(10), Severity.INFO, {})],
         missing=MissingDataEvent(device_id, at(10), 2, 4, 2)))
     repo.save(IngestResult(record=row(other, sec=0, seq=None, received_at=at(0))))
 
@@ -238,6 +238,28 @@ def test_delivery_counts(repo, device_id):
 
     (w,) = repo.delivery_counts(at(15), at(100), device_id=device_id)  # gap detected before window
     assert (w.received, w.missing, w.ratio) == (1, 0, 1.0)
+
+
+def test_late_count(repo, device_id):
+    """Store and forward (spec 005 data-model §7): HQ arrival more than threshold after gw_received_at.
+    late_count covers all nodes, so this test uses a window of its own (the test database is shared)."""
+    base = datetime(2031, 1, 1, tzinfo=timezone.utc) + timedelta(minutes=sum(map(ord, device_id)) * 7 % 400000)
+
+    def t(s):
+        return base + timedelta(seconds=s)
+
+    def rec(seq, received, gw):
+        return IngestResult(record=TelemetryRow(device_id, "battery", t(received - 200), t(received), seq_num=seq,
+                                                gw_received_at=t(gw) if gw is not None else None,
+                                                voltage=3.7, percentage=60.0))
+    repo.save(rec(1, 100, None))        # no gw_received_at: never late
+    repo.save(rec(2, 200, 110))         # exactly 90 s: not late (strictly above)
+    repo.save(rec(3, 300, 209))         # 91 s: late
+    repo.save(rec(4, 900, 100))         # late, but outside the window below
+    assert repo.late_count(t(0), t(600), 90) == 1
+    assert repo.late_count(t(0), t(1000), 90) == 2
+    assert repo.late_count(t(0), t(1000), 1000) == 0
+    assert repo.late_count(t(301), t(800), 90) == 0
 
 
 def test_latency_values(repo, device_id):
@@ -270,7 +292,7 @@ def test_postgres_refuses_audit_changes(postgres_url, statement):
     repo = PostgresTelemetryRepository(postgres_url)
     dev = "imm-" + statement.split()[0].lower()
     repo.save(IngestResult(
-        audits=[AuditEntry(AuditEvent.SEQUENCE_GAP, dev, at(1), Severity.WARNING, {})],
+        audits=[AuditEntry(AuditEvent.SEQ_GAP, dev, at(1), Severity.INFO, {})],
         missing=MissingDataEvent(dev, at(1), 2, 4, 2)))
     engine = sa.create_engine(postgres_url)
     count = "SELECT (SELECT count(*) FROM audit_logs), (SELECT count(*) FROM missing_data_events)"

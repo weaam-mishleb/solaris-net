@@ -1,0 +1,117 @@
+{
+ "about": "The field test (specs/005 US0, spec 004): three nodes report over 433 MHz straight to one Gateway, which passes every frame over USB to the HQ laptop; BLE tags are heard by the nodes, one tag walks between them. Positions are metres from the site file's Gateway (east = dx, south = dy), so this scenario fits any site; give lat/lon instead to pin a device.",
+ "name": {"en": "Field test", "he": "ניסוי שטח"},
+ "subtitle": {"en": "Simulated field test · {area} · {sensors} nodes, {sinks} Gateway, {tags} tags · example data", "he": "ניסוי שטח מדומה · {area} · {sensors} צמתים, {sinks} Gateway, {tags} תגים · נתונים לדוגמה"},
+ "footnote": {"en": "Simulation, not live data: the field-test layout on this site, with the design simulator's 433 MHz radio model and duty-cycle limit. The live network is the Field Console panel in Home Assistant.", "he": "סימולציה, לא נתונים חיים: פריסת ניסוי השטח באתר זה, עם מודל הרדיו של 433 MHz ומגבלת מחזור השידור מסימולטור התכנון. הרשת החיה היא לוח Field Console ב-Home Assistant."},
+ "hq_label": {"en": "HQ · laptop", "he": "מטה · מחשב נייד"},
+ "uplink_note": {"en": "Gateway USB to the HQ laptop", "he": "Gateway ב-USB אל המחשב הנייד במטה"},
+ "start_hour": 8,
+ "warmup_h": 1,
+ "speeds": [30, 120, 600, 1800],
+ "speed": 300,
+ "coverage": false,
+ "ble_range_m": 120,
+ "radio": {
+  "access_band": 433,
+  "backbone_band": 433,
+  "sf": 9, "bw_hz": 125000,
+  "sensitivity_dbm": -122, "slope_db": 1.5,
+  "bands": {
+   "433": {"tx_dbm": 10, "pl0_db": 34, "n": 24, "budget_s": 360, "duty_pct": 10}
+  },
+  "header_bytes": 17, "position_bytes": 27, "tag_bytes": [13, 7], "alert_bytes": 18,
+  "advert_s": 60, "flush_per_advert": 8
+ },
+ "alerts": [],
+ "generator": {
+  "type": "fixed",
+  "devices": [
+   {"id": "gateway", "kind": "gateway", "dx": 0, "dy": 0},
+   {"id": "sm-1", "kind": "sm", "dx": -420, "dy": -260},
+   {"id": "sm-2", "kind": "sm", "dx": 380, "dy": -310},
+   {"id": "sm-3", "kind": "sm", "dx": 60, "dy": 450}
+  ],
+  "tags": [
+   {"id": "a1b20001", "name": {"en": "Seed drill", "he": "מזרעה"}, "near": "sm-1"},
+   {"id": "a1b20002", "name": {"en": "Irrigation valve", "he": "מגוף השקיה"}, "near": "sm-3"},
+   {"id": "a1b2ffff", "name": {"en": "Walking tag", "he": "תג מהלך"}, "walk": ["sm-1", "sm-2", "sm-3"], "speed": 1.2, "pause_s": 900}
+  ]
+ },
+ "faults": [
+  {"id": "node_off", "type": "power_off", "target": {"id": "sm-2"}, "label": {"en": "Power off {target}", "he": "כיבוי {target}"}},
+  {"id": "usb", "type": "uplink_down", "target": {"kind": "gateway"}, "label": {"en": "Unplug Gateway USB", "he": "ניתוק ה-USB של ה-Gateway"}}
+ ],
+ "roles": {
+  "first": {"pick": "sensor", "index": 0},
+  "walker": {"pick": "walker"},
+  "node": {"pick": "fault", "fault": "node_off"},
+  "gateway": {"pick": "kind", "kind": "gateway"}
+ },
+ "walkthrough": {
+  "intro_title": {"en": "{n} field-test checks, a minute or two each", "he": "{n} בדיקות ניסוי שטח, דקה-שתיים כל אחת"},
+  "intro": {"en": "What the field test should show, step by step. Each step sets up the fault, speed and device, says what to watch, and confirms live when it has happened.", "he": "מה ניסוי השטח אמור להראות, שלב אחר שלב. כל שלב מגדיר את התקלה, המהירות והמכשיר, אומר במה לצפות ומאשר בזמן אמת כשזה קרה."},
+  "steps": [
+   {
+    "title": {"en": "Normal operation: three nodes, one Gateway", "he": "פעולה רגילה: שלושה צמתים, Gateway אחד"},
+    "desc": {"en": "Each node reports at its kind's interval over 433 MHz straight to the Gateway; the Gateway passes every frame over USB to the HQ laptop.", "he": "כל צומת מדווח במרווח של סוגו ב-433 MHz ישירות ל-Gateway; ה-Gateway מעביר כל מסגרת ב-USB אל המחשב הנייד במטה."},
+    "points": [
+     {"en": "Every route is <b>node › Gateway › HQ</b>: no mesh hops in the field test", "he": "כל מסלול הוא <b>צומת › Gateway › מטה</b>: אין קפיצות רשת בניסוי השטח"},
+     {"en": "Tags near a node are reported in that node's message", "he": "תגים ליד צומת מדווחים בהודעה של אותו צומת"},
+     {"en": "The 433 MHz lines are dashed violet, the USB line is solid", "he": "קווי 433 MHz מקווקווים בסגול, קו ה-USB רציף"}
+    ],
+    "setup": {"faults": [], "select": "first", "speed": 300},
+    "live": [{"en": "Nodes heard at HQ since this step began: {reported} of {sensors}", "he": "צמתים שנשמעו במטה מתחילת השלב: {reported} מתוך {sensors}"}, {"en": "Delivered to HQ: {delivered_since} frames", "he": "נמסרו למטה: {delivered_since} מסגרות"}],
+    "done": {"check": "all_reported"},
+    "done_text": {"en": "Every node reached HQ", "he": "כל הצמתים הגיעו למטה"}
+   },
+   {
+    "title": {"en": "A tag walks between nodes", "he": "תג מהלך בין צמתים"},
+    "desc": {"en": "Tag <b>{walker}</b> is carried from node to node. The node that hears it reports it; the tag's position follows that node.", "he": "התג <b>{walker}</b> נישא מצומת לצומת. הצומת ששומע אותו מדווח עליו; מיקום התג עוקב אחרי אותו צומת."},
+    "points": [
+     {"en": "The tag's circle is the BLE range around the node that heard it", "he": "העיגול של התג הוא טווח ה-BLE סביב הצומת ששמע אותו"},
+     {"en": "Its route line changes when another node hears it", "he": "קו המסלול שלו משתנה כשצומת אחר שומע אותו"}
+    ],
+    "setup": {"faults": [], "select": "walker", "speed": 600},
+    "live": [{"en": "{walker} heard by {walker.heard_by}", "he": "{walker} נשמע על ידי {walker.heard_by}"}, {"en": "Hand-overs since this step began: {walker.handovers}", "he": "מעברים מתחילת השלב: {walker.handovers}"}],
+    "done": {"check": "handover", "role": "walker", "min": 2},
+    "done_text": {"en": "Tag handed over between nodes", "he": "התג עבר בין צמתים"}
+   },
+   {
+    "title": {"en": "A node goes silent", "he": "צומת משתתק"},
+    "desc": {"en": "Node <b>{node}</b> loses power. HQ hears nothing from it; after 2.5 report intervals its ring turns stale, and Home Assistant raises the offline alert at its missed-report limit.", "he": "הצומת <b>{node}</b> מאבד מתח. המטה לא שומע ממנו דבר; אחרי 2.5 מרווחי דיווח הטבעת שלו הופכת לשקטה, ו-Home Assistant מתריע על ניתוק במגבלת הדיווחים שהוחמצו."},
+    "points": [
+     {"en": "Its 433 MHz line turns grey", "he": "קו ה-433 MHz שלו הופך לאפור"},
+     {"en": "The other nodes keep reporting: nothing depends on it", "he": "שאר הצמתים ממשיכים לדווח: דבר אינו תלוי בו"}
+    ],
+    "setup": {"faults": ["node_off"], "select": "node", "speed": 600},
+    "live": [{"en": "{node}: {node.status}", "he": "{node}: {node.status}"}, {"en": "Last at HQ: {node.last} ago", "he": "אחרון במטה: לפני {node.last}"}],
+    "done": {"check": "stale", "role": "node"},
+    "done_text": {"en": "Node stale at HQ", "he": "הצומת שקט במטה"}
+   },
+   {
+    "title": {"en": "Gateway USB unplugged: frames wait on the Gateway", "he": "ה-USB של ה-Gateway מנותק: המסגרות ממתינות ב-Gateway"},
+    "desc": {"en": "The Gateway's USB cable comes out. Nodes keep sending; the Gateway holds what it receives.", "he": "כבל ה-USB של ה-Gateway מתנתק. הצמתים ממשיכים לשלוח; ה-Gateway מחזיק את מה שהוא מקבל."},
+    "points": [
+     {"en": "The USB line disappears and the Gateway's queue badge grows", "he": "קו ה-USB נעלם ותג התור של ה-Gateway גדל"},
+     {"en": "Nothing reaches HQ while it lasts", "he": "דבר אינו מגיע למטה בזמן הזה"}
+    ],
+    "setup": {"faults": ["usb"], "select": "gateway", "speed": 300},
+    "live": [{"en": "{gateway} holding {gateway.queue} frame(s), oldest {gateway.oldest}", "he": "{gateway} מחזיק {gateway.queue} מסגרות, הישנה {gateway.oldest}"}],
+    "done": {"check": "holding", "role": "gateway", "min": 3},
+    "done_text": {"en": "Gateway holding frames", "he": "ה-Gateway מחזיק מסגרות"}
+   },
+   {
+    "title": {"en": "USB back: the backlog arrives", "he": "ה-USB חזר: המאגר מגיע"},
+    "desc": {"en": "The cable goes back in. The Gateway passes everything it held to HQ at once.", "he": "הכבל חוזר. ה-Gateway מעביר למטה בבת אחת את כל מה שהחזיק."},
+    "points": [
+     {"en": "Held frames arrive marked <b>S&amp;F</b> with their real (longer) latency", "he": "המסגרות שהוחזקו מגיעות מסומנות <b>S&amp;F</b> עם ההשהיה האמיתית (הארוכה יותר)"},
+     {"en": "Nothing was lost", "he": "דבר לא אבד"}
+    ],
+    "setup": {"faults": [], "select": "gateway", "speed": 300},
+    "live": [{"en": "Backlog still waiting: {backlog_left} of {backlog_total} frames", "he": "מאגר שעדיין ממתין: {backlog_left} מתוך {backlog_total} מסגרות"}, {"en": "Recovered by store and forward: {sf_since}", "he": "שוחזרו באגירה והעברה: {sf_since}"}],
+    "done": {"check": "backlog_drained"},
+    "done_text": {"en": "Backlog delivered", "he": "המאגר נמסר"}
+   }
+  ]
+ }
+}

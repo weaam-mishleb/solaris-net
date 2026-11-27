@@ -36,6 +36,20 @@ docker compose -f docker/docker-compose.yml run --rm --no-deps --entrypoint mosq
 docker compose -f docker/docker-compose.yml up -d --build
 ```
 
+**Live network KPIs** (optional, specs/005 US1, service `data-kpi`, profile `kpi`): create the
+publisher user of the KPI topic and put its password in `docker/.env`:
+
+```bash
+docker compose -f docker/docker-compose.yml run --rm --no-deps --entrypoint mosquitto_passwd \
+  mosquitto -b /mosquitto/config/passwd datapublisher '<datapublisher-password>'
+#   docker/.env: MQTT_DATAPUBLISHER_PASSWORD=<datapublisher-password>
+docker compose -f docker/docker-compose.yml --profile kpi up -d mosquitto data-kpi
+```
+
+It publishes the reporting rate at HQ (LOCATION cycles received ÷ expected), latency p50/p95 and the
+store & forward count every 60 s; never a delivery figure from `seq_num` gaps (contract #29). The
+field-test PDR is `tools/kpi/link_report.py` on the Gateway USB log.
+
 `--entrypoint mosquitto_passwd` is required because the service's own entrypoint starts the
 broker (see [Why the custom Mosquitto entrypoint?](#why-the-custom-mosquitto-entrypoint)).
 
@@ -87,6 +101,8 @@ automatically. See `../ha/README.md`.
 | Restart HA after editing `ha/packages/*.yaml` | `docker compose -f docker/docker-compose.yml restart homeassistant` |
 | Check HA config | `docker compose -f docker/docker-compose.yml exec homeassistant python -m homeassistant --script check_config -c /config` |
 | Send example messages | see `../simulator/README.md` |
+| Tidy HA after tests (remove test nodes and tags, scratch dashboards; operator sidebar; Field Console as default page) | `python simulator/ha_tidy.py` (dry run), then `--apply` (see `../simulator/README.md`) |
+| Field Console files (`ha/www/solaris/`, read-only at `/local/solaris/`) and the design simulator (`docs/design/mesh-field-console.html`, one file at `/local/solaris_design/`) | mounted by `docker-compose.yml`; after adding a mount run `docker compose -f docker/docker-compose.yml up -d homeassistant` (see `../ha/README.md`) |
 
 ## Reset (start from scratch)
 
@@ -118,6 +134,11 @@ PostgreSQL is published on `127.0.0.1` only, never on the LAN.
 ## Broker users and permissions
 
 The ACL is `mosquitto/config/acl`, which is committed and contains no secrets.
+`MOSQUITTO_ACL` in `docker/.env` picks the file (default `acl`). `acl.proposed` is a dev-only
+copy that also allows topics proposed to the MQTT contract reviewers but not merged yet (now:
+`publisher` may write `solaris/nodes/+/sensors`, contract §3.6, branch `contract/mqtt-v0.1-sensors`,
+and `datapublisher` its KPI topic; the tag topic `solaris/tags/+/location`, contract §3.5, is in `acl` since #24). Use it only to test such a proposal, then set
+it back; after `docker compose -f docker/docker-compose.yml up -d mosquitto` the change is active.
 
 | User | Can publish | Can subscribe |
 |---|---|---|

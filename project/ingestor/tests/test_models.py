@@ -12,13 +12,15 @@ from pydantic import ValidationError
 from ingestor.models.telemetry import (
     BatteryMessage,
     HeartbeatMessage,
+    SensorsMessage,
     LocationMessage,
     TelemetryBase,
     parse_message,
 )
 
 VALID = Path(__file__).resolve().parents[2] / "contracts" / "examples" / "v0.1" / "valid"
-CLASSES = {"battery": BatteryMessage, "heartbeat": HeartbeatMessage, "location": LocationMessage}
+CLASSES = {"battery": BatteryMessage, "heartbeat": HeartbeatMessage, "location": LocationMessage,
+           "sensors": SensorsMessage}   # contract section 3.6
 # Node fixtures only: tag messages (solaris/tags/..., contract section 3.5) go through
 # Handler.handle_tag, not the node models (test_tags.py).
 NODE_FIXTURES = [p for p in sorted(VALID.glob("*.json"))

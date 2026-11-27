@@ -14,3 +14,8 @@ Thumbs.db
 .env
 .env.*
 !.env.example
+
+# Simulator persistent boot state (specs/003 T074)
+simulator/.sim-state.json
+# Field-test session start marker (FT-01 §6)
+docs/field-test/.session-start.json

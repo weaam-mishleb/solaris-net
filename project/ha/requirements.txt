@@ -1,0 +1,4 @@
+# Dashboard generator (ha/dashboards/build.py) and its tests. Exact pins (constitution V);
+# pytest equals ingestor/requirements.txt.
+PyYAML==6.0.4
+pytest==9.2.0

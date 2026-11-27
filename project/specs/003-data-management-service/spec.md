@@ -20,8 +20,8 @@ The full request, including the requested technologies and table layouts, is cap
 Phase A delivered live data: nodes appear in Home Assistant, and alerts fire. Nothing is kept
 long-term, though, and the project's two headline results, **Packet Delivery Ratio** and
 **latency**, cannot be measured yet (constitution VIII). Phase B adds the Data Management layer
-(SRS layer 4). It quietly records every message as history, notices missing messages and late
-deliveries, and keeps a tamper-proof trail of important events. It does this without changing
+(SRS layer 4). It quietly records every message as history, notices `seq_num` gaps (kept for
+analysis, not counted as losses since contract #29), duplicates and late deliveries, and keeps a tamper-proof trail of important events. It does this without changing
 anything the Gateway, the nodes or Home Assistant already do.
 
 ### Actors
@@ -39,8 +39,12 @@ anything the Gateway, the nodes or Home Assistant already do.
 
 ### KPI impact (constitution VIII)
 
-This feature makes two SRS KPIs **measurable**: **Packet Delivery Ratio**, from sequence gaps
-within each node boot, and **mesh latency**, from the time the receiving device got the message
+This feature makes two SRS KPIs **measurable**: **mesh latency** (below) and the data side of
+**Packet Delivery Ratio**. *Amended 2026-11-26 (contract #29, §5.5 and Q2)*: a `seq_num` gap is not a
+lost message, because a node's seq also advances on frames with no MQTT topic, on retries and on
+ACKs; the official field-test PDR comes from the Gateway board's USB log
+(`tools/kpi/link_report.py`). The data service reports the **reporting rate at HQ** instead
+(LOCATION report cycles received ÷ expected, specs/005 FR-071). And **mesh latency**, from the time the receiving device got the message
 off the mesh compared with the node time. Mesh latency deliberately excludes any later
 store-and-forward or cellular delay on the way to HQ. It does not change either KPI. The values are computed per node and per time window, from stored raw data, so
 every reported figure can be traced back to individual messages.
@@ -84,22 +88,25 @@ message is there with its values and both extra fields.
 
 ---
 
-### User Story 2 – Missing messages are detected and counted (Priority: P1)
+### User Story 2 – Sequence gaps, duplicates and reboots are detected and kept (Priority: P1)
 
 Each node numbers its messages (contract §5.5, `seq_num`). The number has two parts: the
 node's **boot counter** (epoch) and a **per-boot counter** (seq), and `seq_num` = epoch × 65 536 +
 seq (decision D3). The firmware raises the epoch by one at every reboot **and** when seq passes
 65 535 (then seq restarts at 0), so `seq_num` simply goes up by one per message, also across that
 wrap; only a reboot makes it jump (answer A4). The service remembers the last number per node. When
-numbers are skipped within a boot, it records how many messages went missing; a reboot is logged,
-not counted as loss. The team can then compute the Packet Delivery Ratio per node and time window.
+numbers are skipped within a boot, it records the gap (how many values were skipped) as an INFO
+`seq_gap` for analysis; a reboot is logged as a reset. *Since contract #29 a skipped value is not a
+lost message* (the node's seq also advances on frames with no topic, retries and ACKs): the
+field-test PDR is measured on the Gateway's USB log (`tools/kpi/link_report.py`), and the service's
+delivery report gives the reporting rate at HQ (specs/005 FR-071).
 
-**Why this priority**: Packet Delivery Ratio is the project's main result (constitution VI and
-VIII), and the Data layer is where it is measured.
+**Why this priority**: order, duplicates, reboots and gaps are what the Data layer can see of the
+radio link (constitution VI); the PDR itself is measured where every frame is seen (contract §5.5).
 
 **Independent Test**: For one node in boot 5, publish per-boot numbers 10 and then 14. One
-missing-data event shows 3 missing messages (expected 5:11, received 5:14), with a matching audit
-entry. Restart the service, then publish 5:15: no new gap appears. For a second node, publish 5:65 535
+seq gap row shows 3 values skipped (expected 5:11, received 5:14), with a matching INFO `seq_gap`
+audit entry. Restart the service, then publish 5:15: no new gap appears. For a second node, publish 5:65 535
 and then 6:0: it is simply the next message. Publish 7:0 (the node rebooted): one "sequence reset" entry with reason
 "reboot", and no gap.
 
@@ -109,8 +116,8 @@ In the scenarios below, `e:n` means boot counter *e* and per-boot counter *n*, i
 **Acceptance Scenarios**:
 
 1. **Given** the last number stored for node-01 is 3:1, **When** a message numbered 3:4 arrives,
-   **Then** one missing-data event is recorded with expected 3:2, received 3:4 and missing count
-   2, and one audit entry "sequence gap" with the same details.
+   **Then** one seq gap row is recorded with expected 3:2, received 3:4 and 2 values skipped, and
+   one INFO audit entry `seq_gap` with the same details (not a loss, contract #29).
 2. **Given** the last number for node-01 is 3:7, **When** a message numbered 3:5 or 3:7 arrives
    (a late or repeated delivery), **Then** the message is still stored, marked as a
    duplicate or out-of-order delivery, and no gap is recorded. The last number stays 3:7.
@@ -127,8 +134,9 @@ In the scenarios below, `e:n` means boot counter *e* and per-boot counter *n*, i
    (e.g. 5:9), **Then** it is a counter reset with reason "backward": an audit entry, a new
    baseline, no gap and no duplicate marker.
 7. **Given** a time window and a node, **When** the KPI owner asks for the delivery figures,
-   **Then** the service reports messages received, messages missing and the delivery ratio,
-   received ÷ (received + missing), for that node and window.
+   **Then** the service reports LOCATION report cycles received ÷ expected (the reporting rate at
+   HQ, specs/005 FR-071), messages received, `seq_num` values skipped (not losses, contract #29) and
+   not-countable messages; the official field-test PDR comes from `tools/kpi/link_report.py`.
 
 ---
 
@@ -243,8 +251,8 @@ publish action.
 II), but each story can also be tested with single messages.
 
 **Independent Test**: Run the publisher in continuous mode with 3 nodes and a 10 % skip rate for
-a few minutes. Three nodes appear with history. The number of missing messages the service
-records equals the number the publisher reports it skipped.
+a few minutes. Three nodes appear with history. The number of seq values the service records as
+skipped equals the number the publisher reports it skipped.
 
 **Acceptance Scenarios**:
 
@@ -393,9 +401,10 @@ pass. The message-handling code imports no storage-specific code.
   accepted number and restore it after any restart. With d = new − last:
 - **FR-014**: If d = 1, the message is the next one, also when the per-boot counter wrapped into the
   next boot counter (A4). Otherwise, within the **same** boot counter, when d is above 1 and at most
-  the reset threshold, the service MUST record one missing-data event (node, detection time,
-  expected number, received number, missing count) and one audit entry "sequence gap" with the
-  same details.
+  the reset threshold, the service MUST record one seq gap row (node, detection time, expected
+  number, received number, number of values skipped) and one INFO audit entry `seq_gap` with the
+  same details. A gap MUST NOT be reported as lost or missing messages (contract #29; formerly a
+  WARNING "sequence gap").
 - **FR-015**: Within the same boot counter, a number equal to or below the last, but within the
   reset threshold, MUST be stored with a duplicate/out-of-order marker in its record. It MUST NOT
   change the last number or produce a gap.
@@ -408,9 +417,10 @@ pass. The message-handling code imports no storage-specific code.
 - **FR-017**: Replayed retained messages (identical node, type, timestamp and sequence number to
   a stored record) MUST NOT be stored again, and MUST NOT affect gap, duplicate, clock or anomaly
   logic.
-- **FR-018**: The data service MUST provide, for a chosen node (or all nodes) and time window, the
-  messages received, messages missing and the delivery ratio. Messages without a sequence number
-  MUST be reported separately as not countable.
+- **FR-018**: The data service MUST provide, for a chosen node (or all nodes) and time window,
+  LOCATION report cycles received ÷ expected (reporting rate at HQ, specs/005 FR-071), messages
+  received and `seq_num` values skipped (not lost messages, contract #29). Messages without a
+  sequence number MUST be reported separately as not countable.
 
 **Audit trail**
 
@@ -442,7 +452,7 @@ pass. The message-handling code imports no storage-specific code.
 
 **Storage independence**
 
-- **FR-026**: All reading and writing of history, audit entries, missing-data events and
+- **FR-026**: All reading and writing of history, audit entries, seq gap rows and
   per-node sequence state MUST go through one storage interface. Message handling, validation
   and statistics MUST NOT depend on a specific storage technology.
 - **FR-027**: A second, in-memory implementation of the storage interface MUST exist, and one
@@ -488,8 +498,9 @@ reviewers named in the contract header, constitution I)
   and all extra fields as searchable key-value data. It is never changed after it is stored.
 - **Audit Entry**: one significant event: event type, node (optional), occurred-at time,
   severity, and structured details. It is append-only.
-- **Missing-Data Event**: one detected gap: node, detection time, expected sequence number,
-  received sequence number, missing count. Linked to the matching audit entry.
+- **Seq Gap** (table `missing_data_events`, formerly "Missing-Data Event"): one detected gap:
+  node, detection time, expected sequence number, received sequence number, number of values
+  skipped (`missing_count`). Linked to the matching `seq_gap` audit entry. Not a loss (contract #29).
 - **Node Sequence State**: per node, the last accepted number (boot counter and per-boot
   counter), when it was last updated, the last time source, and the last online state recorded.
   It survives restarts.
@@ -507,9 +518,9 @@ reviewers named in the contract header, constitution I)
   downloaded).
 - **SC-002**: In a test run of 1 000 valid messages from 10 simulated nodes, 100 % are stored
   exactly once, each within 2 seconds of arrival.
-- **SC-003**: In a continuous run with a 10 % skip rate, the total missing count the service
-  reports equals the number of messages the publisher reports as skipped, exactly, for every
-  node.
+- **SC-003**: In a continuous run with a 10 % skip rate, the total skipped `seq_num` count the
+  service records (`seq_skipped` / `missing_data_events`) equals the number of messages the publisher
+  reports as skipped, exactly, for every node.
 - **SC-004**: For messages with known times, every stored latency and location age equals the
   expected value within 1 ms. Zero `location` records have a latency value.
 - **SC-005**: After 3 restarts of the data service during a continuous run, there are zero
@@ -524,14 +535,16 @@ reviewers named in the contract header, constitution I)
   and the in-memory storage.
 - **SC-009**: 100 % of attempts to change or delete an audit entry are refused, and the entry is
   unchanged afterwards.
-- **SC-010**: The KPI owner can produce a per-node Packet Delivery Ratio and latency (p50/p95)
-  report for any time window in under 5 minutes, following the README.
+- **SC-010**: The KPI owner can produce a per-node reporting rate at HQ (LOCATION cycles received ÷
+  expected) and latency (p50/p95) report for any time window in under 5 minutes, following the
+  README; the PDR comes from `tools/kpi/link_report.py` (contract #29).
 - **SC-011**: In a run where a share of messages reaches HQ up to 10 minutes late in batches
   (simulated store & forward), 100 % are stored exactly once, none is marked duplicate or causes a
   gap, every latency equals its mesh latency (within 1 ms), and no offline alert or "node offline"
   entry is produced.
 - **SC-012**: In a run with simulated reboots, every reboot produces exactly one "sequence reset"
-  (reason "reboot") and the missing count equals the messages the publisher skipped within boots.
+  (reason "reboot") and the skipped `seq_num` count equals the messages the publisher skipped within
+  boots.
 
 ## Assumptions
 
@@ -565,10 +578,11 @@ reviewers named in the contract header, constitution I)
 
 ### Defaults chosen (adjustable in planning)
 
-- **Sequence numbering** (D3, A4): the per-boot counter starts at 0 at every boot and wraps into
-  the next boot counter after 65 535 (`MeshCommBase::takeSeq`, tested in the firmware). **Reset
-  threshold** within one boot counter: 1 000, as before. Still open (OQ-3): whether every per-boot
-  number becomes exactly one MQTT message.
+- **Sequence numbering** (D3, A4, #29): the per-boot counter starts at 0 at every cold boot and wraps
+  into the next boot counter after 65 535 (`MeshCommBase::takeSeq`, tested in the firmware). **Reset
+  threshold** within one boot counter: 1 000, as before. Answered 2026-11-25 (Weaam, PR #29, OQ-3):
+  a node's `seq` advances on every radio transmission (including frames without an MQTT topic,
+  retries and ACKs), so a `seq_num` gap is **not** a lost message.
 - **Rolling window**: the last 50 values per node and metric. **Minimum** before anomaly
   detection: 10 values.
 - **Storage outage buffer**: up to 10 000 messages held in memory.
@@ -592,8 +606,8 @@ requirements on behaviour:
   `PostgresTelemetryRepository` in `storage/postgres.py`.
 - **Tables**: `telemetry_records` (normalized columns plus a GIN-indexed `extra_data` JSONB),
   `audit_logs` (`event_type`, `device_id`, `occurred_at`, `severity`, `details` JSONB) and
-  `missing_data_events` (`device_id`, `detected_at`, `expected_seq`, `received_seq`,
-  `missing_count`).
+  `missing_data_events` (seq gaps: `device_id`, `detected_at`, `expected_seq`, `received_seq`,
+  `missing_count` = values skipped).
 - **Service settings**: environment variables `MQTT_HOST`, `MQTT_PORT`, `MQTT_USER=observer`,
   `MQTT_PASS` and `DATABASE_URL`.
 - **Publisher options**: `--loop`, `--nodes <N>` and `--drop-rate <float>` on
@@ -602,15 +616,19 @@ requirements on behaviour:
   database service, are added complexity under constitution VII. They are justified by the
   request's explicit storage-swap goal for later phases and by FR-027.
 
-### Questions for other layers
+### Open questions (answered)
 
-| # | To | Question | Status |
+| # | Question | Answer | Who & when |
 |---|---|---|---|
-| OQ-1 | Yair | How is the receiving device's clock synchronized? | **Answered 2026-11-23 (A3)**: GPS (T-Beam L76K) and NTP over cellular; an unsynced Advanced Node fills no `gw_received_at` |
-| OQ-2 | Weaam, Yair | Agree `seq_num` = epoch × 65 536 + seq. | **Answered 2026-11-23 (A4)**: matches Weaam's firmware (`takeSeq`) and Yair's Gateway; formalised in contract §5.5/§7 by T085 |
-| OQ-3 | Weaam | Does the per-boot counter start at 0? What at 65 535? Does every per-boot number become exactly one MQTT message? | Start and wrap **answered (A4)**: starts at 0, wraps into epoch + 1. Still open: one number per MQTT message (no control frames or retransmissions with their own numbers); assumed yes |
-| A1 | Yair | (downlink, out of scope) How is command execution reported? | **Answered 2026-11-23**: see *Constraints recorded for the later downlink feature* |
-| A2 | Yair | Are v0.1 examples for the gateway fields missing? | **Answered 2026-11-23**: on `main` since PR #6; only a `location` fix-age example is missing (T036) |
+| OQ-1 | How is the receiving device's clock synchronized, and what happens before sync? | GPS (T-Beam L76K) and NTP over cellular when available. An unsynced receiving device sends no time to nodes and publishes no unsynced times: it **holds** frames with monotonic `rx_millis` and publishes them with computed `gw_received_at` once synced (frames held across a restart are dropped and counted). | Yair, 2026-11-23 / revised 2026-11-24 (PR #21) |
+| OQ-2 | How is `seq_num` encoded from `epoch` and `seq`? | `seq_num = epoch × 65 536 + seq`, where `epoch` is the cold-boot counter (power-on or reset, continuing from RTC memory across deep-sleep wake-ups). | Weaam & Yair, 2026-11-23 (PR #21) |
+| OQ-3 | Does `seq` start at 0, how does it wrap at 65 535, and is a `seq_num` gap a lost message? | `seq` starts at 0 on cold boot and wraps past 65 535 into `epoch + 1`, `seq = 0`. A `seq_num` gap is **not** a lost message: `seq` advances on every radio transmission (retries, ACKs, and frame types with no MQTT topic). Kept as INFO `seq_gap` only. | Weaam, 2026-11-23 (PR #21) & 2026-11-25 (PR #29) |
+| OQ-4 | How is Packet Delivery Ratio (PDR) measured for the field test? | Official PDR comes from `tools/kpi/link_report.py` on the Gateway USB log (`gateway/publish.py --log`), never from `seq_num` gaps. `ingestor.report delivery` reports LOCATION cycles received ÷ expected (reporting rate at HQ). | Ron / team, 2026-11-25 (SCRUM-33) |
+| OQ-5 | What format, names and units carry `SENSOR_DATA` readings? | Names and units come directly from the binary sensor type registry (`temperature`, `humidity`, `pressure`, `illuminance`, `soil_moisture`, `voltage`, plus `0x80`–`0x85`: `altitude`, `acceleration`, `angular_rate`, `magnetic_field`, `heading`, `tilt`), `INT32_MIN` → `null` (failed read), published on `solaris/nodes/<device_id>/sensors` (§3.6). | Weaam, 2026-11-25 (SCRUM-19); Oshri, 2026-11-25 (PR #36) |
+| OQ-6 | How is `tag_id` derived from BLE beacons? | 32-bit unsigned value (8 lowercase hex digits): iBeacon `major << 16 \| minor`; Eddystone-UID = last 4 bytes of the 6-byte instance id. | Oshri, 2026-11-25 (SCRUM-21) |
+| OQ-7 | What is the node report interval for the demo and field test? | **30 s** (`edge_demo`, `EDGE_INTERVAL_S=30`, `LOCATION_INTERVAL_S=30`, stale = 2.5 intervals = 75 s; 60 s is the alternative with 4 nodes). | Oshri, 2026-11-25 (PR #36) |
+| A1 | (downlink, out of scope) How is command execution reported? | No execution report: node sends ERROR on failure; states are queued → delivered (ACK) → failed (ERROR), never "executed". | Yair, 2026-11-23 (PR #21) |
+| A2 | Are v0.1 examples for the gateway fields missing? | On `main` since PR #6; only `location__fix_age.json` remained (T036). | Yair, 2026-11-23 |
 
 ## Revision 2026-11-23 (Yair's review of Phase B)
 

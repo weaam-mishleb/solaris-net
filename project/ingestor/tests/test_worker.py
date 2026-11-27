@@ -119,10 +119,10 @@ def test_us2_gap_duplicate_restart(memory_repo, device_id):
 
     (ev,) = memory_repo.missing_events(device_id=device_id)
     assert (ev.expected_seq, ev.received_seq, ev.missing_count, ev.detected_at) == (sn(5, 11), sn(5, 14), 3, at(11))
-    (gap,) = audits(memory_repo, device_id, AuditEvent.SEQUENCE_GAP)
-    assert gap.severity is Severity.WARNING
-    assert gap.details == {"expected_seq": sn(5, 11), "received_seq": sn(5, 14), "missing_count": 3,
-                           "epoch": 5, "missing_event_id": ev.id}
+    (gap,) = audits(memory_repo, device_id, AuditEvent.SEQ_GAP)
+    assert gap.severity is Severity.INFO   # a gap is not a loss (contract §5.5, #29)
+    assert gap.details == {"previous_seq": sn(5, 10), "expected_seq": sn(5, 11), "received_seq": sn(5, 14), "skipped_count": 3,
+                           "epoch": 5, "seq_gap_id": ev.id}
     assert ev.audit_id == gap.id
 
     send(h, battery(device_id, 20, seq=sn(5, 12)), 20)  # late, same boot
@@ -158,7 +158,7 @@ def test_reboot_is_info_reset_without_missing(handler, memory_repo, device_id):
     assert reset.severity is Severity.INFO
     assert reset.details == {"previous_seq": sn(3, 65000), "received_seq": sn(4, 0), "reason": "reboot",
                              "previous_epoch": 3, "new_epoch": 4}
-    assert audits(memory_repo, device_id, AuditEvent.SEQUENCE_GAP) == []
+    assert audits(memory_repo, device_id, AuditEvent.SEQ_GAP) == []
     assert memory_repo.missing_events(device_id=device_id) == []
     assert memory_repo.get_node_state(device_id).last_seq == sn(4, 0)
 
@@ -391,3 +391,32 @@ def test_empty_payload_is_retained_clear_not_rejection(handler, memory_repo, dev
     """Clearing a retained topic publishes an empty payload: an operator action, not a bad message."""
     assert send(handler, None, raw=b"", t=f"solaris/nodes/{device_id}/battery") is None
     assert audits(memory_repo, device_id) == [] and memory_repo.records(device_id=device_id) == []
+
+
+# --- Gateway hold and outage buffer (Yair's feature/gateway-hold, gateway-outbox; spec 005 FR-074) ---
+
+def test_held_frames_arrive_late_in_order_without_alarm(memory_repo, device_id):
+    """The Gateway holds frames until its clock is synced, then publishes them with their real
+    receive time: they are stored, in order, latency from gw_received_at, no seq_gap."""
+    handler = Handler(memory_repo)
+    for i in range(5):                   # sent once a minute, all published at once 10 min later
+        p = battery(device_id, sec=60 * i, seq=i + 1, gw_received_at=ts(60 * i + 2))
+        handler.process(topic(p), json.dumps(p).encode(), at(600 + i))
+    rows = memory_repo.records(device_id=device_id)
+    assert [r.seq_num for r in rows] == [1, 2, 3, 4, 5]
+    assert [r.latency_sec for r in rows] == [2.0] * 5          # mesh latency, not the hold time
+    assert audits(memory_repo, device_id, AuditEvent.SEQ_GAP) == []
+    assert audits(memory_repo, device_id, AuditEvent.SEQUENCE_RESET) == []
+
+
+def test_burst_after_an_outage_and_a_lost_hold_is_only_info(memory_repo, device_id):
+    """A burst after a broker outage arrives in order; a Gateway restart that lost held frames shows
+    as one INFO seq_gap (skipped values), never as lost messages."""
+    handler = Handler(memory_repo)
+    for i, seq in enumerate([1, 2, 3, 7, 8]):              # 4-6 were lost with the Gateway's hold buffer
+        p = battery(device_id, sec=60 * i, seq=seq)
+        handler.process(topic(p), json.dumps(p).encode(), at(400))
+    (gap,) = audits(memory_repo, device_id, AuditEvent.SEQ_GAP)
+    assert gap.severity is Severity.INFO and gap.details["skipped_count"] == 3
+    assert len(memory_repo.records(device_id=device_id)) == 5
+

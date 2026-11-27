@@ -1,0 +1,5 @@
+{
+ "_note": "Field test: never go online (no tiles, no live area fetch); run simulator/tools/fetch_area.py for the test site before leaving. Nodes wake every 30 s (edge_demo, PR #36): stale after 75 s. Alternative with 4 nodes: 60 s (EDGE_INTERVAL_S=60, then set 60 here and LOCATION_INTERVAL_S=60).",
+ "online_fallback": false,
+ "report_interval_s": 30
+}

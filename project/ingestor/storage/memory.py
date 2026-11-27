@@ -21,9 +21,12 @@ from ingestor.storage.base import (
     IngestResult,
     MissingDataEvent,
     NodeState,
+    SensorReading,
     ReplayKey,
     Severity,
     StorageError,
+    TagReplayKey,
+    TagSighting,
     TelemetryRepository,
     TelemetryRow,
     delivery_ratio,
@@ -31,6 +34,7 @@ from ingestor.storage.base import (
 
 SEQ_MAX = 2**32 - 1
 MSG_TYPE_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
+TAG_ID_RE = re.compile(r"^[0-9a-f]{8}$")
 TIME_SOURCES = (None, "node", "gateway")
 ONLINE_STATES = (None, "online", "offline", "removed")
 
@@ -55,6 +59,9 @@ def _in(since: datetime | None, until: datetime | None, t: datetime) -> bool:
     return (since is None or t >= since) and (until is None or t < until)
 
 
+SENSOR_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")   # contract v0.1 section 3.6
+
+
 def _check_record(r: TelemetryRow) -> None:
     if not MSG_TYPE_RE.match(r.msg_type or ""):
         raise StorageError(f"bad msg_type {r.msg_type!r}")
@@ -65,6 +72,32 @@ def _check_record(r: TelemetryRow) -> None:
         _aware(getattr(r, name), name)
     if not isinstance(r.extra_data, dict):
         raise StorageError("extra_data must be a dict")
+
+
+def _check_tag(t: TagSighting) -> None:
+    if not TAG_ID_RE.match(t.tag_id or ""):
+        raise StorageError(f"bad tag_id {t.tag_id!r}")
+    if t.timestamp_source not in TIME_SOURCES:
+        raise StorageError(f"bad timestamp_source {t.timestamp_source!r}")
+    _seq_ok(t.seq_num, "seq_num")
+    if t.seq_num is None:
+        raise StorageError("tag seq_num is required")
+    for name in ("timestamp", "received_at", "gw_received_at"):
+        _aware(getattr(t, name), name)
+    if not t.via or not all(isinstance(v, str) for v in t.via):
+        raise StorageError("via must be a non-empty list of strings")
+    if not isinstance(t.extra_data, dict):
+        raise StorageError("extra_data must be a dict")
+
+
+def _check_reading(r: SensorReading) -> None:
+    if not isinstance(r.sensor_id, int) or not 0 <= r.sensor_id <= 255:
+        raise StorageError(f"bad sensor_id {r.sensor_id!r}")
+    if not SENSOR_NAME_RE.match(r.name or "") or not isinstance(r.unit, str) or len(r.unit) > 16:
+        raise StorageError(f"bad sensor name/unit {r.name!r}/{r.unit!r}")
+    _seq_ok(r.seq_num, "seq_num")
+    for name in ("timestamp", "received_at", "gw_received_at"):
+        _aware(getattr(r, name), name)
 
 
 def _check_state(s: NodeState) -> None:
@@ -99,22 +132,31 @@ class InMemoryTelemetryRepository(TelemetryRepository):
         self._audits: list[AuditEntry] = []
         self._missing: list[MissingDataEvent] = []
         self._states: dict[str, NodeState] = {}
+        self._tags: list[TagSighting] = []
+        self._tag_keys: set[TagReplayKey] = set()
+        self._readings: list[SensorReading] = []
 
     # --- write ---------------------------------------------------------------------------------
     def save(self, result: IngestResult) -> None:
         # Validate everything first, then apply: a failed save stores nothing (rule 1).
         if result.record is not None:
             _check_record(result.record)
+        if result.tag is not None:
+            _check_tag(result.tag)
         if result.state is not None:
             _check_state(result.state)
+        for r in result.readings:
+            _check_reading(r)
+        if result.readings and result.record is None:
+            raise StorageError("readings need their message record in the same result")
         for a in result.audits:
             _check_audit(a)
         gap_index = None
         if result.missing is not None:
             _check_missing(result.missing)
-            gaps = [i for i, a in enumerate(result.audits) if a.event_type is AuditEvent.SEQUENCE_GAP]
+            gaps = [i for i, a in enumerate(result.audits) if a.event_type is AuditEvent.SEQ_GAP]
             if len(gaps) != 1:
-                raise StorageError("a missing-data event needs exactly one sequence_gap audit in the result")
+                raise StorageError("a seq-gap event needs exactly one seq_gap audit in the result")
             gap_index = gaps[0]
 
         with self._lock:
@@ -123,7 +165,7 @@ class InMemoryTelemetryRepository(TelemetryRepository):
             for i, a in enumerate(result.audits):
                 details = copy.deepcopy(a.details)
                 if i == gap_index:
-                    details["missing_event_id"] = missing_id
+                    details["seq_gap_id"] = missing_id
                 aid = len(self._audits) + 1
                 self._audits.append(replace(_utc(a, "occurred_at"), details=details, id=aid))
                 audit_ids.append(aid)
@@ -135,6 +177,14 @@ class InMemoryTelemetryRepository(TelemetryRepository):
                 if rec.replay_key not in self._keys:
                     self._keys.add(rec.replay_key)
                     self._records.append(replace(rec, extra_data=copy.deepcopy(rec.extra_data)))
+                    for r in result.readings:   # only with a new message: a replay stores no reading twice
+                        self._readings.append(replace(_utc(r, "timestamp", "received_at", "gw_received_at"),
+                                                      id=len(self._readings) + 1))
+            if result.tag is not None:
+                tag = _utc(result.tag, "timestamp", "received_at", "gw_received_at")
+                if tag.replay_key not in self._tag_keys:
+                    self._tag_keys.add(tag.replay_key)
+                    self._tags.append(replace(tag, via=tuple(tag.via), extra_data=copy.deepcopy(tag.extra_data)))
             if result.state is not None:
                 self._states[result.state.device_id] = _utc(result.state, "updated_at", "first_seen",
                                                             "last_seq_at")
@@ -143,6 +193,39 @@ class InMemoryTelemetryRepository(TelemetryRepository):
     def is_replay(self, key: ReplayKey) -> bool:
         with self._lock:
             return key in self._keys
+
+    def is_tag_replay(self, key: TagReplayKey) -> bool:
+        with self._lock:
+            return key in self._tag_keys
+
+    def tag_sightings(self, since=None, until=None, tag_id=None, heard_by=None, latest=False) -> list[TagSighting]:
+        with self._lock:
+            rows = [copy.deepcopy(t) for t in self._tags
+                    if (tag_id is None or t.tag_id == tag_id) and (heard_by is None or t.heard_by == heard_by)
+                    and _in(since, until, t.received_at)]
+        rows.sort(key=lambda t: t.received_at)
+        if not latest:
+            return rows
+        newest: dict[str, TagSighting] = {}
+        for t in rows:
+            cur = newest.get(t.tag_id)
+            if cur is None or (t.timestamp, t.received_at) >= (cur.timestamp, cur.received_at):
+                newest[t.tag_id] = t
+        return [newest[k] for k in sorted(newest)]
+
+    def sensor_readings(self, since=None, until=None, device_id=None, latest=False) -> list[SensorReading]:
+        with self._lock:
+            rows = [r for r in self._readings if (device_id is None or r.device_id == device_id)
+                    and _in(since, until, r.received_at)]
+        rows.sort(key=lambda r: (r.received_at, r.sensor_id))
+        if not latest:
+            return rows
+        newest: dict[tuple, SensorReading] = {}
+        for r in rows:
+            k = (r.device_id, r.sensor_id)
+            if k not in newest or (r.timestamp, r.received_at) >= (newest[k].timestamp, newest[k].received_at):
+                newest[k] = r
+        return [newest[k] for k in sorted(newest)]
 
     def get_node_state(self, device_id: str) -> NodeState | None:
         with self._lock:
@@ -195,6 +278,10 @@ class InMemoryTelemetryRepository(TelemetryRepository):
                     uncountable[r.device_id] = uncountable.get(r.device_id, 0) + 1
                 elif not r.is_duplicate:
                     received[r.device_id] = received.get(r.device_id, 0) + 1
+            for t in self._tags:  # one TAG_REPORT frame counts once for the node that heard it
+                if (device_id is None or t.heard_by == device_id) and _in(since, until, t.received_at) \
+                        and not t.frame_repeat:
+                    received[t.heard_by] = received.get(t.heard_by, 0) + 1
             for m in self._missing:
                 if (device_id is None or m.device_id == device_id) and _in(since, until, m.detected_at):
                     missing[m.device_id] = missing.get(m.device_id, 0) + m.missing_count
@@ -208,6 +295,10 @@ class InMemoryTelemetryRepository(TelemetryRepository):
             if r.latency_sec is not None:
                 out.setdefault(r.device_id, []).append(float(r.latency_sec))
         return out
+
+    def late_count(self, since, until, threshold_s) -> int:
+        return sum(1 for r in self.records(since=since, until=until)
+                   if r.gw_received_at is not None and (r.received_at - r.gw_received_at).total_seconds() > threshold_s)
 
     def health(self) -> bool:
         return True

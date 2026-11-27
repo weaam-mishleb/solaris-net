@@ -9,15 +9,25 @@ from ingestor.storage.base import AuditEntry, AuditEvent, IngestResult, MissingD
 from ingestor.tests.conftest import at
 
 
+def loc(dev, sec, seq, received=None):
+    return IngestResult(record=TelemetryRow(dev, "location", at(sec), at(received if received is not None else sec),
+                                            seq_num=seq, lat=32.1, lon=35.17))
+
+
 @pytest.fixture
 def filled(memory_repo):
-    for sec, seq in ((0, 1), (10, 2), (20, 5)):
-        memory_repo.save(IngestResult(record=TelemetryRow("sim-01", "battery", at(sec), at(sec), seq_num=seq,
-                                                          voltage=3.7, percentage=60.0)))
+    """Window 10:00-10:05 at 60 s: 5 cycles. sim-01 reports in cycles 0, 1 and 3 (twice in 3) and skips
+    two seq values (an INFO seq_gap, not a loss); sim-02 has no LOCATION; sim-03's only frame was held
+    by the Gateway and arrives after the window, in cycle 4 by its own timestamp."""
+    for sec, seq in ((0, 1), (60, 2)):
+        memory_repo.save(loc("sim-01", sec, seq))
     memory_repo.save(IngestResult(
-        audits=[AuditEntry(AuditEvent.SEQUENCE_GAP, "sim-01", at(20), Severity.WARNING, {"missing_count": 2})],
-        missing=MissingDataEvent("sim-01", at(20), 3, 5, 2)))
+        record=TelemetryRow("sim-01", "location", at(180), at(180), seq_num=5, lat=32.1, lon=35.17),
+        audits=[AuditEntry(AuditEvent.SEQ_GAP, "sim-01", at(180), Severity.INFO, {"skipped_count": 2})],
+        missing=MissingDataEvent("sim-01", at(180), 3, 5, 2)))
+    memory_repo.save(loc("sim-01", 181, 6))
     memory_repo.save(IngestResult(record=TelemetryRow("sim-02", "heartbeat", at(5), at(5))))
+    memory_repo.save(loc("sim-03", 240, 1, received=1200))
     return memory_repo
 
 
@@ -26,31 +36,40 @@ def run(repo, capsys, *argv):
     return code, capsys.readouterr().out
 
 
-def test_delivery_table(filled, capsys):
-    code, out = run(filled, capsys, "delivery", "--since", "2026-11-23T10:00Z", "--until", "2026-11-23T11:00")
+HEADER = ["device_id", "location_msgs", "cycles_received", "cycles_expected", "reporting_rate", "received",
+          "seq_skipped", "uncountable"]
+
+
+def test_delivery_is_the_reporting_rate_not_a_pdr(filled, capsys):
+    code, out = run(filled, capsys, "delivery", "--since", "2026-11-23T10:00Z", "--until", "2026-11-23T10:05",
+                    "--interval-s", "60")
     assert code == 0
     lines = out.strip().splitlines()
-    assert lines[0].split() == ["device_id", "received", "missing", "uncountable", "pdr"]
-    assert lines[1].split() == ["sim-01", "3", "2", "0", "0.6000"]
-    assert lines[2].split() == ["sim-02", "0", "0", "1"]  # pdr undefined -> empty
-    assert lines[3].split() == ["TOTAL", "3", "2", "1", "0.6000"]
+    assert lines[0].split() == HEADER
+    assert lines[1].split() == ["sim-01", "4", "3", "5", "0.6000", "4", "2", "0"]
+    assert lines[2].split() == ["sim-02", "0", "0", "0", "0", "0", "1"]          # no LOCATION: rate empty
+    assert lines[3].split() == ["sim-03", "1", "1", "1", "1.0000", "0", "0", "0"]  # late frame, its own cycle
+    assert lines[4].split() == ["TOTAL", "5", "4", "6", "0.6667", "4", "2", "1"]
+    note = out.lower()
+    assert "Interval 60 s" in out and "link_report.py" in out and "not the radio pdr" in note
+    assert "missing" not in note and "lost messages" in note and "pdr " not in lines[0]   # no loss wording in data
 
 
-def test_delivery_csv_and_device(filled, capsys):
-    code, out = run(filled, capsys, "delivery", "--since", "2026-11-23T10:00:00Z", "--device", "sim-02",
-                    "--format", "csv")
+def test_delivery_interval_and_csv(filled, capsys):
+    code, out = run(filled, capsys, "delivery", "--since", "2026-11-23T10:00Z", "--until", "2026-11-23T10:05",
+                    "--device", "sim-01", "--interval-s", "120", "--format", "csv")
     assert code == 0
-    assert out.splitlines() == ["device_id,received,missing,uncountable,pdr", "sim-02,0,0,1,", "TOTAL,0,0,1,"]
+    assert out.splitlines() == [",".join(HEADER), "sim-01,4,2,3,0.6667,4,2,0", "TOTAL,4,2,3,0.6667,4,2,0"]
 
 
 def test_audit_command(filled, capsys):
-    code, out = run(filled, capsys, "audit", "--since", "2026-11-23T09:00Z", "--type", "sequence_gap",
+    code, out = run(filled, capsys, "audit", "--since", "2026-11-23T09:00Z", "--type", "seq_gap",
                     "--format", "csv")
     assert code == 0
     lines = out.splitlines()
     assert lines[0] == "occurred_at,event_type,severity,device_id,details"
-    assert lines[1].startswith("2026-11-23T10:00:20Z,sequence_gap,warning,sim-01,")
-    assert '{""missing_count"":2' in lines[1]
+    assert lines[1].startswith("2026-11-23T10:03:00Z,seq_gap,info,sim-01,")
+    assert '""skipped_count"":2' in lines[1] and '""seq_gap_id""' in lines[1]
 
 
 def test_latency_command(memory_repo, capsys):
@@ -89,3 +108,49 @@ def test_stats_command(memory_repo, capsys):
 ])
 def test_bad_arguments_exit_2(memory_repo, capsys, argv):
     assert report.main(argv, repo=memory_repo) == 2
+
+
+def test_delivery_default_interval_is_the_field_test_s(filled, capsys):
+    """Default --interval-s = LOCATION_INTERVAL_S (30 s, edge_demo): 10 cycles in 5 minutes."""
+    from ingestor import config
+    code, out = run(filled, capsys, "delivery", "--since", "2026-11-23T10:00Z", "--until", "2026-11-23T10:05",
+                    "--device", "sim-01", "--format", "csv")
+    assert config.LOCATION_INTERVAL_S == 30 and code == 0
+    assert out.splitlines()[1].split(",")[:4] == ["sim-01", "4", "3", "10"]   # cycles 0, 2 and 6 of 10
+
+
+def test_export_writes_all_csvs_and_per_node_summary(memory_repo, tmp_path, capsys):
+    import json
+    from ingestor.storage.base import SensorReading, TagSighting
+
+    memory_repo.save(IngestResult(record=TelemetryRow("n1", "heartbeat", at(0), at(0), seq_num=1)))
+    memory_repo.save(IngestResult(record=TelemetryRow("n1", "battery", at(10), at(10), seq_num=2, voltage=4.0, percentage=88.0)))
+    memory_repo.save(IngestResult(record=TelemetryRow("n1", "location", at(20), at(20), seq_num=3, lat=32.1, lon=35.17)))
+    memory_repo.save(IngestResult(
+        record=TelemetryRow("n1", "sensors", at(30), at(30), seq_num=4),
+        readings=[SensorReading("n1", at(30), at(30), sid, "temperature", "°C", 23.0, seq_num=4)
+                  for sid in report.EDGE_DEMO_SENSOR_IDS],
+    ))
+    memory_repo.save(IngestResult(tag=TagSighting(
+        tag_id="a1b20001", heard_by="n1", timestamp=at(35), received_at=at(35),
+        lat=32.1, lon=35.17, accuracy_m=15.0, rssi=-62, via=["tag:a1b20001", "n1", "gateway"],
+        seq_num=5, timestamp_source="node",
+    )))
+    memory_repo.save(IngestResult(audits=[
+        AuditEntry(AuditEvent.NODE_OFFLINE, "n1", at(100), Severity.WARNING, {}),
+        AuditEntry(AuditEvent.NODE_ONLINE, "n1", at(280), Severity.INFO, {}),
+        AuditEntry(AuditEvent.MESSAGE_REJECTED, "n1", at(40), Severity.WARNING, {"reason": "bad"}),
+    ]))
+
+    code, out = run(memory_repo, capsys, "export", "--since", "2026-11-23T09:59Z",
+                    "--until", "2026-11-23T10:10Z", "--out", str(tmp_path))
+    assert code == 0 and "channels=20/20" in out
+    for fname in ("positions.csv", "tag_sightings.csv", "sensor_readings.csv", "battery.csv",
+                  "heartbeat.csv", "rejected.csv", "audit.csv", "summary.json", "summary.txt"):
+        assert (tmp_path / fname).is_file(), fname
+    summary = json.loads((tmp_path / "summary.json").read_text(encoding="utf-8"))
+    n1 = summary["nodes"]["n1"]
+    assert n1["channels"] == "20/20"
+    assert n1["unique_messages"] == 5
+    assert len(n1["offline_periods"]) == 1 and n1["offline_periods"][0]["duration_s"] == 180.0
+    assert summary["rejected_count"] == 1 and summary["unique_tags"] == ["a1b20001"]

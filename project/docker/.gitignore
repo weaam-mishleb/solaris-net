@@ -4,6 +4,13 @@ mosquitto/data/*
 !mosquitto/data/.gitkeep
 homeassistant/config/*
 !homeassistant/config/configuration.yaml
+# Notify group members (specs/005): the folder is committed so a fresh clone starts with an empty
+# group; each phone is a local, git-ignored <name>.yaml file in it.
+!homeassistant/config/notify_members/
+homeassistant/config/notify_members/*
+!homeassistant/config/notify_members/.gitkeep
+!homeassistant/config/notify_members/phone.yaml.example
+!homeassistant/config/notify_members/00-noop.yaml
 .mqtt-credentials
 .ha-token
 
