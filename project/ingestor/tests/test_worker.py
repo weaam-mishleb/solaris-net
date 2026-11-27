@@ -241,6 +241,25 @@ def test_replay_stored_once(handler, memory_repo, device_id):
     assert len(audits(memory_repo, device_id)) == 1  # only node_onboarded
 
 
+def test_same_seq_and_time_on_two_nodes_both_stored(repo):
+    """#47 review 2 (e2e 2026-11-26: f0000002 stored 17 heartbeats, not 21): fake nodes start at
+    the same seq and share the round's timestamp, so A's and B's frames carry the same
+    (type, timestamp, seq_num). The replay key includes device_id: B's frames are not replays,
+    every heartbeat is stored and no seq_gap is raised. Both back ends."""
+    h = Handler(repo)
+    for rnd in range(4):
+        for node in ("f0000001", "f0000002"):
+            seq = 65566 + 5 * rnd
+            for kind, extra, n in (("heartbeat", {}, 0), ("battery", {"voltage": 3.9, "percentage": 80}, 1)):
+                p = {"device_id": node, "type": kind, "timestamp": ts(30 * rnd), "seq_num": seq + n, **extra}
+                assert send(h, p, 30 * rnd) is not None, (node, kind, rnd)
+    for node in ("f0000001", "f0000002"):
+        beats = [r for r in repo.records(device_id=node) if r.msg_type == "heartbeat"]
+        assert len(beats) == 4, node
+        gaps = audits(repo, node, AuditEvent.SEQ_GAP)
+        assert len(gaps) == 3, node   # seq 65568..65570 of each round are not sent here: 3 gaps, never a lost heartbeat
+
+
 # --- US4: Home Assistant online state (data-model.md section 2) ----------------------------------
 
 def online(handler, device_id, payload: bytes, sec):
