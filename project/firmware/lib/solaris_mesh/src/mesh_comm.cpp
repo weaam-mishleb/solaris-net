@@ -21,7 +21,11 @@ MeshCommBase::MeshCommBase(uint32_t device_id, const MeshConfig& cfg)
       epoch_(0),
       seq_(0),
       status_(0),
-      battery_mv_(0) {
+      battery_mv_(0),
+      sched_set_(false),
+      last_sched_ms_(0),
+      hold_set_(false),
+      hold_until_ms_(0) {
   memset(&stats_, 0, sizeof(stats_));
   memset(pending_, 0, sizeof(pending_));
   memset(recent_, 0, sizeof(recent_));
@@ -117,6 +121,7 @@ int32_t MeshCommBase::send(Frame& frame, const SendOptions& opts) {
     return len;
   }
   uint32_t delay = h.priority <= 1 ? 0 : randomUpTo(cfg_.max_jitter_ms);
+  if (cfg_.role == ROLE_NODE) delay = scheduleDelay(delay, h.ack_req);
   if (!transmit(buf, (size_t)len, delay)) {
     stats_.tx_errors++;
     return ERR_BUFFER_TOO_SMALL;
@@ -147,13 +152,36 @@ void MeshCommBase::loop() {
     p.attempt++;
     uint8_t buf[kMaxFrameSize];
     int len = encodeForWire(p.frame, buf);
-    if (len > 0 && transmit(buf, (size_t)len, 0)) {
+    uint32_t delay = cfg_.role == ROLE_NODE ? scheduleDelay(0, true) : 0;
+    if (len > 0 && transmit(buf, (size_t)len, delay)) {
       stats_.tx_retries++;
     } else {
       stats_.tx_errors++;
     }
     p.next_at = now + retryDelay((uint8_t)(p.attempt + 1));
   }
+}
+
+// Node only. Returns the delay to use for a send whose own delay (jitter) would be
+// `delay`.
+// 1. Never before a frame queued earlier, so frames leave in seq order. MeshCore
+//    sends due packets of equal priority first in, first out, and the receiver's
+//    replay window rejects a frame older than the last one it accepted (LATE). With
+//    independent jitter a later frame could overtake an earlier one, and the earlier
+//    one was then rejected (bench test 27.11: NETWORK_STATUS after BATTERY_STATUS).
+// 2. After the hold of an earlier frame that asked for an ACK (MeshConfig::ack_hold_ms).
+uint32_t MeshCommBase::scheduleDelay(uint32_t delay, bool asks_ack) {
+  uint32_t now = millisNow();
+  if (sched_set_ && !reached(now + delay, last_sched_ms_)) delay = last_sched_ms_ - now;
+  if (cfg_.ack_hold_ms > 0 && hold_set_ && !reached(now + delay, hold_until_ms_)) delay = hold_until_ms_ - now;
+  uint32_t at = now + delay;
+  last_sched_ms_ = at;
+  sched_set_ = true;
+  if (asks_ack && cfg_.ack_hold_ms > 0) {
+    hold_until_ms_ = at + cfg_.ack_hold_ms;
+    hold_set_ = true;
+  }
+  return delay;
 }
 
 bool MeshCommBase::acceptsFromRole(const Header& h) const {

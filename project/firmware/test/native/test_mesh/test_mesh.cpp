@@ -359,6 +359,128 @@ static void test_seq_wrap_starts_a_new_epoch() {
   TEST_ASSERT_TRUE(ReplayWindow::isNewer(wb.header.epoch, wb.header.seq, wa.header.epoch, wa.header.seq));
 }
 
+// LoRa is half-duplex: while the Gateway transmits an ACK it hears nothing. The
+// mock's packets take 50 ms on air, so the Gateway is deaf for 50 ms after each
+// frame that asked for an ACK.
+struct HalfDuplexGateway {
+  uint32_t busy_until = 0;
+  bool busy = false;
+  std::vector<uint32_t> heard_at;
+  std::vector<uint8_t> heard_type;
+  void attach(MockMeshBus& bus, MockMeshComm& gw) {
+    gw.onReceive([this, &bus](const Frame& f, const RxInfo&) {
+      heard_at.push_back(bus.now());
+      heard_type.push_back(f.header.msg_type);
+      if (f.header.ack_req) {
+        busy = true;
+        busy_until = bus.now() + 50;
+      }
+    });
+    bus.setDropFilter([this, &bus](uint32_t from, uint32_t to, const uint8_t*, size_t) {
+      return to == kGatewayId && from != kGatewayId && busy && (int32_t)(bus.now() - busy_until) <= 0;
+    });
+  }
+};
+
+static void sendBatteryThenHeartbeat(MeshConfig node_cfg, HalfDuplexGateway& hd, Recorder& r) {
+  MockMeshBus bus;
+  MockMeshComm node(bus, kNodeId, node_cfg), gw(bus, kGatewayId, gatewayConfig());
+  hd.attach(bus, gw);
+  r.track(node);
+  Frame b = battery(70);
+  node.send(b, SendOptions::reliable());
+  Frame hb = heartbeat();
+  node.send(hb);
+  bus.advance(node_cfg.ack_hold_ms + 5000);
+}
+
+static void test_frame_right_after_an_ack_request_is_lost_without_the_hold() {
+  MeshConfig c;
+  c.max_jitter_ms = 0;
+  c.ack_hold_ms = 0;  // the old behaviour
+  HalfDuplexGateway hd;
+  Recorder r;
+  sendBatteryThenHeartbeat(c, hd, r);
+  TEST_ASSERT_EQUAL_UINT32(1, hd.heard_type.size());  // only the battery frame
+  TEST_ASSERT_EQUAL_UINT8(MSG_BATTERY_STATUS, hd.heard_type[0]);
+}
+
+static void test_frame_after_an_ack_request_waits_for_the_ack() {
+  MeshConfig c;
+  c.max_jitter_ms = 0;
+  HalfDuplexGateway hd;
+  Recorder r;
+  sendBatteryThenHeartbeat(c, hd, r);
+  TEST_ASSERT_EQUAL_UINT32(2, hd.heard_type.size());
+  TEST_ASSERT_EQUAL_UINT8(MSG_BATTERY_STATUS, hd.heard_type[0]);
+  TEST_ASSERT_EQUAL_UINT8(MSG_HEARTBEAT, hd.heard_type[1]);
+  TEST_ASSERT_TRUE(hd.heard_at[1] - hd.heard_at[0] >= c.ack_hold_ms);
+  TEST_ASSERT_EQUAL_INT(1, r.delivered);
+}
+
+static void test_ack_request_goes_after_frames_queued_before_it() {
+  // Default jitter: the heartbeat queued first may draw a later start than the
+  // battery frame queued after it. The battery frame must still go last.
+  for (int round = 0; round < 20; round++) {
+    MockMeshBus bus;
+    MeshConfig c;
+    MockMeshComm node(bus, kNodeId, c), other(bus, kOtherNodeId, c), gw(bus, kGatewayId, gatewayConfig());
+    HalfDuplexGateway hd;
+    hd.attach(bus, gw);
+    for (int k = 0; k < round; k++) {  // other draws from the bus's random stream each round
+      Frame x = heartbeat();
+      other.send(x);
+    }
+    bus.advance(c.max_jitter_ms + 200);
+    hd.heard_type.clear();
+    hd.heard_at.clear();
+    Frame hb = heartbeat();
+    node.send(hb);
+    Frame b = battery(60);
+    node.send(b, SendOptions::reliable());
+    Frame hb2 = heartbeat();
+    node.send(hb2);
+    bus.advance(c.max_jitter_ms + c.ack_hold_ms + 5000);
+    TEST_ASSERT_EQUAL_UINT32(3, hd.heard_type.size());
+    TEST_ASSERT_EQUAL_UINT8(MSG_BATTERY_STATUS, hd.heard_type[1]);
+  }
+}
+
+static void test_frames_leave_in_seq_order_and_none_is_late() {
+  // A wake-up's frames with the default jitter (0-2 s each): none may overtake an
+  // earlier one, or the Gateway's replay window drops the earlier one as LATE.
+  for (int round = 0; round < 20; round++) {
+    MockMeshBus bus;
+    MeshConfig c;
+    MockMeshComm node(bus, kNodeId, c), other(bus, kOtherNodeId, c), gw(bus, kGatewayId, gatewayConfig());
+    for (int k = 0; k < round; k++) {
+      Frame x = heartbeat();
+      other.send(x);
+    }
+    bus.advance(c.max_jitter_ms + 200);
+    HalfDuplexGateway hd;
+    hd.attach(bus, gw);
+    Frame frames[6] = {heartbeat(), battery(40), heartbeat(), heartbeat(), battery(41), heartbeat()};
+    for (int i = 0; i < 6; i++) node.send(frames[i], i == 1 ? SendOptions::reliable() : SendOptions());
+    bus.advance(6 * c.max_jitter_ms + c.ack_hold_ms + 5000);
+    TEST_ASSERT_EQUAL_UINT32(0, gw.stats().rx_late);
+    TEST_ASSERT_EQUAL_UINT32(6, hd.heard_type.size());
+  }
+}
+
+static void test_gateway_acks_are_not_held() {
+  MockMeshBus bus;
+  MeshConfig c;
+  c.max_jitter_ms = 0;
+  MockMeshComm node(bus, kNodeId, c), gw(bus, kGatewayId, gatewayConfig());
+  Recorder r;
+  r.track(node);
+  Frame b = battery(55);
+  node.send(b, SendOptions::reliable());
+  bus.advance(200);  // frame 50 ms + ACK 50 ms: no hold on the Gateway side
+  TEST_ASSERT_EQUAL_INT(1, r.delivered);
+}
+
 static void test_pending_table_limit() {
   MockMeshBus bus;
   MockMeshComm node(bus, kNodeId);
@@ -387,5 +509,10 @@ int main(int, char**) {
   RUN_TEST(test_queued_command_rides_on_the_ack);
   RUN_TEST(test_seq_wrap_starts_a_new_epoch);
   RUN_TEST(test_pending_table_limit);
+  RUN_TEST(test_frame_right_after_an_ack_request_is_lost_without_the_hold);
+  RUN_TEST(test_frame_after_an_ack_request_waits_for_the_ack);
+  RUN_TEST(test_ack_request_goes_after_frames_queued_before_it);
+  RUN_TEST(test_frames_leave_in_seq_order_and_none_is_late);
+  RUN_TEST(test_gateway_acks_are_not_held);
   return UNITY_END();
 }
