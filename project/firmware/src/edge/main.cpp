@@ -47,6 +47,7 @@
 //                     report_now, reboot, identify, factory_reset, ota_begin, or
 //                     a code in hex. gw_seq defaults to the last one + 1
 //   status            Mesh Comm API counters, faults, link, GPS
+//   sensors           read every sensor now and print it (not sent)
 //
 // Field test build flags (spec 004), all optional:
 //   EDGE_GPS=0                 no GPS (no LOCATION; tags go out without a position)
@@ -259,11 +260,11 @@ static void printStatus() {
 // The sensor loses its settings while its rail is off, so begin() every time.
 static SensorReport readSensors(size_t* found) {
   edge_board::setSensorRail(true);
-  if (EDGE_ALL_SENSORS) edge_board::setMotionRail(true);
+  edge_board::setMotionRail(true);  // also in the plain build: see board_power.h
   size_t n = sensor_mgr.begin();
   SensorReport report = sensor_mgr.collect();
   edge_board::setSensorRail(false);
-  if (EDGE_ALL_SENSORS) edge_board::setMotionRail(false);
+  edge_board::setMotionRail(false);
   if (found != NULL) *found = n;
   return report;
 }
@@ -637,6 +638,24 @@ static uint64_t wakeCycle() {
 
 // ---- serial commands (bench mode) --------------------------------------------
 
+// "sensors": a fresh reading of every driver now, without sending it. To check
+// each chip on the bench before a demo: a null value is a sensor that failed.
+static void printSensors() {
+  size_t found = 0;
+  SensorReport r = readSensors(&found);
+  proto::Frame f;
+  proto::initFrame(f, proto::MSG_SENSOR_DATA);
+  f.header.device_id = device_id;
+  f.header.status = r.status;
+  f.body.sensor = r.data;
+  if (proto::frameToJson(f, json, sizeof(json)) < 0) json[0] = 0;
+  Serial.printf(
+      "{\"event\":\"sensors\",\"drivers\":%u,\"found\":%u,\"records\":%u,\"failed\":%u,"
+      "\"out_of_range\":%u,\"dropped\":%u,\"reading\":%s}\n",
+      (unsigned)sensor_mgr.driverCount(), (unsigned)found, r.data.count, r.failed, r.out_of_range, r.dropped,
+      json[0] ? json : "null");
+}
+
 static int hexNibble(char c) {
   if (c >= '0' && c <= '9') return c - '0';
   if (c >= 'a' && c <= 'f') return c - 'a' + 10;
@@ -737,6 +756,8 @@ static void handleCommand(const char* cmd) {
     runSerialCommand(cmd + 4);
   } else if (strcmp(cmd, "status") == 0) {
     printStatus();
+  } else if (strcmp(cmd, "sensors") == 0) {
+    printSensors();
   } else {
     Serial.printf("{\"event\":\"error\",\"reason\":\"unknown command\",\"command\":\"%s\"}\n", cmd);
   }

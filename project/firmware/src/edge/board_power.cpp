@@ -90,9 +90,12 @@ void setMotionRail(bool on) {
   if (on) {
     pmu.setALDO2Voltage(kRailMv);
     pmu.enableALDO2();
-    delay(10);  // let the magnetometer and IMU power up
+    pmu.setBLDO1Voltage(kRailMv);
+    pmu.enableBLDO1();
+    delay(50);  // QMC6310 and QMI8658 power-up time, with margin
   } else {
     pmu.disableALDO2();
+    pmu.disableBLDO1();
   }
 }
 

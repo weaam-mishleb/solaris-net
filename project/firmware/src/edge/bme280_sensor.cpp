@@ -9,12 +9,14 @@ using solaris::edge::Measurement;
 
 using namespace solaris::proto;
 
-// Board flag from platformio.ini (MeshCore's T-Beam Supreme variant).
+// Board flag from platformio.ini (MeshCore's T-Beam Supreme variant): 0x77. MeshCore's
+// TBeamBoard.h says 0x76 for the same board, so the other address is tried too.
 static const uint8_t kAddress = TELEM_BME280_ADDRESS;
+static const uint8_t kOtherAddress = kAddress == 0x77 ? 0x76 : 0x77;
 
 bool Bme280Sensor::begin() {
   Wire.begin(PIN_BOARD_SDA, PIN_BOARD_SCL);
-  found_ = bme_.begin(kAddress, &Wire);
+  found_ = bme_.begin(kAddress, &Wire) || bme_.begin(kOtherAddress, &Wire);
   if (found_) {
     bme_.setSampling(Adafruit_BME280::MODE_FORCED, Adafruit_BME280::SAMPLING_X1,
                      Adafruit_BME280::SAMPLING_X1, Adafruit_BME280::SAMPLING_X1,

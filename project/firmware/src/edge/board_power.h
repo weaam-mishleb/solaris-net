@@ -33,7 +33,10 @@ void setGpsPower(bool on);
 
 solaris::edge::BatteryReading readBattery();
 
-// ALDO2, 3.3 V: the magnetometer and IMU (field demo only; off otherwise).
+// ALDO2 (magnetometer, IMU) and BLDO1 (SD slot), 3.3 V, on while sensors are
+// read. ALDO2 also on in the plain build: an unpowered magnetometer can hold the
+// I2C bus it shares with the BME280. BLDO1 because the SD slot shares the IMU's
+// SPI bus: a card left unpowered there is back-fed through its pins.
 void setMotionRail(bool on);
 
 // The PMU's own measurements, for the field demo's board sensor.
