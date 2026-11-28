@@ -50,7 +50,8 @@ drift.
   those folders go through the owning layer's member as a reviewed pull request.
 - Folder ownership:
   - Data & Home Assistant (Ron): `ha/`, `ingestor/`, `simulator/`, `docker/`, `docs/`.
-  - Edge Node (Oshri), Mesh (Weaam Mishleb), Gateway & Security (Yair): TODO(LAYER_FOLDERS).
+  - Gateway & Security (Yair): `gateway/`.
+  - Edge Node (Oshri), Mesh (Weaam Mishleb): TODO(LAYER_FOLDERS).
 - Shared contract files are owned jointly by their reviewers (Principle I).
 
 Rationale: clear ownership avoids merge conflicts and makes every layer someone's
@@ -179,4 +180,4 @@ These constraints come from the SRS and bind every layer's design.
 - Compliance is checked in every plan (Constitution Check) and at each phase milestone.
   Justified deviations MUST be recorded in the plan's Complexity Tracking table.
 
-**Version**: 2.0.3 | **Ratified**: 2026-11-21 | **Last Amended**: 2026-11-25
+**Version**: 2.0.4 | **Ratified**: 2026-11-21 | **Last Amended**: 2026-11-27

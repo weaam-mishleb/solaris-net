@@ -37,10 +37,14 @@ All commands run from `project/` unless noted.
    ```powershell
    docker compose -f docker/docker-compose.yml exec -T mosquitto sh -c 'mosquitto_sub -h localhost -u observer -P "$MQTT_OBSERVER_PASSWORD" -t "solaris/#" -F "%I %t %p"' > docs/field-test/mqtt-2026-11-29.log
    ```
-3. **Start Yair's Gateway USB bridge** (replace `COM5` with the Gateway board's port; keep running continuously so `link_report.py` sees no artificial gaps):
+3. **Start Yair's Gateway USB bridge**. The Gateway board (B) is on the HQ laptop's USB, so `publish.py` runs here and talks to the local broker (no `--host`). Replace `COM5` with the board's port (Device Manager → Ports); keep it running continuously so `link_report.py` sees no artificial gaps:
    ```powershell
+   .venv\Scripts\python.exe -m pip install -r gateway/requirements.txt   # once, while online (pyserial, paho-mqtt, jsonschema)
+   $env:SOLARIS_MQTT_USER = "publisher"
+   $env:SOLARIS_MQTT_PASSWORD = "<SOLARIS_MQTT_PASSWORD from docker/.mqtt-credentials>"
    .venv\Scripts\python.exe gateway/publish.py --serial COM5 --log docs/field-test/usb-2026-11-29.jsonl
    ```
+   Without the two variables the broker refuses the connection. Never paste the real password into a file or chat.
 4. **Open Field Console**: <http://localhost:8123/field-console>. Confirm `0` old nodes/tags, map badge (`Offline map` or `Online map`), and toggle **Rings** ON if offline (or click **Set Gateway** if Gateway has no GPS fix).
 
 ---
