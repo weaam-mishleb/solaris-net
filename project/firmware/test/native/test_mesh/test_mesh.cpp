@@ -359,10 +359,12 @@ static void test_seq_wrap_starts_a_new_epoch() {
   TEST_ASSERT_TRUE(ReplayWindow::isNewer(wb.header.epoch, wb.header.seq, wa.header.epoch, wa.header.seq));
 }
 
-// LoRa is half-duplex: while the Gateway transmits an ACK it hears nothing. The
-// mock's packets take 50 ms on air, so the Gateway is deaf for 50 ms after each
-// frame that asked for an ACK.
+// LoRa is half-duplex: while the Gateway transmits an ACK it hears nothing. After a
+// frame that asked for an ACK the Gateway is deaf for `turnaround_ms` (its own
+// processing) plus the ACK's airtime; a frame on the air at any moment of that is
+// lost. With the mock's default 50 ms frames and no turnaround that is 50 ms.
 struct HalfDuplexGateway {
+  uint32_t turnaround_ms = 0;
   uint32_t busy_until = 0;
   bool busy = false;
   std::vector<uint32_t> heard_at;
@@ -373,11 +375,12 @@ struct HalfDuplexGateway {
       heard_type.push_back(f.header.msg_type);
       if (f.header.ack_req) {
         busy = true;
-        busy_until = bus.now() + 50;
+        busy_until = bus.now() + turnaround_ms + bus.airtimeFor(kHeaderSize + 5);
       }
     });
-    bus.setDropFilter([this, &bus](uint32_t from, uint32_t to, const uint8_t*, size_t) {
-      return to == kGatewayId && from != kGatewayId && busy && (int32_t)(bus.now() - busy_until) <= 0;
+    bus.setDropFilter([this, &bus](uint32_t from, uint32_t to, const uint8_t*, size_t len) {
+      uint32_t started = bus.now() - bus.airtimeFor(len);
+      return to == kGatewayId && from != kGatewayId && busy && (int32_t)(started - busy_until) < 0;
     });
   }
 };
@@ -431,7 +434,7 @@ static void test_ack_request_goes_after_frames_queued_before_it() {
       Frame x = heartbeat();
       other.send(x);
     }
-    bus.advance(c.max_jitter_ms + 200);
+    bus.advance(c.max_jitter_ms + 200 + (uint32_t)round * 50);  // other's frames go out one by one
     hd.heard_type.clear();
     hd.heard_at.clear();
     Frame hb = heartbeat();
@@ -457,7 +460,7 @@ static void test_frames_leave_in_seq_order_and_none_is_late() {
       Frame x = heartbeat();
       other.send(x);
     }
-    bus.advance(c.max_jitter_ms + 200);
+    bus.advance(c.max_jitter_ms + 200 + (uint32_t)round * 50);  // other's frames go out one by one
     HalfDuplexGateway hd;
     hd.attach(bus, gw);
     Frame frames[6] = {heartbeat(), battery(40), heartbeat(), heartbeat(), battery(41), heartbeat()};
@@ -466,6 +469,83 @@ static void test_frames_leave_in_seq_order_and_none_is_late() {
     TEST_ASSERT_EQUAL_UINT32(0, gw.stats().rx_late);
     TEST_ASSERT_EQUAL_UINT32(6, hd.heard_type.size());
   }
+}
+
+// SCRUM-27 (Yair, 27.11, boards from main with #50): the frame after BATTERY_STATUS
+// was still lost on every battery cycle, 89.3 % delivery. A 20-channel SENSOR_DATA is
+// about 1 s on air at SF8/BW62.5, and the BATTERY_STATUS queued behind it leaves only
+// when it is done. A hold counted from the battery frame's scheduled start therefore
+// ended about 1.5 s after it was off the air, and NETWORK_STATUS went out while a
+// Gateway that takes a while to answer was still busy with the ACK.
+static Frame fullSensorData() {
+  Frame f;
+  initFrame(f, MSG_SENSOR_DATA);
+  f.body.sensor.count = 20;
+  for (uint8_t i = 0; i < 20; i++) {
+    f.body.sensor.records[i].sensor_id = (uint8_t)(i + 1);
+    f.body.sensor.records[i].sensor_type = 1;
+    f.body.sensor.records[i].value = 2000 + i;
+  }
+  return f;
+}
+
+static Frame networkStatus() {
+  Frame f;
+  initFrame(f, MSG_NETWORK_STATUS);
+  f.body.network.rssi = -35;
+  f.body.network.neighbor_count = 1;
+  return f;
+}
+
+static void sendSensorBatteryNetwork(bool reports_airtime, HalfDuplexGateway& hd) {
+  MockMeshBus bus;
+  bus.setAirtime(150, 5600);  // SF8/BW62.5: a full SENSOR_DATA is about 1 s on air
+  MeshConfig c;
+  c.max_jitter_ms = 0;
+  MockMeshComm node(bus, kNodeId, c), gw(bus, kGatewayId, gatewayConfig());
+  node.reports_airtime = reports_airtime;
+  hd.turnaround_ms = 1500;
+  hd.attach(bus, gw);
+  Frame s = fullSensorData();
+  node.send(s);
+  Frame b = battery(70);
+  node.send(b, SendOptions::reliable());
+  Frame n = networkStatus();
+  node.send(n);
+  bus.advance(c.ack_hold_ms + 10000);
+}
+
+static void test_hold_from_the_scheduled_start_loses_the_frame_after_the_battery_frame() {
+  HalfDuplexGateway hd;
+  sendSensorBatteryNetwork(false, hd);  // the behaviour of #50
+  TEST_ASSERT_EQUAL_UINT32(2, hd.heard_type.size());
+  TEST_ASSERT_EQUAL_UINT8(MSG_SENSOR_DATA, hd.heard_type[0]);
+  TEST_ASSERT_EQUAL_UINT8(MSG_BATTERY_STATUS, hd.heard_type[1]);
+}
+
+static void test_hold_counts_from_when_the_battery_frame_is_off_the_air() {
+  HalfDuplexGateway hd;
+  sendSensorBatteryNetwork(true, hd);
+  TEST_ASSERT_EQUAL_UINT32(3, hd.heard_type.size());
+  TEST_ASSERT_EQUAL_UINT8(MSG_BATTERY_STATUS, hd.heard_type[1]);
+  TEST_ASSERT_EQUAL_UINT8(MSG_NETWORK_STATUS, hd.heard_type[2]);
+  // heard_at is the end of each frame: the gap holds the hold plus NETWORK_STATUS's own airtime
+  TEST_ASSERT_TRUE(hd.heard_at[2] - hd.heard_at[1] >= MeshConfig().ack_hold_ms);
+}
+
+static void test_a_nodes_frames_never_overlap_on_the_air() {
+  // One radio: each frame starts after the previous one ends, whatever the jitter.
+  MockMeshBus bus;
+  bus.setAirtime(150, 5600);
+  MeshConfig c;
+  MockMeshComm node(bus, kNodeId, c), gw(bus, kGatewayId, gatewayConfig());
+  std::vector<uint32_t> at;
+  gw.onReceive([&](const Frame&, const RxInfo&) { at.push_back(bus.now()); });
+  Frame frames[4] = {fullSensorData(), heartbeat(), networkStatus(), heartbeat()};
+  for (int i = 0; i < 4; i++) node.send(frames[i]);
+  bus.advance(4 * c.max_jitter_ms + 10000);
+  TEST_ASSERT_EQUAL_UINT32(4, at.size());
+  for (size_t i = 1; i < at.size(); i++) TEST_ASSERT_TRUE(at[i] - at[i - 1] >= bus.airtimeFor(kHeaderSize));
 }
 
 static void test_gateway_acks_are_not_held() {
@@ -513,6 +593,9 @@ int main(int, char**) {
   RUN_TEST(test_frame_after_an_ack_request_waits_for_the_ack);
   RUN_TEST(test_ack_request_goes_after_frames_queued_before_it);
   RUN_TEST(test_frames_leave_in_seq_order_and_none_is_late);
+  RUN_TEST(test_hold_from_the_scheduled_start_loses_the_frame_after_the_battery_frame);
+  RUN_TEST(test_hold_counts_from_when_the_battery_frame_is_off_the_air);
+  RUN_TEST(test_a_nodes_frames_never_overlap_on_the_air);
   RUN_TEST(test_gateway_acks_are_not_held);
   return UNITY_END();
 }

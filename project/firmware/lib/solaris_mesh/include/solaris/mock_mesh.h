@@ -12,6 +12,7 @@
 #pragma once
 
 #include <functional>
+#include <map>
 #include <vector>
 
 #include "solaris/mesh_comm.h"
@@ -37,6 +38,14 @@ class MockMeshBus {
 
   uint32_t packetsOnAir() const { return packets_on_air_; }
 
+  // Time on air: base_ms + us_per_byte per frame byte. Default 50 ms for any frame.
+  // Each node has one radio, so its frames go out one after another.
+  void setAirtime(uint32_t base_ms, uint32_t us_per_byte) {
+    airtime_base_ms_ = base_ms;
+    airtime_us_per_byte_ = us_per_byte;
+  }
+  uint32_t airtimeFor(size_t len) const { return airtime_base_ms_ + (uint32_t)(airtime_us_per_byte_ * len / 1000); }
+
   // Deliver raw bytes to every node now, as if `from` sent them (replay tests).
   void inject(uint32_t from, const std::vector<uint8_t>& data);
 
@@ -59,6 +68,9 @@ class MockMeshBus {
   uint32_t now_ms_;
   uint32_t rng_;
   uint32_t packets_on_air_;
+  uint32_t airtime_base_ms_ = 50;
+  uint32_t airtime_us_per_byte_ = 0;
+  std::map<uint32_t, uint32_t> radio_free_at_;  // device_id -> end of its last queued frame
   uint32_t unix_time_;
 };
 
@@ -75,6 +87,8 @@ class MockMeshComm : public MeshCommBase {
   std::vector<std::vector<uint8_t> > sent;
   // Last clock received from a Gateway ACK, 0 = none.
   uint32_t gateway_time = 0;
+  // false: the scheduler is not told the airtime (the behaviour before SCRUM-27).
+  bool reports_airtime = true;
 
  protected:
   void onGatewayTime(uint32_t unix_time) override { gateway_time = unix_time; }
@@ -82,6 +96,7 @@ class MockMeshComm : public MeshCommBase {
   uint32_t millisNow() override { return bus_.now(); }
   uint32_t randomUpTo(uint32_t max_inclusive) override;
   uint32_t unixTimeNow() override { return bus_.unixTime(); }
+  uint32_t airtimeMs(size_t len) override { return reports_airtime ? bus_.airtimeFor(len) : 0; }
 
  private:
   friend class MockMeshBus;

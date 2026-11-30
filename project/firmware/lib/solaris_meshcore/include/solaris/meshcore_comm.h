@@ -53,6 +53,7 @@ class MeshCoreComm : public mesh::Mesh, public MeshCommBase {
   uint32_t millisNow() override;
   uint32_t randomUpTo(uint32_t max_inclusive) override;
   uint32_t unixTimeNow() override;
+  uint32_t airtimeMs(size_t len) override;
   void onEpochAdvanced(uint16_t new_epoch) override;
   void onGatewayTime(uint32_t unix_time) override;
 

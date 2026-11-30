@@ -60,6 +60,14 @@ bool MeshCoreComm::transmit(const uint8_t* data, size_t len, uint32_t delay_ms) 
 
 uint32_t MeshCoreComm::millisNow() { return millis(); }
 
+// The frame as transmit() sends it: a flood GRP_DATA packet with no path yet. Header
+// and path length (2), channel hash (1), MAC (2), then the 3-byte data header and the
+// frame, AES-encrypted in 16-byte blocks.
+uint32_t MeshCoreComm::airtimeMs(size_t len) {
+  size_t cipher = ((3 + len + 15) / 16) * 16;
+  return radio_.getEstAirtimeFor((int)(2 + 1 + 2 + cipher));
+}
+
 uint32_t MeshCoreComm::randomUpTo(uint32_t max_inclusive) {
   if (max_inclusive == 0) return 0;
   return (uint32_t)random(0, (long)max_inclusive + 1);

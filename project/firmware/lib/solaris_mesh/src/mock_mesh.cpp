@@ -4,10 +4,6 @@
 
 namespace solaris {
 
-// Fixed airtime keeps the tests deterministic. A short frame at SF8/BW62.5 is
-// a few hundred ms on real radios.
-static const uint32_t kAirtimeMs = 50;
-
 void MockMeshBus::detach(MockMeshComm* node) {
   nodes_.erase(std::remove(nodes_.begin(), nodes_.end(), node), nodes_.end());
 }
@@ -20,7 +16,12 @@ uint32_t MockMeshBus::nextRandom() {
 void MockMeshBus::enqueue(uint32_t from, const uint8_t* data, size_t len, uint32_t delay_ms) {
   InFlight p;
   p.from = from;
-  p.deliver_at = now_ms_ + delay_ms + kAirtimeMs;
+  // One radio per node: a frame starts when it is due and the previous one is off the air.
+  uint32_t start = now_ms_ + delay_ms;
+  std::map<uint32_t, uint32_t>::iterator free_at = radio_free_at_.find(from);
+  if (free_at != radio_free_at_.end() && (int32_t)(free_at->second - start) > 0) start = free_at->second;
+  p.deliver_at = start + airtimeFor(len);
+  radio_free_at_[from] = p.deliver_at;
   p.data.assign(data, data + len);
   in_flight_.push_back(p);
   packets_on_air_++;
