@@ -700,7 +700,7 @@ export class SimSource {
     if (roles.has('relay')) lg.push('relay');
     lg.push('node');
     if (this.devices_.some(d => !d.fixed)) lg.push('mobile');
-    if (this.S.tags.length) lg.push('tag');
+    if (this.S.tags.length) lg.push('tag', 'tagline');
     if (this.R.access_band !== this.R.backbone_band) lg.push('hop915', 'backbone433'); else lg.push('link433');
     if (this.sinks().some(a => a.uplink === 'lte')) lg.push('lte');
     if (this.sinks().some(a => a.uplink === 'usb')) lg.push('usb');

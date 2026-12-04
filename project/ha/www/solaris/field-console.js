@@ -183,14 +183,25 @@ button.fault[aria-pressed="true"] { background: var(--crit); border-color: var(-
 .dev-icon .ring { fill: none; stroke-width: 2.5; }
 .dev-icon .ring.ok { stroke: var(--ok); } .dev-icon .ring.warn { stroke: var(--warn); } .dev-icon .ring.crit { stroke: var(--crit); stroke-dasharray: 4 3; } .dev-icon .ring.off { stroke: var(--muted); stroke-dasharray: 2 3; }
 .dev-icon .halo { fill: var(--c915); fill-opacity: .2; stroke: var(--c915); stroke-width: 2; }
-.dev-icon .dl { position: absolute; left: 14px; top: -6px; font: 500 11px/1 var(--font-data); color: var(--ink); white-space: nowrap; text-shadow: 0 0 3px var(--panel), 0 0 3px var(--panel), 0 0 3px var(--panel); pointer-events: none; }
+.dev-icon .dl { position: absolute; left: 14px; top: -6px; font: 500 11px/1 var(--font-ui); color: var(--ink); white-space: nowrap; text-shadow: 0 0 3px var(--panel), 0 0 3px var(--panel), 0 0 3px var(--panel); pointer-events: none; }
 .dev-icon .dl.below { left: 0; top: 14px; transform: translateX(-50%); }
 .dev-icon .db { position: absolute; left: 2px; top: -26px; min-width: 18px; padding: 1px 4px; border-radius: 9px; background: var(--warn); color: var(--on-strong); font: 600 10px/1.3 var(--font-data); text-align: center; }
-.tag-icon { background: var(--muted); border: 1px solid var(--panel); border-radius: 2px; }
-.tag-icon.sel { background: var(--c915); outline: 2px solid var(--c915); outline-offset: 2px; }
-.dev-icon.stale svg, .dev-icon.stale .dl { opacity: .45; } .tag-icon.stale { opacity: .45; } .tagcirc.stale { opacity: .4; }
+/* SCRUM-61: a tag is a small hexagon (nodes are circles/triangles, the Gateway a square), with its name */
+.tag-mk { background: none; border: 0; }
+.tag-mk svg { position: absolute; left: -11px; top: -11px; overflow: visible; }
+.tag-mk .tbody { fill: var(--c915); stroke: var(--panel); stroke-width: 1.5; }
+.tag-mk .tdot { fill: var(--panel); }
+.tag-mk .halo { fill: var(--c915); fill-opacity: .2; stroke: var(--c915); stroke-width: 1.5; }
+.tag-mk .tl { position: absolute; left: 9px; top: -14px; font: 500 10.5px/1 var(--font-ui); color: var(--c915); white-space: nowrap; text-shadow: 0 0 3px var(--panel), 0 0 3px var(--panel), 0 0 3px var(--panel); pointer-events: none; }
+.tag-mk.stale svg, .tag-mk.stale .tl { opacity: .45; } .tag-mk.stale .tbody { fill: var(--muted); } .tag-mk.stale .tl { color: var(--muted); }
+.tag-mk.ign .tbody { fill: var(--panel); stroke: var(--muted); stroke-dasharray: 2 2; } .tag-mk.ign .tdot { fill: var(--muted); } .tag-mk.ign .tl { color: var(--muted); font-style: italic; }
+.tagline { fill: none; stroke: var(--c915); stroke-width: 1.2; stroke-opacity: .85; stroke-dasharray: 3 4; }
+.tagline.stale, .tagline.ign { stroke: var(--muted); stroke-opacity: .5; }
+.dev-icon.stale svg, .dev-icon.stale .dl { opacity: .45; } .tagcirc.stale { opacity: .4; }
+.dev-icon.ign .body { stroke-dasharray: 2 2; } .dev-icon.ign .dl { font-style: italic; color: var(--muted); }
 .place-icon { background: none; border: 0; font: 500 11.5px/1 var(--font-head); color: var(--muted); white-space: nowrap; text-transform: uppercase; letter-spacing: .06em; text-shadow: 0 0 3px var(--panel), 0 0 3px var(--panel); }
-.sat .place-icon, .sat .dev-icon .dl { color: #FFFFFF; text-shadow: 0 0 3px #000, 0 0 3px #000; }
+.sat .place-icon, .sat .dev-icon .dl, .sat .tag-mk .tl { color: #FFFFFF; text-shadow: 0 0 3px #000, 0 0 3px #000; }
+.sat .tagline { stroke: #FFFFFF; }
 .hqbox { background: var(--panel); border: 2px solid var(--ink); border-radius: 8px; padding: 6px 10px; font-family: var(--font-ui); color: var(--ink); box-shadow: 0 1px 4px rgba(0, 0, 0, .25); }
 .hqbox.lte { border-color: var(--lte); }
 .hqbox b { font-family: var(--font-head); font-size: 13px; display: block; }
@@ -225,6 +236,15 @@ button.fault[aria-pressed="true"] { background: var(--crit); border-color: var(-
 .facts dt { color: var(--muted); }
 .facts dd { margin: 0; font-family: var(--font-data); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .ltr { direction: ltr; unicode-bidi: isolate; }
+.idsub { font-family: var(--font-data); font-size: 11.5px; color: var(--muted); margin-inline-start: 6px; direction: ltr; unicode-bidi: isolate; }
+.edit { padding: 0 12px 12px; }
+.edit form { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; padding-top: 10px; border-top: 1px solid var(--line); font-size: 12.5px; }
+.edit label { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+.edit input[type="text"] { width: 190px; padding: 5px 7px; border: 1px solid var(--line); border-radius: 4px; background: var(--panel); color: var(--ink); font: inherit; }
+.edit input[aria-invalid="true"] { border-color: var(--crit); }
+.edit .msg { font-size: 12px; color: var(--muted); } .edit .msg.err { color: var(--crit); } .edit .msg.ok { color: var(--ok); }
+tbody tr.ign td { opacity: .55; }
+.names-note { font-size: 12px; color: var(--muted); }
 .empty { color: var(--muted); font-size: 13px; padding: 12px; }
 .log { max-height: 330px; overflow: auto; font-family: var(--font-data); font-size: 12px; }
 .logrow { display: grid; grid-template-columns: 62px 46px minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 5px 12px; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
@@ -266,6 +286,8 @@ tbody tr.sel { background: var(--panel-2); } tbody tr.sel td:first-child { box-s
 @media (prefers-reduced-motion: reduce) { .leaflet-zoom-anim .leaflet-zoom-animated { transition: none; } }
 `;
 
+const HEX = 'M7 1.5 11.8 4.25V9.75L7 12.5 2.2 9.75V4.25Z';   // the tag's hexagon in a 14 px legend icon
+const TAG_HEX = 'M0 -6.5 5.6 -3.25V3.25L0 6.5 -5.6 3.25V-3.25Z';   // ... and on the map
 const SH = (inner) => `<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">${inner}</svg>`;
 // legend entries: key -> [icon html, label key]
 const LEGEND = {
@@ -274,7 +296,10 @@ const LEGEND = {
   gateway: [SH('<rect x="2" y="2" width="10" height="10" fill="currentColor"/>'), 'console.legend.gateway'],
   an: [SH('<rect x="2" y="2" width="10" height="10" fill="currentColor"/>'), 'console.legend.an'],
   relay: [SH('<path d="M7 1 13 7 7 13 1 7z" fill="currentColor"/>'), 'console.legend.relay'],
-  tag: [SH('<rect x="3" y="3" width="8" height="8" fill="currentColor"/>'), 'console.legend.tag'],
+  tag: [SH(`<path d="${HEX}" fill="var(--c915)"/>`), 'console.legend.tag'],
+  tag_stale: [SH(`<path d="${HEX}" fill="currentColor" opacity=".45"/>`), 'console.legend.tag_stale'],
+  tag_ignored: [SH(`<path d="${HEX}" fill="none" stroke="currentColor" stroke-dasharray="2 2"/>`), 'console.legend.tag_ignored'],
+  tagline: ['<span class="sw d" style="border-color:var(--c915);border-top-width:2px"></span>', 'console.legend.tagline'],
   link433: ['<span class="sw d" style="border-color:var(--c433)"></span>', 'console.legend.link433'],
   hop915: ['<span class="sw" style="border-color:var(--c915)"></span>', 'console.legend.hop915'],
   backbone433: ['<span class="sw d" style="border-color:var(--c433)"></span>', 'console.legend.backbone433'],
@@ -296,7 +321,7 @@ class SolarisFieldConsole extends HTMLElement {
     super();
     this.attachShadow({ mode: 'open' });
     // auto: the map frames the devices until the operator pans or zooms (FR-066)
-    this.S = { selected: null, filter: 'all', base: 'fields', auto: true, rings: false, setGw: false };
+    this.S = { selected: null, filter: 'all', base: 'fields', auto: true, rings: false, setGw: false, showIgnored: false };
     this._markers = {}; this._tagLayers = {}; this._links = {}; this._cov = {}; this._up = {}; this._pkts = [];
     this._framed = new Set(); this._areaCache = {}; this._areaFile = undefined;
     this._online = null; this._liveLastAt = 0; this._ringsUserSet = false;
@@ -500,6 +525,7 @@ class SolarisFieldConsole extends HTMLElement {
       <header><h2 id="h-map"></h2>
         <div class="controls">
           <span class="chip mute" id="map-badge"></span>
+          ${src.canEditNames ? '<button type="button" id="show-ign" aria-pressed="false"></button>' : ''}
           <button type="button" id="rings" aria-pressed="false"></button>
           <button type="button" id="my-loc"></button>
           <button type="button" id="set-gw" aria-pressed="false"></button>
@@ -522,13 +548,16 @@ class SolarisFieldConsole extends HTMLElement {
       <div class="legend" id="legend"></div>
     </section>
     <div class="side">
-      <section class="panel"><header><h2 id="h-device"></h2><span class="hint" id="d-hint"></span></header><div class="detail" id="detail"></div></section>
+      <section class="panel"><header><h2 id="h-device"></h2><span class="hint" id="d-hint"></span></header><div class="detail" id="detail"></div><div class="edit" id="edit" hidden></div></section>
       <section class="panel"><header><h2 id="h-log"></h2><span class="hint" id="log-count"></span></header><div class="log" id="log" aria-live="off"></div></section>
     </div>
   </div>
   <section class="panel">
     <header><h2 id="h-devices"></h2>
-      <div class="filters" role="group" id="filters">${src.filters.map(f => `<button type="button" data-filter="${f}" aria-pressed="${f === 'all'}"></button>`).join('')}</div>
+      <div class="controls">
+        <div class="filters" role="group" id="filters">${src.filters.map(f => `<button type="button" data-filter="${f}" aria-pressed="${f === 'all'}"></button>`).join('')}</div>
+        ${src.canEditNames ? '<button type="button" id="names-reset"></button><span class="names-note" id="names-note" role="status"></span>' : ''}
+      </div>
     </header>
     <div class="tablewrap"><table><thead><tr id="thead"></tr></thead><tbody id="rows"></tbody></table></div>
   </section>
@@ -568,6 +597,15 @@ class SolarisFieldConsole extends HTMLElement {
       this.shadowRoot.querySelectorAll('[data-filter]').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
       this._sig.table = ''; this._render();
     });
+    if (src.canEditNames) {
+      this.$('show-ign').addEventListener('click', () => {
+        this.S.showIgnored = !this.S.showIgnored;
+        this.$('show-ign').setAttribute('aria-pressed', String(this.S.showIgnored));
+        this._sig.table = ''; this._render();
+      });
+      this.$('names-reset').addEventListener('click', () => this._resetNames());
+      this.$('edit').addEventListener('submit', e => { e.preventDefault(); this._saveName(); });
+    }
     this.$('rows').addEventListener('click', e => { const tr = e.target.closest('tr[data-id]'); if (tr) this._select(tr.dataset.id, true); });
     this.$('rows').addEventListener('keydown', e => { const tr = e.target.closest('tr[data-id]'); if (tr && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); this._select(tr.dataset.id, true); } });
     if (C) {
@@ -612,6 +650,13 @@ class SolarisFieldConsole extends HTMLElement {
     this.$('save-area').textContent = t('console.save_area');
     this.$('save-area').title = t('console.save_area_hint');
     this.$('fit').title = t('console.fit_hint');
+    if (src.canEditNames) {
+      this.$('show-ign').textContent = t('console.names.show_ignored');
+      this.$('show-ign').title = t('console.names.show_ignored_hint');
+      this.$('names-reset').textContent = t('console.names.reset');
+      this.$('names-reset').title = t('console.names.reset_hint');
+      this._editKey = '';
+    }
     this.$('rings').textContent = t('console.rings');
     this.$('rings').title = t('console.rings_hint');
     this.$('my-loc').textContent = t('console.my_loc');
@@ -653,7 +698,9 @@ class SolarisFieldConsole extends HTMLElement {
   }
 
   _renderLegend() {
-    const keys = this.source.legend(), key = this.lang + keys.join(',');
+    const keys = [...this.source.legend()];
+    if (this.S.showIgnored && this._m && this._m.hasIgnored) keys.splice(keys.indexOf('tag') + 1 || keys.length, 0, 'tag_ignored');
+    const key = this.lang + keys.join(',');
     if (key === this._legendKey) return;
     this._legendKey = key;
     this.$('legend').innerHTML = keys.map(k => {
@@ -1016,7 +1063,7 @@ class SolarisFieldConsole extends HTMLElement {
     return this.map.containerPointToLatLng([r.left - mr.left + r.width / 2, r.bottom - mr.top]);
   }
 
-  _icon({ id, shape, ring, sel, label, badge, stale }) {
+  _icon({ id, shape, ring, sel, label, badge, stale, ign }) {
     let body;
     if (shape === 'an' || shape === 'gw') body = '<rect class="body" x="-7" y="-7" width="14" height="14"/>';
     else if (shape === 'r') body = '<path class="body" d="M0 -8 L8 0 L0 8 L-8 0Z"/>';
@@ -1024,18 +1071,25 @@ class SolarisFieldConsole extends HTMLElement {
     else if (shape === 'mobile') body = '<path class="body" d="M0 -7 L6 5 L-6 5Z"/>';
     else body = '<circle class="body" r="5"/>';
     const b = badge > 0 ? `<span class="db">${badge > 99 ? '99+' : badge}</span>` : '';
-    const html = `<svg width="36" height="36" viewBox="-18 -18 36 36">${sel ? '<circle class="halo" r="16"/>' : ''}<circle class="ring ${ring}" r="10.5"/>${body}</svg><span class="dl${shape === 'gw' ? ' below' : ''}">${esc(label || id)}</span>${b}`;
+    const html = `<svg width="36" height="36" viewBox="-18 -18 36 36">${sel ? '<circle class="halo" r="16"/>' : ''}<circle class="ring ${ring}" r="10.5"/>${body}</svg><span class="dl${shape === 'gw' ? ' below' : ''}" dir="auto">${esc(label || id)}</span>${b}`;
     const rep = shape === 'an' || shape === 'r' || shape === 'gw';
-    return this.L.divIcon({ className: 'dev-icon' + (rep ? ' rep' : '') + (shape === 'mule' ? ' mule' : '') + (stale ? ' stale' : ''), html, iconSize: [0, 0], iconAnchor: [0, 0] });
+    return this.L.divIcon({ className: 'dev-icon' + (rep ? ' rep' : '') + (shape === 'mule' ? ' mule' : '') + (stale ? ' stale' : '') + (ign ? ' ign' : ''), html, iconSize: [0, 0], iconAnchor: [0, 0] });
   }
 
   // ----- the model the view draws: whatever the source returns -----
   _model() {
-    const devices = this.source.devices(), tags = this.source.tags(), byId = {};
-    for (const d of devices) byId[d.id] = d;
-    for (const g of tags) byId[g.key] = g;
-    return { devices, tags, byId };
+    const allDev = this.source.devices(), allTags = this.source.tags(), byId = {};
+    for (const d of allDev) byId[d.id] = d;
+    for (const g of allTags) byId[g.key] = g;
+    // ignored ids (SCRUM-50) are hidden in the console only, unless "show ignored" is on
+    const hasIgnored = allDev.some(d => d.ignored) || allTags.some(g => g.ignored);
+    const show = x => this.S.showIgnored || !x.ignored;
+    const devices = allDev.filter(show), tags = allTags.filter(show);
+    if (this.S.selected && byId[this.S.selected] && !show(byId[this.S.selected])) this.S.selected = null;
+    return { devices, tags, byId, hasIgnored };
   }
+  // what the console shows for an id: the display name when there is one (SCRUM-50)
+  _name(d) { return (d && (d.name || d.label)) || (d && (d.key ? d.key : d.id)) || ''; }
   _pos(id) {
     const d = this._m && this._m.byId[id];
     return d && d.lat !== null && d.lon !== null && d.lat !== undefined ? [d.lat, d.lon] : null;
@@ -1043,7 +1097,8 @@ class SolarisFieldConsole extends HTMLElement {
   _kindName(k) { const K = this.source.ctx.catalog.kinds[k]; return this.t((K && K.name_key) || `kind.${k}`); }
   _routeText(ids, plain) {
     if (!ids || !ids.length) return '—';
-    const name = x => (x === 'gateway' ? this.t('console.kind.gateway') : x);
+    const by = (this._m && this._m.byId) || {};
+    const name = x => (x === 'gateway' ? this.t('console.kind.gateway') : (by[x] && by[x].name) || x);
     return ids.map((x, i) => (i === 0 && !plain ? `<b>${esc(name(x))}</b>` : esc(name(x)))).join(' › ');
   }
   _fmt() {
@@ -1090,6 +1145,7 @@ class SolarisFieldConsole extends HTMLElement {
     this._renderMap();
     this._renderKpis();
     this._renderDetail();
+    this._renderEdit();
     this._renderLog();
     this._renderTable();
     if (this.source.controls) { this._renderTour(); this.$('clock').textContent = this.source.controls.clock(); }
@@ -1101,17 +1157,18 @@ class SolarisFieldConsole extends HTMLElement {
       if (n.lat === null || n.lon === null) continue;
       seen.add(n.id);
       const sel = this.S.selected === n.id, badge = n.badge || 0, stale = !!n.stale;
-      const sig = `${n.ring}|${n.shape}|${sel}|${badge}|${n.label || ''}|${stale}`;
+      const label = n.name || n.label, ign = !!n.ignored;
+      const sig = `${n.ring}|${n.shape}|${sel}|${badge}|${label || ''}|${stale}|${ign}`;
       let mk = this._markers[n.id];
       if (!mk) {
-        mk = L.marker([n.lat, n.lon], { icon: this._icon({ id: n.id, shape: n.shape, ring: n.ring, sel, label: n.label, badge, stale }), title: `${n.label || n.id} · ${this._kindName(n.kind)}`, riseOnHover: true }).addTo(this.gDevs);
+        mk = L.marker([n.lat, n.lon], { icon: this._icon({ id: n.id, shape: n.shape, ring: n.ring, sel, label, badge, stale, ign }), title: `${label || n.id}${label && label !== n.id ? ` (${n.id})` : ''} · ${this._kindName(n.kind)}`, riseOnHover: true }).addTo(this.gDevs);
         mk.on('click', () => this._select(n.id));
         mk.on('keypress', e => { if (e.originalEvent.key === 'Enter') this._select(n.id); });
         mk._sig = sig; this._markers[n.id] = mk;
       } else {
         const p = mk.getLatLng();
         if (p.lat !== n.lat || p.lng !== n.lon) mk.setLatLng([n.lat, n.lon]);
-        if (mk._sig !== sig) { mk._sig = sig; mk.setIcon(this._icon({ id: n.id, shape: n.shape, ring: n.ring, sel, label: n.label, badge, stale })); }
+        if (mk._sig !== sig) { mk._sig = sig; mk.setIcon(this._icon({ id: n.id, shape: n.shape, ring: n.ring, sel, label, badge, stale, ign })); }
       }
     }
     for (const id of Object.keys(this._markers)) if (!seen.has(id)) { this.gDevs.removeLayer(this._markers[id]); delete this._markers[id]; }
@@ -1132,32 +1189,44 @@ class SolarisFieldConsole extends HTMLElement {
       else { k.setLatLng(c.at); if (k.getRadius() !== c.r) k.setRadius(c.r); }
     }
     for (const id of Object.keys(this._cov)) if (!seenC.has(id)) { this.gCov.removeLayer(this._cov[id]); delete this._cov[id]; }
+    // tags (SCRUM-61): hexagon + name, accuracy circle, dashed line to the node that heard it last
     for (const g of m.tags) {
       if (g.lat === null || g.lon === null) continue;
       const key = g.key; seenTags.add(key);
-      const sel = this.S.selected === key, stale = !!g.stale;
-      const cls = base => base + (sel ? ' sel' : '') + (stale ? ' stale' : '');
+      const sel = this.S.selected === key, stale = !!g.stale, ign = !!g.ignored, label = g.name || g.id;
+      const cls = base => base + (sel ? ' sel' : '') + (stale ? ' stale' : '') + (ign ? ' ign' : '');
+      const heard = g.heardBy ? this._pos(g.heardBy) : null;
+      const line = heard ? [heard, [g.lat, g.lon]] : [];
+      const sig = `${sel}|${stale}|${ign}|${label}`;
       let ly = this._tagLayers[key];
       if (!ly) {
         const circ = L.circle([g.lat, g.lon], { radius: Math.max(g.acc || 0, 1), className: cls('tagcirc'), interactive: false }).addTo(this.gTags);
-        const dot = L.marker([g.lat, g.lon], { icon: L.divIcon({ className: cls('tag-icon'), iconSize: [8, 8] }), title: `tag ${g.id}${g.name ? ' · ' + g.name : ''}`, keyboard: false }).addTo(this.gTags);
+        const ln = L.polyline(line, { className: cls('tagline'), interactive: false }).addTo(this.gTags);
+        const dot = L.marker([g.lat, g.lon], { icon: this._tagIcon(label, cls, sel), title: `${label}${label !== g.id ? ` (tag:${g.id})` : ''}`, keyboard: false, riseOnHover: true }).addTo(this.gTags);
         dot.on('click', () => this._select(key));
-        ly = this._tagLayers[key] = { circ, dot, sel, stale };
+        ly = this._tagLayers[key] = { circ, dot, ln, sig };
       } else {
         ly.circ.setLatLng([g.lat, g.lon]); ly.circ.setRadius(Math.max(g.acc || 0, 1)); ly.dot.setLatLng([g.lat, g.lon]);
-        if (ly.sel !== sel || ly.stale !== stale) {
-          ly.sel = sel; ly.stale = stale;
-          ly.dot.setIcon(L.divIcon({ className: cls('tag-icon'), iconSize: [8, 8] }));
-          const el = ly.circ.getElement(); if (el) { el.classList.toggle('sel', sel); el.classList.toggle('stale', stale); }
+        ly.ln.setLatLngs(line);   // follows a handover to another node
+        if (ly.sig !== sig) {
+          ly.sig = sig;
+          ly.dot.setIcon(this._tagIcon(label, cls, sel));
+          for (const [layer, base] of [[ly.circ, 'tagcirc'], [ly.ln, 'tagline']]) { const el = layer.getElement(); if (el) el.setAttribute('class', cls(base)); }
         }
       }
     }
-    for (const k of Object.keys(this._tagLayers)) if (!seenTags.has(k)) { this.gTags.removeLayer(this._tagLayers[k].circ); this.gTags.removeLayer(this._tagLayers[k].dot); delete this._tagLayers[k]; }
+    for (const k of Object.keys(this._tagLayers)) if (!seenTags.has(k)) { const ly = this._tagLayers[k]; for (const x of [ly.circ, ly.dot, ly.ln]) this.gTags.removeLayer(x); delete this._tagLayers[k]; }
     this._frame(m);
     this._drawRings();
     this._updateMapBadge();
     this._drawUplinks();
     this._drawPath();
+  }
+
+  // inline SVG, no image or font file: works offline (SCRUM-61)
+  _tagIcon(label, cls, sel) {
+    const html = `<svg width="22" height="22" viewBox="-11 -11 22 22">${sel ? '<circle class="halo" r="10"/>' : ''}<path class="tbody" d="${TAG_HEX}"/><circle class="tdot" r="1.8"/></svg><span class="tl" dir="auto">${esc(label)}</span>`;
+    return this.L.divIcon({ className: cls('tag-mk'), html, iconSize: [0, 0], iconAnchor: [0, 0] });
   }
 
   // a sink's uplink to the HQ box: USB (solid, always) or LTE-M (dashed, while uploading)
@@ -1214,7 +1283,9 @@ class SolarisFieldConsole extends HTMLElement {
       return;
     }
     const v = this.source.detail(d, this._fmt());
-    const html0 = `<div class="dtitle"><div><b class="ltr">${esc(d.key ? `tag:${d.id}` : d.label || d.id)}</b> <small>${esc(v.sub)}</small></div><span class="chip ${d.chip.cls}">${esc(d.chip.text)}</span></div>`
+    const title = d.name || (d.key ? `tag:${d.id}` : d.label || d.id);
+    const ign = d.ignored ? ` <span class="chip mute">${esc(this.t('console.names.ignored_chip'))}</span>` : '';
+    const html0 = `<div class="dtitle"><div><b dir="auto">${esc(title)}</b>${d.name ? `<span class="idsub">${esc(d.key ? `tag:${d.id}` : d.id)}</span>` : ''} <small>${esc(v.sub)}</small>${ign}</div><span class="chip ${d.chip.cls}">${esc(d.chip.text)}</span></div>`
       + (v.readings.length ? '<div class="sensors">' + v.readings.map(r => {
         const val = r.value === undefined || r.value === null ? '—' : r.dp !== undefined ? Number(r.value).toFixed(r.dp) : Number.isInteger(r.value) ? r.value : Number(r.value).toFixed(2);
         const stCls = r.state && r.state !== 'ok' ? ` ${r.state}` : '';
@@ -1230,6 +1301,53 @@ class SolarisFieldConsole extends HTMLElement {
     this.$('d-hint').textContent = v.hint;
   }
 
+  // ----- rename / ignore / reset numbering (SCRUM-50) through the source (HA scripts) -----
+  _editable(d) { return !!(this.source.canEditNames && d && (d.key || (d.kind !== 'gateway' && d.inRegistry !== false))); }
+  _renderEdit() {
+    const box = this.$('edit'); if (!box) return;
+    const d = this._m.byId[this.S.selected];
+    if (!this._editable(d)) { box.hidden = true; this._editKey = ''; return; }
+    const key = `${this.S.selected}|${d.name || ''}|${!!d.ignored}|${this.lang}`;
+    // never rebuild under the operator's hands: the form stays while it has focus or a save runs
+    if (key === this._editKey || this._saving || box.contains(this.shadowRoot.activeElement)) return;
+    this._editKey = key;
+    box.hidden = false;
+    box.innerHTML = `<form novalidate><label>${esc(this.t('console.names.name'))}<input type="text" id="ed-name" maxlength="64" dir="auto" autocomplete="off" value="${esc(d.name || '')}"></label>`
+      + `<label><input type="checkbox" id="ed-ign"${d.ignored ? ' checked' : ''}>${esc(this.t('console.names.ignore'))}</label>`
+      + `<button type="submit" class="primary" id="ed-save">${esc(this.t('console.names.save'))}</button><span class="msg" id="ed-msg" role="status"></span></form>`;
+  }
+  async _saveName() {
+    const d = this._m.byId[this.S.selected]; if (!this._editable(d) || this._saving) return;
+    const input = this.$('ed-name'), msg = this.$('ed-msg'), kind = d.key ? 'tag' : 'node';
+    const name = input.value.trim(), ignored = this.$('ed-ign').checked;
+    const say = (text, cls) => { msg.textContent = text; msg.className = `msg ${cls || ''}`; };
+    // the same rule as the names store (ha/scripts/solaris_names.py): 1-32 characters
+    const bad = !name ? 'console.names.err_empty' : [...name].length > 32 ? 'console.names.err_long' : null;
+    input.setAttribute('aria-invalid', String(!!bad));
+    if (bad) { say(this.t(bad), 'err'); input.focus(); return; }
+    this._saving = true; this.$('ed-save').disabled = true; say(this.t('console.names.saving'));
+    try {
+      let r = { ok: true };
+      if (name !== (d.name || '')) r = await this.source.names('set', { kind, item_id: d.id, name });
+      if (r.ok && ignored !== !!d.ignored) r = await this.source.names('ignore', { kind, item_id: d.id, ignored });
+      if (r.ok) say(this.t('console.names.saved'), 'ok');
+      else say(this.t('console.names.err_server', { error: r.error || '?' }), 'err');
+    } finally {
+      this._saving = false;
+      const b = this.$('ed-save'); if (b) b.disabled = false;
+      this._editKey = '';    // show the stored name once HA has it
+    }
+  }
+  async _resetNames() {
+    if (!window.confirm(this.t('console.names.reset_confirm'))) return;
+    const note = this.$('names-note'), b = this.$('names-reset');
+    b.disabled = true; note.textContent = this.t('console.names.saving');
+    try {
+      const r = await this.source.names('reset', {});
+      note.textContent = r.ok ? this.t('console.names.reset_done', { n: (r.removed || []).length }) : this.t('console.names.err_server', { error: r.error || '?' });
+    } finally { b.disabled = false; this._editKey = ''; }
+  }
+
   _renderTable() {
     const m = this._m, f = this.S.filter, t = k => this.t(k), cols = this.source.columns;
     const withTags = this.source.filters.includes('tags');
@@ -1240,7 +1358,10 @@ class SolarisFieldConsole extends HTMLElement {
     const now = this.source.now();
     const cell = (d, c) => {
       switch (c) {
-        case 'id': return `<td class="mono ltr">${esc(d.isTag ? `tag:${d.id}` : d.label || d.id)}</td>`;
+        case 'id': {
+          const id = d.isTag ? `tag:${d.id}` : d.label || d.id;
+          return d.name ? `<td><span dir="auto">${esc(d.name)}</span><span class="idsub">${esc(id)}</span></td>` : `<td class="mono ltr">${esc(id)}</td>`;
+        }
         case 'type': return `<td>${esc(d.isTag ? t('console.kind.tag') : this._kindName(d.kind))}</td>`;
         case 'mobility': return `<td>${esc(t(d.isTag ? 'console.mobility.tag' : d.mobile ? 'console.mobility.mobile' : 'console.mobility.fixed'))}</td>`;
         case 'status': return `<td><span class="chip ${d.chip.cls}">${esc(d.chip.text)}</span></td>`;
@@ -1260,7 +1381,7 @@ class SolarisFieldConsole extends HTMLElement {
     };
     const html = rows.map(d => {
       const key = d.isTag ? d.key : d.id;
-      return `<tr data-id="${esc(key)}" tabindex="0" class="${this.S.selected === key ? 'sel' : ''}">${cols.map(c => cell(d, c)).join('')}</tr>`;
+      return `<tr data-id="${esc(key)}" tabindex="0" class="${this.S.selected === key ? 'sel' : ''}${d.ignored ? ' ign' : ''}">${cols.map(c => cell(d, c)).join('')}</tr>`;
     }).join('');
     if (html === this._sig.table) return;
     this._sig.table = html;

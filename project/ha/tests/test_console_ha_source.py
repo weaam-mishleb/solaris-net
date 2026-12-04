@@ -96,3 +96,68 @@ def test_a_node_of_each_entity_id_pattern_is_found_with_its_readings(source_dir)
     assert nodes["631fb25d"]["tagsHeard"] == ["a1b20001"]
     # a renamed tag (device name "Weaam phone") is found by its identifier too
     assert [g["id"] for g in m["tags"]] == ["a1b20001"] and m["tags"][0]["heardBy"] == "631fb25d"
+
+
+# --- SCRUM-50 / SCRUM-61: names, ignored ids, tag staleness --------------------------------------
+
+def with_names(hass: dict, names: dict) -> dict:
+    hass["states"]["sensor.solaris_names"] = {"entity_id": "sensor.solaris_names", "state": str(len(names)),
+                                              "attributes": {"names": names, "rev": "1"}}
+    return hass
+
+
+def entry(kind: str, ident: str, name: str, ignored: bool = False) -> dict:
+    return {f"{kind}:{ident}": {"id": ident, "kind": kind, "name": name, "ignored": ignored, "owner": None,
+                                "source": "manual", "number": None}}
+
+
+def test_names_and_ignored_ids_come_from_the_names_sensor(source_dir):
+    hass = with_names(two_pattern_hass(), {**entry("node", "631fb25d", "Node A"), **entry("node", "map-01", "North post"),
+                                           **entry("tag", "a1b20001", "Weaam phone", ignored=True)})
+    m = build(source_dir, hass)
+    nodes = {d["id"]: d for d in m["devices"]}
+    assert nodes["631fb25d"]["name"] == "Node A" and nodes["map-01"]["name"] == "North post"
+    tag = m["tags"][0]
+    assert (tag["name"], tag["ignored"], tag["heardByName"]) == ("Weaam phone", True, "Node A")
+    assert nodes["631fb25d"]["tagsHeardNames"] == ["Weaam phone"]
+    # the reading label drops the device's display name, not only the "Solaris <id> " prefix
+    assert [r["label"] for r in nodes["631fb25d"]["readings"] if r["value"] is not None] == ["Temperature 1"]
+
+
+def test_without_names_nothing_changes(source_dir):
+    m = build(source_dir, two_pattern_hass())
+    assert all(d.get("name") is None and not d.get("ignored") for d in m["devices"])
+    assert m["tags"][0]["name"] is None and m["tags"][0]["ignored"] is False
+
+
+def test_tag_stale_after_tag_stale_s(source_dir):
+    hass = two_pattern_hass()
+    old = "2000-01-01T00:00:00+00:00"   # long ago
+    hass["states"]["device_tracker.tag_a1b20001"]["last_updated"] = old
+    assert build(source_dir, hass, {"tag_stale_s": 90})["tags"][0]["stale"] is True
+    fresh = two_pattern_hass()
+    fresh["states"]["device_tracker.tag_a1b20001"]["last_updated"] = None
+    fresh["states"]["device_tracker.tag_a1b20001"]["attributes"]["timestamp"] = "2999-01-01T00:00:00+00:00"
+    assert build(source_dir, fresh, {"tag_stale_s": 90})["tags"][0]["stale"] is False
+
+
+def test_names_calls_the_ha_script_with_the_operators_session(source_dir):
+    script = (
+        f"const {{ HaSource }} = await import({json.dumps((source_dir / 'ha-source.js').as_uri())});"
+        "const s = new HaSource(); const calls = [];"
+        "await s.start({ t: k => k, lang: 'en', config: {}, catalog: { kinds: { unknown: {} } } });"
+        "s.setHass({ states: {}, devices: {}, entities: {}, callWS: async m => { calls.push(m);"
+        "  return { response: m.service_data.name === 'x'.repeat(33) ? { ok: false, error: 'name is longer than 32 characters' } : { ok: true } }; } });"
+        "const a = await s.names('set', { kind: 'tag', item_id: 'a1b20001', name: 'Weaam phone' });"
+        "const b = await s.names('set', { kind: 'tag', item_id: 'a1b20001', name: 'x'.repeat(33) });"
+        "const c = await s.names('nope', {});"
+        "process.stdout.write(JSON.stringify({ calls, a, b, c }));"
+    )
+    out = json.loads(subprocess.run([NODE, "--input-type=module", "-e", script], capture_output=True, text=True,
+                                    timeout=30, check=True, cwd=source_dir).stdout)
+    assert out["calls"][0] == {"type": "call_service", "domain": "script", "service": "solaris_set_name",
+                               "service_data": {"kind": "tag", "item_id": "a1b20001", "name": "Weaam phone"},
+                               "return_response": True}
+    assert out["a"] == {"ok": True}
+    assert out["b"] == {"ok": False, "error": "name is longer than 32 characters"}
+    assert out["c"]["ok"] is False and len(out["calls"]) == 2

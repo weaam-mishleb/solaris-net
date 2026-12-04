@@ -26,10 +26,12 @@ const EDGE_DEMO_CHANNELS = [
   [33, 'Heading 33', 'deg'],
 ];
 const EDGE_DEMO_IDS = new Set(EDGE_DEMO_CHANNELS.map(c => c[0]));
-// a tag's position is stale (faded, left out of the framing) after 2.5 × the default node report
-// interval (15 min, spec Defaults): tags are reported in the frames of the nodes that hear them
-const TAG_STALE_MS = STALE_INTERVALS * 15 * 60e3;
+// a tag not heard for tag_stale_s (profile; default 90 s, SCRUM-61) is faded and left out of the framing
+const TAG_STALE_S = 90;
 const REGISTRY = 'sensor.solaris_node_registry';
+// display names (SCRUM-50): HA's mirror of names.json, {"<kind>:<id>": {name, ignored, ...}}
+const NAMES = 'sensor.solaris_names';
+const NAME_SCRIPTS = { set: 'solaris_set_name', ignore: 'solaris_set_ignored', reset: 'solaris_names_reset' };
 const KPI = id => `sensor.solaris_kpi_${id}`;   // data-model §6
 const usable = st => st && st.state !== 'unavailable' && st.state !== 'unknown';
 
@@ -40,6 +42,7 @@ export class HaSource {
     this.columns = ['id', 'type', 'mobility', 'status', 'last', 'route', 'rssi', 'battery', 'tags'];
     this.filters = ['all', 'fixed', 'mobile', 'infra', 'tags', 'attn'];
     this.controls = null;
+    this.canEditNames = true;   // rename / ignore / reset numbering through the HA scripts (SCRUM-50)
     this._fns = new Set();
     this._log = []; this._updates = 0; this._lastUpdate = null;
     this._hist = {}; this._histPending = new Set();
@@ -53,6 +56,8 @@ export class HaSource {
     // profile report interval in seconds (field-test.json: 30): nodes and tags stale after 2.5 of them
     const iv = num(ctx.config && ctx.config.report_interval_s);
     this.ivMin = iv && iv > 0 ? iv / 60 : null;
+    const ts = num(ctx.config && ctx.config.tag_stale_s);
+    this.tagStaleMs = (ts && ts > 0 ? ts : TAG_STALE_S) * 1000;
     this.gw = this.cfgGw;
     this._area = null;
   }
@@ -81,6 +86,21 @@ export class HaSource {
   footnote() { return this.ctx.t('console.ha.footnote'); }
   ready() { return !!this.h; }
 
+  // ----- names (SCRUM-50): the operator's HA session runs the HA scripts; no endpoint of our own -----
+  // op: set {kind, item_id, name} | ignore {kind, item_id, ignored} | reset {}. Resolves to the
+  // script's result {ok, error?, ...}; another console sees the change through sensor.solaris_names.
+  async names(op, data) {
+    const service = NAME_SCRIPTS[op];
+    if (!service || !this.h || !this.h.callWS) return { ok: false, error: 'not connected to Home Assistant' };
+    try {
+      const r = await this.h.callWS({ type: 'call_service', domain: 'script', service, service_data: data || {}, return_response: true });
+      return (r && r.response) || { ok: false, error: 'no response' };
+    } catch (e) {
+      return { ok: false, error: (e && (e.message || e.code)) || String(e) };
+    }
+  }
+  _names() { const st = this.h && this.h.states[NAMES]; return (st && st.attributes && st.attributes.names) || {}; }
+
   setHass(h) {
     const first = !this.h;
     this.h = h;
@@ -96,7 +116,7 @@ export class HaSource {
   _index() {
     const h = this.h;
     if (this._ix && this._ix.dev === h.devices && this._ix.ent === h.entities) return this._ix;
-    const devs = {};   // HA device id -> {type: 'node'|'tag', id}
+    const devs = {};   // HA device id -> {type: 'node'|'tag', id, devName}
     for (const [did, d] of Object.entries(h.devices || {})) {
       let hit = null;
       for (const pair of d.identifiers || []) {
@@ -108,15 +128,15 @@ export class HaSource {
         const n = String(d.name || ''), m1 = /^Tag ([0-9a-f]{8})$/.exec(n), m2 = /^Solaris ([a-z0-9][a-z0-9_-]{0,31})$/.exec(n);
         if (m1) hit = { type: 'tag', id: m1[1] }; else if (m2) hit = { type: 'node', id: m2[1] };
       }
-      if (hit) devs[did] = hit;
+      if (hit) devs[did] = { ...hit, devName: String(d.name_by_user || d.name || '') };
     }
     const byEntity = {}, items = {};
     for (const e of Object.values(h.entities || {})) {
       const hit = e.device_id && devs[e.device_id];
       if (!hit) continue;
       const domain = e.entity_id.split('.')[0];
-      byEntity[e.entity_id] = { ...hit, domain, category: e.entity_category || null, uid: e.unique_id || '' };
-      const key = `${hit.type}:${hit.id}`, it = items[key] || (items[key] = { type: hit.type, id: hit.id, sensors: [] });
+      byEntity[e.entity_id] = { type: hit.type, id: hit.id, domain, category: e.entity_category || null, uid: e.unique_id || '' };
+      const key = `${hit.type}:${hit.id}`, it = items[key] || (items[key] = { type: hit.type, id: hit.id, devName: hit.devName, sensors: [] });
       if (domain === 'device_tracker') it.tracker = e.entity_id;
       else if (domain === 'binary_sensor') it.online = e.entity_id;
       else if (domain === 'sensor') it.sensors.push(e.entity_id);
@@ -139,7 +159,9 @@ export class HaSource {
     const globalIvSec = (ivSecSt && num(ivSecSt.state)) || (this.ivMin ? this.ivMin * 60 : 30);
     const missedReports = (missedSt && num(missedSt.state)) || 3;
     const staleFactor = Math.min(STALE_INTERVALS, Math.max(1.5, missedReports - 0.5));
-    const nodes = [], tags = [];
+    const nodes = [], tags = [], names = this._names();
+    const nameOf = (kind, id) => (names[`${kind}:${id}`] || {}).name || null;
+    const ignored = (kind, id) => !!(names[`${kind}:${id}`] || {}).ignored;
     const ids = new Set([...Object.keys(reg), ...Object.values(ix.items).filter(i => i.type === 'node').map(i => i.id)]);
     let gwNodePos = null;
     for (const id of ids) {
@@ -164,7 +186,9 @@ export class HaSource {
         if (suffix === 'hops') { if (usable(st)) hops = num(st.state); continue; }
         if (suffix === 'seq_num') { if (usable(st)) seqNum = num(st.state); continue; }
         if (st.state === 'unavailable') continue;
-        const label = String(st.attributes.friendly_name || eid).replace(/^Solaris \S+ /, '');
+        // friendly name = device name + reading; the device name is the display name after a rename
+        const fname = String(st.attributes.friendly_name || eid), dn = it.devName;
+        const label = dn && fname.startsWith(`${dn} `) ? fname.slice(dn.length + 1) : fname.replace(/^Solaris \S+ /, '');
         const sidAttr = num(st.attributes.sensor_id);
         const sid = sidAttr !== null ? sidAttr : Number((/(\d+)$/.exec(label) || [0, 9999])[1]);
         const inLast = st.attributes.in_last_frame;
@@ -199,7 +223,7 @@ export class HaSource {
       else status = 'ok';
       const chip = status === 'offline' ? { cls: 'crit', text: t('console.status.offline') } : status === 'stale' ? { cls: 'warn', text: t('console.status.stale') } : { cls: 'ok', text: t('console.status.ok') };
       const an = rec.an_id || null;
-      nodes.push({ id, kind, shape: K.shape || 'node', mobile: !!K.mobile, infra: !!K.infra, list: true,
+      nodes.push({ id, kind, name: nameOf('node', id), ignored: ignored('node', id), shape: K.shape || 'node', mobile: !!K.mobile, infra: !!K.infra, list: true,
         interval, intervalSec, missedReports, status, chip,
         ring: status === 'offline' ? 'crit' : status === 'stale' ? 'warn' : 'ok',
         lat, lon, fixAgeS, satellites, stale: status !== 'ok',
@@ -211,7 +235,7 @@ export class HaSource {
       this._gwNodePos = gwNodePos;
       this.gw = gwNodePos || this._userGw || this.cfgGw || (this._area && this._area.gateway ? [this._area.gateway.lat, this._area.gateway.lon] : null) || this.home();
     }
-    const tagStaleMs = globalIvSec ? staleFactor * globalIvSec * 1000 : TAG_STALE_MS;
+    const tagStaleMs = this.tagStaleMs || TAG_STALE_S * 1000;
     for (const it of Object.values(ix.items)) {
       if (it.type !== 'tag') continue;
       const tr = it.tracker && h.states[it.tracker];
@@ -223,14 +247,16 @@ export class HaSource {
       route = [...route, 'HQ'];
       const time = toDate(a.timestamp), updated = tr ? toDate(tr.last_updated) : null;
       const seen = (time || updated) ? (time || updated).getTime() : null;
-      tags.push({ id: it.id, key: `tag:${it.id}`, lat: num(a.latitude), lon: num(a.longitude), acc: num(a.gps_accuracy), heardBy,
+      const heardByName = heardBy ? nameOf('node', heardBy) : null;
+      tags.push({ id: it.id, key: `tag:${it.id}`, name: nameOf('tag', it.id), ignored: ignored('tag', it.id), heardByName, lat: num(a.latitude), lon: num(a.longitude), acc: num(a.gps_accuracy), heardBy,
         stale: seen === null || now - seen > tagStaleMs,
         rssi: num(a.rssi), hops: num(a.hops), timeSource: a.timestamp_source || 'node',
         time: time ? time.getTime() : null, updated: updated ? updated.getTime() : null, route,
-        chip: { cls: 'relay', text: heardBy ? t('console.status.heard', { node: heardBy }) : t('console.kind.tag') } });
+        chip: { cls: 'relay', text: heardBy ? t('console.status.heard', { node: heardByName || heardBy }) : t('console.kind.tag') } });
     }
     nodes.sort((a, b) => a.id.localeCompare(b.id)); tags.sort((a, b) => a.id.localeCompare(b.id));
     for (const n of nodes) n.tagsHeard = tags.filter(g => g.heardBy === n.id).map(g => g.id);
+    for (const n of nodes) n.tagsHeardNames = tags.filter(g => g.heardBy === n.id).map(g => g.name || g.id);
     const gwPos = this.gw || this.home();
     if (gwPos) nodes.push({ id: 'gateway', kind: 'gateway', shape: 'gw', label: t('console.kind.gateway'), infra: true, list: false, ring: 'ok', chip: { cls: 'ok', text: t('console.status.ok') }, lat: gwPos[0], lon: gwPos[1], route: ['gateway', 'HQ'], tagsHeard: [], readings: [] });
     this._model = { nodes, tags, now };
@@ -244,7 +270,8 @@ export class HaSource {
   detail(d, fmt) {
     const t = this.ctx.t, facts = [];
     if (d.key) {
-      facts.push([t('console.fact.heard_by'), esc(d.heardBy || '—')]);
+      facts.push([t('console.fact.id'), `<span class="ltr">${esc(d.id)}</span>`]);
+      facts.push([t('console.fact.heard_by'), d.heardBy ? `${d.heardByName ? `<span dir="auto">${esc(d.heardByName)}</span> · ` : ''}<span class="ltr">${esc(d.heardBy)}</span>` : '—']);
       facts.push([t('console.fact.rssi'), d.rssi === null ? '—' : iso(`${d.rssi} dBm`)]);
       facts.push([t('console.fact.time'), d.time ? `${iso(hms(new Date(d.time)))} · ${fmt.ago(d.time)}` : '—']);
       facts.push([t('console.fact.accuracy'), d.acc === null ? '—' : iso(`${d.acc} m`)]);
@@ -253,6 +280,7 @@ export class HaSource {
       facts.push([t('console.fact.route'), fmt.route(d.route)]);
       return { sub: t('console.kind.tag'), hint: t('console.hint_tag'), facts, readings: [] };
     }
+    if (d.kind !== 'gateway') facts.push([t('console.fact.id'), `<span class="ltr">${esc(d.id)}</span>`]);
     facts.push([t('console.fact.kind'), esc(fmt.kindName(d.kind))]);
     facts.push([t('console.fact.position'), fmt.latlon(d)]);
     if (d.kind !== 'gateway') {
@@ -268,7 +296,7 @@ export class HaSource {
       if (d.seqNum !== null && d.seqNum !== undefined) facts.push([t('console.fact.seq'), String(d.seqNum)]);
       if (d.channelsTotal) facts.push([t('console.fact.channels'), iso(`${d.channelsSeen || 0}/${d.channelsTotal}`)]);
       if (d.an) facts.push([t('console.fact.via'), esc(d.an)]);
-      if (d.tagsHeard.length) facts.push([t('console.fact.tags'), `<span class="ltr">${d.tagsHeard.map(esc).join(', ')}</span>`]);
+      if (d.tagsHeard.length) facts.push([t('console.fact.tags'), `<span dir="auto">${d.tagsHeardNames.map(esc).join(', ')}</span>`]);
     }
     const linkTiles = [];
     if (d.rssiEid && d.rssi !== null) linkTiles.push({ eid: d.rssiEid, label: 'RSSI', value: d.rssi, unit: 'dBm', dp: 0, state: 'ok', hist: this._hist[d.rssiEid] ? this._hist[d.rssiEid].slice() : null });
@@ -287,7 +315,8 @@ export class HaSource {
     const waiting = t('console.kpi.waiting');
     // reporting rate at HQ: LOCATION cycles received / expected (kpi-topic.md); not a radio PDR (#29)
     const pdr = k('reporting_rate_pct'), p50 = k('latency_p50_s'), p95 = k('latency_p95_s'), sf = k('store_forward_count');
-    const recent = m.tags.filter(g => (g.time || g.updated) && m.now - (g.time || g.updated) < TAG_RECENT_MS).length;
+    const shown = m.tags.filter(g => !g.ignored);   // ignored ids (e.g. foreign BLE devices) are not counted
+    const recent = shown.filter(g => (g.time || g.updated) && m.now - (g.time || g.updated) < TAG_RECENT_MS).length;
     const last = this._lastUpdate;
     return [
       { id: 'nodes', label: t('console.kpi.nodes'), value: known.length ? `${up}/${known.length}` : '–',
@@ -298,7 +327,7 @@ export class HaSource {
         state: pdr === null ? '' : pdr >= 99 ? 'ok' : pdr >= 97 ? 'warn' : 'crit' },
       { id: 'latency', label: t('console.kpi.latency'), value: p50 === null ? '–' : dur(p50), sub: p50 === null ? waiting : t('console.kpi.latency_sub', { p95: p95 === null ? '–' : dur(p95) }) },
       { id: 'sf', label: t('console.kpi.sf'), value: sf === null ? '–' : String(sf), sub: sf === null ? waiting : t('console.kpi.sf_sub'), state: sf > 0 ? 'warn' : '' },
-      { id: 'tags', label: t('console.kpi.tags'), value: String(m.tags.length), sub: t('console.kpi.tags_sub', { recent }) },
+      { id: 'tags', label: t('console.kpi.tags'), value: String(shown.length), sub: t('console.kpi.tags_sub', { recent }) },
       { id: 'hq', label: t('console.kpi.hq'), value: last ? t('console.ago', { t: dur((m.now - last) / 1000) }) : '–', sub: t('console.kpi.hq_sub', { n: this._updates }) },
     ];
   }
@@ -320,7 +349,7 @@ export class HaSource {
   uplinks() { return this.gw ? [{ id: 'gateway', type: 'usb', active: true }] : []; }
   legend() {
     const kinds = new Set(this.devices().map(n => n.kind));
-    const lg = ['node', 'mobile', 'gateway', 'tag', 'link433', 'usb'];
+    const lg = ['node', 'mobile', 'gateway', 'tag', 'tag_stale', 'tagline', 'link433', 'usb'];
     if (kinds.has('an')) lg.push('an', 'lte');   // ready for the full network (FR-060)
     if (kinds.has('r')) lg.push('relay');
     return [...lg, 'chip:warn:stale', 'chip:crit:offline'];
