@@ -1,0 +1,22 @@
+﻿Solaris field test 2026-11-29 - HQ session
+Session start (clean_for_field --apply):
+  UTC   : 2026-11-29T16:01:23Z
+  Local : 2026-11-29 18:01:23 (West Bank Standard Time, UTC+02:00)
+Gateway publish.py started on COM11 (USB 303A:1001) ~16:02:15Z (first board line 16:02:19Z); MQTT recorder first message 16:02:48Z (604 messages, last 16:44:34Z)
+Export with: --since 2026-11-29T16:01:23Z
+
+Session end:
+  MQTT recorder stopped : 2026-11-29 18:44:37 local / 2026-11-29T16:44:37Z
+  Gateway publish.py stopped (Ctrl+C) : 2026-11-29 18:44:57 local / 2026-11-29T16:44:57Z
+  T_END (export --until): 2026-11-29T16:44:57Z
+  Duration: 43 min 34 s (T_START 16:01:23Z -> T_END 16:44:57Z)
+
+Gateway position (= HA home location): 32.1035840, 35.2091529
+Gateway port: COM11 (USB VID:PID 303A:1001)
+antenna height: ___
+
+Gateway totals (from its per-message log; the final summary line was cut off by Ctrl+C):
+  frames from board = 364 (SENSOR_DATA 137, LOCATION 82, TAG_REPORT 68, BATTERY_STATUS 41,
+  NETWORK_STATUS 30, ERROR 3, DEVICE_STATUS 3), published = 281, errors = 0,
+  USB log lines not valid JSON (cut-off serial lines) = 4
+USB log span: first 2026-11-29T16:02:19Z, last 2026-11-29T16:44:39Z (369 lines)

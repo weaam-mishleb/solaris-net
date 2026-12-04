@@ -1,0 +1,217 @@
+{
+  "window": {
+    "since": "2026-11-30T14:40:35Z",
+    "until": "2026-11-30T16:02:52Z"
+  },
+  "files": {
+    "positions.csv": 243,
+    "tag_sightings.csv": 297,
+    "sensor_readings.csv": 1100,
+    "battery.csv": 71,
+    "heartbeat.csv": 0,
+    "rejected.csv": 0,
+    "audit.csv": 343
+  },
+  "rejected_count": 0,
+  "unique_tags": [
+    "00000000",
+    "00000001",
+    "00000002",
+    "00000003",
+    "00000004",
+    "00000005",
+    "00010002",
+    "01007670",
+    "275165c1",
+    "3047d8fa",
+    "8b8cc623",
+    "cc83d01d",
+    "d181d01d"
+  ],
+  "nodes": {
+    "631fb25d": {
+      "messages_by_type": {
+        "sensors": 23,
+        "battery": 12,
+        "location": 35,
+        "tag_frames": 26,
+        "tag_sightings": 36
+      },
+      "unique_messages": 96,
+      "first_seen": "2026-11-30T14:44:23.682808Z",
+      "last_seen": "2026-11-30T15:55:05.054616Z",
+      "channels": "20/20",
+      "channels_seen": [
+        1,
+        2,
+        3,
+        4,
+        10,
+        11,
+        12,
+        13,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        30,
+        31,
+        32,
+        33
+      ],
+      "channels_not_seen": [],
+      "offline_periods": [
+        {
+          "offline_at": "2026-11-30T14:51:00.423496Z",
+          "online_at": "2026-11-30T14:51:26.776989Z",
+          "duration_s": 26.35
+        },
+        {
+          "offline_at": "2026-11-30T14:53:20.420832Z",
+          "online_at": "2026-11-30T14:55:40.348417Z",
+          "duration_s": 139.93
+        },
+        {
+          "offline_at": "2026-11-30T15:01:20.420355Z",
+          "online_at": "2026-11-30T15:02:13.191771Z",
+          "duration_s": 52.77
+        },
+        {
+          "offline_at": "2026-11-30T15:03:50.421502Z",
+          "online_at": "2026-11-30T15:30:54.229415Z",
+          "duration_s": 1623.81
+        },
+        {
+          "offline_at": "2026-11-30T15:33:00.420680Z",
+          "online_at": "2026-11-30T15:38:28.540362Z",
+          "duration_s": 328.12
+        },
+        {
+          "offline_at": "2026-11-30T15:43:30.421082Z",
+          "online_at": "2026-11-30T15:43:58.776146Z",
+          "duration_s": 28.36
+        },
+        {
+          "offline_at": "2026-11-30T15:56:40.421509Z",
+          "online_at": null,
+          "duration_s": null
+        }
+      ],
+      "seq_gap_info_events": 38,
+      "seq_skipped_total": 150
+    },
+    "c8f12a14": {
+      "messages_by_type": {
+        "sensors": 20,
+        "battery": 35,
+        "location": 133,
+        "tag_frames": 129,
+        "tag_sightings": 213
+      },
+      "unique_messages": 317,
+      "first_seen": "2026-11-30T14:44:27.572623Z",
+      "last_seen": "2026-11-30T16:01:46.730849Z",
+      "channels": "20/20",
+      "channels_seen": [
+        1,
+        2,
+        3,
+        4,
+        10,
+        11,
+        12,
+        13,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        30,
+        31,
+        32,
+        33
+      ],
+      "channels_not_seen": [],
+      "offline_periods": [],
+      "seq_gap_info_events": 163,
+      "seq_skipped_total": 192
+    },
+    "e0c2a74b": {
+      "messages_by_type": {
+        "sensors": 12,
+        "battery": 24,
+        "location": 75,
+        "tag_frames": 38,
+        "tag_sightings": 48
+      },
+      "unique_messages": 149,
+      "first_seen": "2026-11-30T14:44:48.419487Z",
+      "last_seen": "2026-11-30T15:53:49.397279Z",
+      "channels": "20/20",
+      "channels_seen": [
+        1,
+        2,
+        3,
+        4,
+        10,
+        11,
+        12,
+        13,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        30,
+        31,
+        32,
+        33
+      ],
+      "channels_not_seen": [],
+      "offline_periods": [
+        {
+          "offline_at": "2026-11-30T14:55:00.421008Z",
+          "online_at": "2026-11-30T14:55:27.228259Z",
+          "duration_s": 26.81
+        },
+        {
+          "offline_at": "2026-11-30T14:57:00.421384Z",
+          "online_at": "2026-11-30T14:58:26.866372Z",
+          "duration_s": 86.44
+        },
+        {
+          "offline_at": "2026-11-30T15:20:10.493589Z",
+          "online_at": "2026-11-30T15:20:45.713816Z",
+          "duration_s": 35.22
+        },
+        {
+          "offline_at": "2026-11-30T15:28:50.421978Z",
+          "online_at": "2026-11-30T15:33:50.581196Z",
+          "duration_s": 300.16
+        },
+        {
+          "offline_at": "2026-11-30T15:48:00.421277Z",
+          "online_at": "2026-11-30T15:48:27.178734Z",
+          "duration_s": 26.76
+        },
+        {
+          "offline_at": "2026-11-30T15:55:20.420155Z",
+          "online_at": null,
+          "duration_s": null
+        }
+      ],
+      "seq_gap_info_events": 107,
+      "seq_skipped_total": 263
+    }
+  }
+}

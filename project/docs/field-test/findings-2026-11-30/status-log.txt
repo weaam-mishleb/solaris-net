@@ -1,0 +1,340 @@
+HQ 2-minute status lines, full system test 2026-11-30 (local time, UTC+2). Source: usb.jsonl, mqtt.log, publish-out.log.
+Lines before 17:14 were backfilled from the operator's live reports; from 17:14 on they are appended automatically.
+
+16:44:48 frames=2 published=2 broker_saw=11 errors=0 bad_usb=0 ERRORframes=0
+  631fb25d ok last 31s bat 4066mV pos no reboots 0 hops [0]
+  c8f12a14 ok last 21s bat 4030mV pos no reboots 0 hops [0]
+  tags: none
+16:45:37 frames=14 published=11 broker_saw=31 errors=0 bad_usb=0 ERRORframes=0
+  631fb25d ok last 12s bat 93%/4.058V pos no reboots 0 hops [0]
+  c8f12a14 ok last 7s bat 88%/4.022V pos no reboots 0 hops [0]
+  e0c2a74b ok last 17s bat 99%/4.142V pos no reboots 0 hops [0]
+  tags: none
+16:48:01 frames=28 published=22 broker_saw=55 errors=0 bad_usb=0 ERRORframes=0
+  631fb25d ok last 35s bat 93%/4.058V pos no reboots 0 hops [0]
+  c8f12a14 ok last 2s bat 88%/4.022V pos no reboots 0 hops [0]
+  e0c2a74b ok last 11s bat 99%/4.142V pos no reboots 0 hops [0]
+  tags: none
+16:48:29 frames=31 published=23 broker_saw=57 errors=0 bad_usb=0 ERRORframes=0
+  631fb25d ok last 5s bat 93%/4.058V pos no reboots 0 hops [0]
+  c8f12a14 ok last 30s bat 88%/4.022V pos no reboots 0 hops [0]
+  e0c2a74b ok last 9s bat 99%/4.142V pos no reboots 0 hops [0]
+  tags: 00000001 by 631fb25d -51dBm 5s ago; 00000003 by 631fb25d -68dBm 5s ago
+16:50:01 frames=46 published=30 broker_saw=73 errors=0 bad_usb=0 ERRORframes=0
+  631fb25d ok last 5s bat 93%/4.057V pos no reboots 0 hops [0]
+  c8f12a14 ok last 0s bat 88%/4.021V pos yes 16:50:01 reboots 0 hops [0]
+  e0c2a74b ok last 7s bat 99%/4.14V pos no reboots 0 hops [0]
+  tags: 00000001 by 631fb25d -51dBm 97s ago; 00000003 by 631fb25d -66dBm 5s ago; 00000004 by c8f12a14 -48dBm 61s ago; 275165c1 by c8f12a14 -86dBm 61s ago; 3047d8fa by c8f12a14 -81dBm 61s ago; cc83d01d by c8f12a14 -68dBm 61s ago; d181d01d by 631fb25d -83dBm 5s ago
+16:52:02 frames=59 published=39 broker_saw=94 errors=0 bad_usb=0 ERRORframes=2
+  631fb25d ok last 12s bat 92%/4.06V pos no reboots 1 hops [0]
+  c8f12a14 ok last 28s bat 88%/4.021V pos yes 16:50:01 reboots 0 hops [0]
+  e0c2a74b ok last 7s bat 99%/4.14V pos yes 16:51:26 reboots 0 hops [0]
+  tags: 00000001 by 631fb25d -51dBm 218s ago; 00000003 by 631fb25d -59dBm 64s ago; 00000004 by c8f12a14 -48dBm 182s ago; 275165c1 by c8f12a14 -86dBm 182s ago; 3047d8fa by c8f12a14 -81dBm 182s ago; 8b8cc623 by c8f12a14 -91dBm 120s ago; cc83d01d by c8f12a14 -68dBm 182s ago; d181d01d by 631fb25d -87dBm 64s ago
+  WARN REBOOT 631fb25d: epochs [39, 40]
+  ERROR frame 16:51:36 631fb25d {'ref_msg_id': 0, 'code': 33, 'detail': 4}
+  ERROR frame 16:51:50 631fb25d {'ref_msg_id': 0, 'code': 33, 'detail': 2}
+16:54:03 frames=71 published=51 broker_saw=116 errors=0 bad_usb=0 ERRORframes=2
+  631fb25d ok last 24s bat 92%/4.06V pos no reboots 1 hops [0]
+  c8f12a14 ok last 27s bat 87%/4.019V pos yes 16:50:01 reboots 0 hops [0]
+  e0c2a74b ok last 35s bat 99%/4.137V pos yes 16:51:26 reboots 0 hops [0]
+  tags: 00000001 by 631fb25d -51dBm 339s ago; 00000003 by 631fb25d -55dBm 24s ago; 00000004 by c8f12a14 -48dBm 303s ago; 275165c1 by c8f12a14 -86dBm 303s ago; 3047d8fa by c8f12a14 -81dBm 303s ago; 8b8cc623 by c8f12a14 -76dBm 27s ago; cc83d01d by c8f12a14 -88dBm 90s ago; d181d01d by 631fb25d -87dBm 185s ago
+  WARN REBOOT 631fb25d: epochs [39, 40]
+16:56:03 frames=91 published=72 broker_saw=153 errors=0 bad_usb=0 ERRORframes=2
+  631fb25d ok last 21s bat 92%/4.06V pos yes 16:55:42 reboots 1 hops [0]
+  c8f12a14 ok last 25s bat 87%/4.012V pos yes 16:50:01 reboots 0 hops [0]
+  e0c2a74b ok last 33s bat 99%/4.136V pos yes 16:51:26 reboots 0 hops [0]
+  tags: 00000001 by 631fb25d -51dBm 459s ago; 00000003 by 631fb25d -56dBm 84s ago; 00000004 by c8f12a14 -48dBm 423s ago; 275165c1 by c8f12a14 -76dBm 25s ago; 3047d8fa by c8f12a14 -90dBm 89s ago; 8b8cc623 by c8f12a14 -79dBm 59s ago; cc83d01d by c8f12a14 -70dBm 25s ago; d181d01d by e0c2a74b -88dBm 33s ago
+  WARN REBOOT 631fb25d: epochs [39, 40]
+16:58:04 frames=105 published=88 broker_saw=179 errors=0 bad_usb=0 ERRORframes=2
+  631fb25d ok last 23s bat 92%/4.06V pos yes 16:55:42 reboots 1 hops [0]
+  c8f12a14 ok last 26s bat 87%/4.019V pos yes 16:50:01 reboots 0 hops [0]
+  e0c2a74b OFFLINE last 154s bat 99%/4.136V pos yes 16:51:26 reboots 0 hops [0]
+  WARN OFFLINE e0c2a74b (154 s)
+17:00:04 frames=127 published=111 broker_saw=218 errors=0 bad_usb=0 ERRORframes=2
+  631fb25d ok last 21s bat 92%/4.06V pos yes 16:55:42 reboots 1 hops [0]
+  c8f12a14 ok last 24s bat 87%/4.021V pos yes 16:50:01 reboots 0 hops [0]
+  e0c2a74b ok last 7s bat 99%/4.133V pos yes 16:51:26 reboots 0 hops [0]
+  tags: ... 00000005 by e0c2a74b -90dBm 7s ago; d181d01d by e0c2a74b -80dBm 7s ago
+17:02:05 frames=141 published=127 broker_saw=244 errors=0 bad_usb=0 ERRORframes=2
+  631fb25d ok last 20s bat 92%/4.06V pos yes 16:55:42 reboots 1 hops [0]
+  c8f12a14 ok last 24s bat 87%/4.019V pos yes 16:50:01 reboots 0 hops [0]
+  e0c2a74b ok last 4s bat 98%/4.133V pos yes 16:51:26 reboots 0 hops [0]
+  tags: ... 00010002 by 631fb25d -92dBm 113s ago
+17:04:06 frames=154 published=141 broker_saw=271 errors=0 bad_usb=0 ERRORframes=2
+  631fb25d OFFLINE last 114s bat 92%/4.06V pos yes 16:55:42 reboots 1 hops [0]
+  c8f12a14 ok last 24s bat 87%/4.016V pos yes 16:50:01 reboots 0 hops [0]
+  e0c2a74b ok last 35s bat 98%/4.131V pos yes 16:51:26 reboots 0 hops [0]
+  WARN OFFLINE 631fb25d (114 s)
+17:06:07 frames=166 published=152 broker_saw=291 errors=0 bad_usb=0 ERRORframes=2
+  631fb25d OFFLINE last 235s; c8f12a14 ok last 24s bat 86%/4.013V; e0c2a74b ok last 5s bat 98%/4.131V
+17:08:07 frames=178 published=163 broker_saw=311 errors=0 bad_usb=0 ERRORframes=2
+  631fb25d OFFLINE last 355s; c8f12a14 ok last 23s bat 86%/4.011V; e0c2a74b ok last 3s bat 98%/4.131V
+17:09:45 frames=189 published=173 broker_saw=330 errors=0 bad_usb=0 ERRORframes=2
+  631fb25d OFFLINE last 453s; c8f12a14 ok last 0s bat 86%/4.009V; e0c2a74b ok last 11s bat 98%/4.128V
+17:10:09 frames=191 published=175 broker_saw=333 errors=0 bad_usb=1 ERRORframes=2
+  631fb25d OFFLINE last 477s; c8f12a14 ok last 23s bat 86%/4.009V; e0c2a74b ok last 35s bat 98%/4.128V
+17:12:10 frames=206 published=190 broker_saw=360 errors=0 bad_usb=2 ERRORframes=2
+  631fb25d OFFLINE last 598s bat 92%/4.06V pos yes 16:55:42 reboots 1 hops [0]
+  c8f12a14 ok last 23s bat 86%/4.006V pos yes 16:50:01 reboots 0 hops [0]
+  e0c2a74b ok last 6s bat 98%/4.118V pos yes 16:51:26 reboots 0 hops [0]
+  tags: 00000002 by c8f12a14 -80dBm 55s ago; 00000001/00000003/00000004 not heard since stage 4 start
+--- automatic from here ---
+17:14:14 frames=222 published=204 broker_saw=386 errors=0 bad_usb=2 ERRORframes=2
+  631fb25d OFFLINE last 722s bat 92%/4.06V pos yes 16:55:42 reboots 1 hops [0]
+  c8f12a14 ok last 26s bat 86%/4.003V pos yes 16:50:01 reboots 0 hops [0]
+  e0c2a74b ok last 7s bat 98%/4.126V pos yes 16:51:26 reboots 0 hops [0]
+  tags: 00000001 by 631fb25d -51dBm 1550s ago; 00000002 by c8f12a14 -60dBm 26s ago; 00000003 by 631fb25d -56dBm 1175s ago; 00000004 by c8f12a14 -64dBm 1059s ago; 00000005 by e0c2a74b -90dBm 826s ago; 00010002 by 631fb25d -92dBm 842s ago; 275165c1 by c8f12a14 -76dBm 1089s ago; 3047d8fa by c8f12a14 -90dBm 1180s ago; 8b8cc623 by c8f12a14 -95dBm 632s ago; cc83d01d by c8f12a14 -87dBm 58s ago; d181d01d by e0c2a74b -92dBm 826s ago
+  WARN REBOOT 631fb25d: epochs [39, 40]
+  WARN OFFLINE 631fb25d (722 s)
+  ERROR frame 16:51:36 631fb25d {'ref_msg_id': 0, 'code': 33, 'detail': 4}
+  ERROR frame 16:51:50 631fb25d {'ref_msg_id': 0, 'code': 33, 'detail': 2}
+17:16:14 frames=238 published=225 broker_saw=418 errors=0 bad_usb=2 ERRORframes=2
+  631fb25d OFFLINE last 842s bat 92%/4.06V pos yes 16:55:42 reboots 1 hops [0]
+  c8f12a14 ok last 24s bat 85%/4.002V pos yes 16:50:01 reboots 0 hops [0]
+  e0c2a74b ok last 4s bat 98%/4.125V pos yes 16:51:26 reboots 0 hops [0]
+  tags: 00000001 by 631fb25d -51dBm 1670s ago; 00000002 by c8f12a14 -63dBm 24s ago; 00000003 by e0c2a74b -69dBm 4s ago; 00000004 by c8f12a14 -62dBm 24s ago; 00000005 by e0c2a74b -90dBm 946s ago; 00010002 by 631fb25d -92dBm 962s ago; 275165c1 by c8f12a14 -76dBm 1209s ago; 3047d8fa by c8f12a14 -90dBm 1300s ago; 8b8cc623 by c8f12a14 -95dBm 752s ago; cc83d01d by c8f12a14 -91dBm 57s ago; d181d01d by e0c2a74b -92dBm 946s ago
+  WARN REBOOT 631fb25d: epochs [39, 40]
+  WARN OFFLINE 631fb25d (842 s)
+  ERROR frame 16:51:36 631fb25d {'ref_msg_id': 0, 'code': 33, 'detail': 4}
+  ERROR frame 16:51:50 631fb25d {'ref_msg_id': 0, 'code': 33, 'detail': 2}
+17:18:15 frames=255 published=245 broker_saw=448 errors=0 bad_usb=2 ERRORframes=2
+  631fb25d OFFLINE last 963s bat 92%/4.06V pos yes 16:55:42 reboots 1 hops [0]
+  c8f12a14 ok last 24s bat 85%/4.001V pos yes 16:50:01 reboots 0 hops [0]
+  e0c2a74b ok last 4s bat 98%/4.125V pos yes 16:51:26 reboots 0 hops [0]
+  tags: 00000001 by 631fb25d -51dBm 1791s ago; 00000002 by c8f12a14 -64dBm 24s ago; 00000003 by e0c2a74b -53dBm 4s ago; 00000004 by c8f12a14 -62dBm 87s ago; 00000005 by e0c2a74b -90dBm 1067s ago; 00010002 by 631fb25d -92dBm 1083s ago; 275165c1 by c8f12a14 -76dBm 1330s ago; 3047d8fa by c8f12a14 -90dBm 1421s ago; 8b8cc623 by c8f12a14 -95dBm 873s ago; cc83d01d by c8f12a14 -89dBm 24s ago; d181d01d by e0c2a74b -92dBm 1067s ago
+  WARN REBOOT 631fb25d: epochs [39, 40]
+  WARN OFFLINE 631fb25d (963 s)
+  ERROR frame 16:51:36 631fb25d {'ref_msg_id': 0, 'code': 33, 'detail': 4}
+  ERROR frame 16:51:50 631fb25d {'ref_msg_id': 0, 'code': 33, 'detail': 2}
+17:20:15 frames=266 published=260 broker_saw=471 errors=0 bad_usb=2 ERRORframes=2
+  631fb25d OFFLINE last 1083s bat 92%/4.06V pos yes 16:55:42 reboots 1 hops [0]
+  c8f12a14 ok last 22s bat 85%/4.001V pos yes 16:50:01 reboots 0 hops [0]
+  e0c2a74b ok last 66s bat 98%/4.125V pos yes 16:51:26 reboots 0 hops [0]
+  tags: 00000001 by 631fb25d -51dBm 1911s ago; 00000002 by c8f12a14 -63dBm 22s ago; 00000003 by e0c2a74b -47dBm 66s ago; 00000004 by c8f12a14 -62dBm 207s ago; 00000005 by e0c2a74b -90dBm 1187s ago; 00010002 by 631fb25d -92dBm 1203s ago; 275165c1 by c8f12a14 -76dBm 1450s ago; 3047d8fa by c8f12a14 -90dBm 1541s ago; 8b8cc623 by c8f12a14 -95dBm 993s ago; cc83d01d by c8f12a14 -90dBm 22s ago; d181d01d by e0c2a74b -92dBm 1187s ago
+  WARN REBOOT 631fb25d: epochs [39, 40]
+  WARN OFFLINE 631fb25d (1083 s)
+  ERROR frame 16:51:36 631fb25d {'ref_msg_id': 0, 'code': 33, 'detail': 4}
+  ERROR frame 16:51:50 631fb25d {'ref_msg_id': 0, 'code': 33, 'detail': 2}
+17:22:06 frames=279 published=275 broker_saw=496 errors=0 bad_usb=4 ERRORframes=2
+  631fb25d OFFLINE last 1194s bat 92%/4.06V pos yes 16:55:42 reboots 1 hops [0]
+  c8f12a14 ok last 12s bat 85%/3.999V pos yes 16:50:01 reboots 0 hops [0]
+  e0c2a74b ok last 21s bat 98%/4.123V pos yes 16:51:26 reboots 0 hops [0]
+  tags: 00000001 by 631fb25d -51dBm 2022s ago; 00000002 by c8f12a14 -70dBm 12s ago; 00000003 by e0c2a74b -47dBm 177s ago; 00000004 by c8f12a14 -62dBm 318s ago; 00000005 by e0c2a74b -90dBm 1298s ago; 00010002 by 631fb25d -92dBm 1314s ago; 275165c1 by c8f12a14 -76dBm 1561s ago; 3047d8fa by c8f12a14 -90dBm 1652s ago; 8b8cc623 by c8f12a14 -95dBm 1104s ago; cc83d01d by c8f12a14 -88dBm 12s ago; d181d01d by e0c2a74b -92dBm 1298s ago
+  WARN REBOOT 631fb25d: epochs [39, 40]
+  WARN OFFLINE 631fb25d (1194 s)
+  ERROR frame 16:51:36 631fb25d {'ref_msg_id': 0, 'code': 33, 'detail': 4}
+  ERROR frame 16:51:50 631fb25d {'ref_msg_id': 0, 'code': 33, 'detail': 2}
+  points:
+  A@150m (stage 5 start) node e0c2a74b (150 m plan, GPS 138 m) since 17:05:03 17.1 min: LOCATION 21/34 expected (61%), frames 38/97 sent (39%), last 17:21:45 RSSI -108 dBm SNR -12.0 dB | 10 MIN REACHED
+17:24:07 frames=298 published=297 broker_saw=530 errors=0 bad_usb=4 ERRORframes=2
+  631fb25d OFFLINE last 1315s bat 92%/4.06V pos yes 16:55:42 reboots 1 hops [0]
+  c8f12a14 ok last 11s bat 85%/3.99V pos yes 16:50:01 reboots 0 hops [0]
+  e0c2a74b ok last 21s bat 97%/4.121V pos yes 16:51:26 reboots 0 hops [0]
+  tags: 00000001 by 631fb25d -51dBm 2143s ago; 00000002 by c8f12a14 -64dBm 11s ago; 00000003 by e0c2a74b -46dBm 21s ago; 00000004 by c8f12a14 -62dBm 439s ago; 00000005 by e0c2a74b -90dBm 1419s ago; 00010002 by 631fb25d -92dBm 1435s ago; 275165c1 by c8f12a14 -76dBm 1682s ago; 3047d8fa by c8f12a14 -90dBm 1773s ago; 8b8cc623 by c8f12a14 -95dBm 1225s ago; cc83d01d by c8f12a14 -90dBm 11s ago; d181d01d by e0c2a74b -92dBm 1419s ago
+  WARN REBOOT 631fb25d: epochs [39, 40]
+  WARN OFFLINE 631fb25d (1315 s)
+  ERROR frame 16:51:36 631fb25d {'ref_msg_id': 0, 'code': 33, 'detail': 4}
+  ERROR frame 16:51:50 631fb25d {'ref_msg_id': 0, 'code': 33, 'detail': 2}
+  points:
+  A@150m (stage 5 start) node e0c2a74b (150 m plan, GPS 137 m) since 17:05:03 19.1 min: LOCATION 25/38 expected (65%), frames 48/111 sent (43%), last 17:23:46 RSSI -105 dBm SNR -8.5 dB | 10 MIN REACHED
+17:26:08 frames=316 published=317 broker_saw=561 errors=0 bad_usb=4 ERRORframes=2
+  631fb25d OFFLINE last 1436s bat 92%/4.06V pos yes 16:55:42 reboots 1 hops [0]
+  c8f12a14 ok last 10s bat 84%/3.988V pos yes 16:50:01 reboots 0 hops [0]
+  e0c2a74b ok last 22s bat 97%/4.12V pos yes 16:51:26 reboots 0 hops [0]
+  tags: 00000001 by 631fb25d -51dBm 2264s ago; 00000002 by c8f12a14 -66dBm 10s ago; 00000003 by e0c2a74b -46dBm 22s ago; 00000004 by c8f12a14 -62dBm 560s ago; 00000005 by e0c2a74b -90dBm 1540s ago; 00010002 by 631fb25d -92dBm 1556s ago; 275165c1 by c8f12a14 -76dBm 1803s ago; 3047d8fa by c8f12a14 -90dBm 1894s ago; 8b8cc623 by c8f12a14 -95dBm 1346s ago; cc83d01d by c8f12a14 -88dBm 10s ago; d181d01d by e0c2a74b -92dBm 1540s ago
+  WARN REBOOT 631fb25d: epochs [39, 40]
+  WARN OFFLINE 631fb25d (1436 s)
+  ERROR frame 16:51:36 631fb25d {'ref_msg_id': 0, 'code': 33, 'detail': 4}
+  ERROR frame 16:51:50 631fb25d {'ref_msg_id': 0, 'code': 33, 'detail': 2}
+  points:
+  A@150m (stage 5 start) node e0c2a74b (150 m plan, GPS 134 m) since 17:05:03 21.1 min: LOCATION 28/42 expected (66%), frames 56/125 sent (44%), last 17:25:46 RSSI -102 dBm SNR -4.5 dB | 10 MIN REACHED
+17:28:09 frames=331 published=332 broker_saw=586 errors=0 bad_usb=4 ERRORframes=2
+  631fb25d OFFLINE last 1557s bat 92%/4.06V pos yes 16:55:42 reboots 1 hops [0]
+  c8f12a14 ok last 9s bat 84%/3.988V pos yes 16:50:01 reboots 0 hops [0]
+  e0c2a74b ok last 54s bat 97%/4.12V pos yes 16:51:26 reboots 0 hops [0]
+  tags: 00000001 by 631fb25d -51dBm 2385s ago; 00000002 by c8f12a14 -66dBm 131s ago; 00000003 by e0c2a74b -47dBm 54s ago; 00000004 by e0c2a74b -85dBm 54s ago; 00000005 by e0c2a74b -90dBm 1661s ago; 00010002 by 631fb25d -92dBm 1677s ago; 275165c1 by c8f12a14 -76dBm 1924s ago; 3047d8fa by c8f12a14 -90dBm 2015s ago; 8b8cc623 by c8f12a14 -95dBm 1467s ago; cc83d01d by c8f12a14 -88dBm 9s ago; d181d01d by e0c2a74b -92dBm 1661s ago
+  WARN REBOOT 631fb25d: epochs [39, 40]
+  WARN OFFLINE 631fb25d (1557 s)
+  ERROR frame 16:51:36 631fb25d {'ref_msg_id': 0, 'code': 33, 'detail': 4}
+  ERROR frame 16:51:50 631fb25d {'ref_msg_id': 0, 'code': 33, 'detail': 2}
+  points:
+  A@150m (stage 5 start) node e0c2a74b (150 m plan, GPS 134 m) since 17:05:03 23.1 min: LOCATION 31/46 expected (67%), frames 61/134 sent (45%), last 17:27:15 RSSI -105 dBm SNR -7.5 dB | 10 MIN REACHED
+17:30:09 frames=333 published=334 broker_saw=592 errors=0 bad_usb=4 ERRORframes=2
+  631fb25d OFFLINE last 1677s bat 92%/4.06V pos yes 16:55:42 reboots 1 hops [0]
+  c8f12a14 ok last 71s bat 84%/3.988V pos yes 16:50:01 reboots 0 hops [0]
+  e0c2a74b OFFLINE last 174s bat 97%/4.12V pos yes 16:51:26 reboots 0 hops [0]
+  tags: 00000001 by 631fb25d -51dBm 2505s ago; 00000002 by c8f12a14 -66dBm 251s ago; 00000003 by e0c2a74b -47dBm 174s ago; 00000004 by e0c2a74b -85dBm 174s ago; 00000005 by e0c2a74b -90dBm 1781s ago; 00010002 by 631fb25d -92dBm 1797s ago; 275165c1 by c8f12a14 -76dBm 2044s ago; 3047d8fa by c8f12a14 -90dBm 2135s ago; 8b8cc623 by c8f12a14 -95dBm 1587s ago; cc83d01d by c8f12a14 -91dBm 101s ago; d181d01d by e0c2a74b -92dBm 1781s ago
+  WARN REBOOT 631fb25d: epochs [39, 40]
+  WARN OFFLINE 631fb25d (1677 s)
+  WARN OFFLINE e0c2a74b (174 s)
+  ERROR frame 16:51:36 631fb25d {'ref_msg_id': 0, 'code': 33, 'detail': 4}
+  ERROR frame 16:51:50 631fb25d {'ref_msg_id': 0, 'code': 33, 'detail': 2}
+  points:
+  A@150m (stage 5 start) node e0c2a74b (150 m plan, GPS 134 m) since 17:05:03 25.1 min: LOCATION 31/50 expected (62%), frames 61/134 sent (45%), last 17:27:15 RSSI -105 dBm SNR -7.5 dB | 10 MIN REACHED
+17:32:10 frames=342 published=343 broker_saw=609 errors=0 bad_usb=4 ERRORframes=2
+  631fb25d ok last 46s bat 92%/4.06V pos yes 16:55:42 reboots 2 hops [0]
+  c8f12a14 ok last 8s bat 84%/3.981V pos yes 16:50:01 reboots 0 hops [0]
+  e0c2a74b OFFLINE last 295s bat 97%/4.12V pos yes 16:51:26 reboots 0 hops [0]
+  tags: 00000001 by 631fb25d -51dBm 2626s ago; 00000002 by c8f12a14 -66dBm 372s ago; 00000003 by 631fb25d -66dBm 46s ago; 00000004 by 631fb25d -93dBm 76s ago; 00000005 by e0c2a74b -90dBm 1902s ago; 00010002 by 631fb25d -92dBm 1918s ago; 275165c1 by c8f12a14 -76dBm 2165s ago; 3047d8fa by c8f12a14 -90dBm 2256s ago; 8b8cc623 by c8f12a14 -95dBm 1708s ago; cc83d01d by c8f12a14 -89dBm 8s ago; d181d01d by e0c2a74b -92dBm 1902s ago
+  WARN REBOOT 631fb25d: epochs [39, 40, 42]
+  WARN OFFLINE e0c2a74b (295 s)
+  ERROR frame 16:51:36 631fb25d {'ref_msg_id': 0, 'code': 33, 'detail': 4}
+  ERROR frame 16:51:50 631fb25d {'ref_msg_id': 0, 'code': 33, 'detail': 2}
+  points:
+  A@150m (stage 5 start) node e0c2a74b (150 m plan, GPS 134 m) since 17:05:03 27.1 min: LOCATION 31/54 expected (57%), frames 61/134 sent (45%), last 17:27:15 RSSI -105 dBm SNR -7.5 dB | 10 MIN REACHED
+17:34:11 frames=356 published=356 broker_saw=633 errors=0 bad_usb=4 ERRORframes=2
+  631fb25d OFFLINE last 167s bat 92%/4.06V pos yes 16:55:42 reboots 2 hops [0]
+  c8f12a14 ok last 7s bat 84%/3.987V pos yes 16:50:01 reboots 0 hops [0]
+  e0c2a74b ok last 19s bat 97%/4.109V pos yes 16:51:26 reboots 0 hops [0]
+  tags: 00000001 by 631fb25d -51dBm 2747s ago; 00000002 by c8f12a14 -57dBm 40s ago; 00000003 by e0c2a74b -47dBm 19s ago; 00000004 by 631fb25d -93dBm 197s ago; 00000005 by e0c2a74b -90dBm 2023s ago; 00010002 by 631fb25d -92dBm 2039s ago; 275165c1 by c8f12a14 -76dBm 2286s ago; 3047d8fa by c8f12a14 -90dBm 2377s ago; 8b8cc623 by c8f12a14 -95dBm 1829s ago; cc83d01d by c8f12a14 -90dBm 7s ago; d181d01d by e0c2a74b -92dBm 2023s ago
+  WARN REBOOT 631fb25d: epochs [39, 40, 42]
+  WARN OFFLINE 631fb25d (167 s)
+  ERROR frame 16:51:36 631fb25d {'ref_msg_id': 0, 'code': 33, 'detail': 4}
+  ERROR frame 16:51:50 631fb25d {'ref_msg_id': 0, 'code': 33, 'detail': 2}
+  points:
+  A@150m (stage 5 start) node e0c2a74b (150 m plan, GPS 130 m) since 17:05:03 29.1 min: LOCATION 32/58 expected (55%), frames 65/181 sent (35%), last 17:33:52 RSSI -104 dBm SNR -7.8 dB | 10 MIN REACHED
+17:36:12 frames=368 published=368 broker_saw=654 errors=0 bad_usb=4 ERRORframes=2
+  631fb25d OFFLINE last 288s bat 92%/4.06V pos yes 16:55:42 reboots 2 hops [0]
+  c8f12a14 ok last 7s bat 84%/3.987V pos yes 16:50:01 reboots 0 hops [0]
+  e0c2a74b ok last 20s bat 97%/4.109V pos yes 16:51:26 reboots 0 hops [0]
+  tags: 00000001 by e0c2a74b -80dBm 20s ago; 00000002 by c8f12a14 -61dBm 100s ago; 00000003 by e0c2a74b -47dBm 140s ago; 00000004 by 631fb25d -93dBm 318s ago; 00000005 by e0c2a74b -90dBm 2144s ago; 00010002 by 631fb25d -92dBm 2160s ago; 275165c1 by c8f12a14 -76dBm 2407s ago; 3047d8fa by c8f12a14 -90dBm 2498s ago; 8b8cc623 by c8f12a14 -95dBm 1950s ago; cc83d01d by c8f12a14 -89dBm 7s ago; d181d01d by e0c2a74b -92dBm 2144s ago
+  WARN REBOOT 631fb25d: epochs [39, 40, 42]
+  WARN OFFLINE 631fb25d (288 s)
+  ERROR frame 16:51:36 631fb25d {'ref_msg_id': 0, 'code': 33, 'detail': 4}
+  ERROR frame 16:51:50 631fb25d {'ref_msg_id': 0, 'code': 33, 'detail': 2}
+  points:
+  A@150m (stage 5 start) node e0c2a74b (150 m plan, GPS 128 m) since 17:05:03 31.2 min: LOCATION 34/62 expected (54%), frames 69/194 sent (35%), last 17:35:52 RSSI -101 dBm SNR -3.5 dB | 10 MIN REACHED
+17:38:14 frames=383 published=383 broker_saw=679 errors=0 bad_usb=4 ERRORframes=2
+  631fb25d OFFLINE last 410s bat 92%/4.06V pos yes 16:55:42 reboots 2 hops [0]
+  c8f12a14 ok last 10s bat 83%/3.994V pos yes 16:50:01 reboots 0 hops [0]
+  e0c2a74b ok last 20s bat 97%/4.116V pos yes 16:51:26 reboots 0 hops [0]
+  tags: 00000001 by e0c2a74b -86dBm 20s ago; 00000002 by c8f12a14 -72dBm 10s ago; 00000003 by e0c2a74b -47dBm 262s ago; 00000004 by 631fb25d -93dBm 440s ago; 00000005 by e0c2a74b -90dBm 2266s ago; 00010002 by 631fb25d -92dBm 2282s ago; 275165c1 by c8f12a14 -76dBm 2529s ago; 3047d8fa by c8f12a14 -90dBm 2620s ago; 8b8cc623 by c8f12a14 -90dBm 10s ago; cc83d01d by c8f12a14 -88dBm 10s ago; d181d01d by e0c2a74b -92dBm 2266s ago
+  WARN REBOOT 631fb25d: epochs [39, 40, 42]
+  WARN OFFLINE 631fb25d (410 s)
+  ERROR frame 16:51:36 631fb25d {'ref_msg_id': 0, 'code': 33, 'detail': 4}
+  ERROR frame 16:51:50 631fb25d {'ref_msg_id': 0, 'code': 33, 'detail': 2}
+  points:
+  A@150m (stage 5 start) node e0c2a74b (150 m plan, GPS 127 m) since 17:05:03 33.2 min: LOCATION 38/66 expected (57%), frames 78/207 sent (37%), last 17:37:54 RSSI -103 dBm SNR -5.8 dB | 10 MIN REACHED
+17:40:15 frames=407 published=411 broker_saw=724 errors=0 bad_usb=4 ERRORframes=2
+  631fb25d ok last 14s bat 89%/4.04V pos yes 16:55:42 reboots 2 hops [0]
+  c8f12a14 ok last 10s bat 83%/3.993V pos yes 16:50:01 reboots 0 hops [0]
+  e0c2a74b ok last 20s bat 97%/4.115V pos yes 16:51:26 reboots 0 hops [0]
+  tags: 00000000 by 631fb25d -84dBm 14s ago; 00000001 by 631fb25d -58dBm 14s ago; 00000002 by c8f12a14 -72dBm 131s ago; 00000003 by e0c2a74b -47dBm 383s ago; 00000004 by 631fb25d -93dBm 561s ago; 00000005 by e0c2a74b -90dBm 2387s ago; 00010002 by 631fb25d -92dBm 2403s ago; 01007670 by 631fb25d -94dBm 107s ago; 275165c1 by c8f12a14 -76dBm 2650s ago; 3047d8fa by c8f12a14 -90dBm 2741s ago; 8b8cc623 by c8f12a14 -92dBm 10s ago; cc83d01d by c8f12a14 -87dBm 10s ago; d181d01d by e0c2a74b -92dBm 2387s ago
+  WARN REBOOT 631fb25d: epochs [39, 40, 42]
+  ERROR frame 16:51:36 631fb25d {'ref_msg_id': 0, 'code': 33, 'detail': 4}
+  ERROR frame 16:51:50 631fb25d {'ref_msg_id': 0, 'code': 33, 'detail': 2}
+  points:
+  A@150m (stage 5 start) node e0c2a74b (150 m plan, GPS 127 m) since 17:05:03 35.2 min: LOCATION 42/70 expected (60%), frames 86/219 sent (39%), last 17:39:55 RSSI -104 dBm SNR -6.5 dB | 10 MIN REACHED
+17:42:16 frames=426 published=434 broker_saw=762 errors=0 bad_usb=4 ERRORframes=2
+  631fb25d ok last 16s bat 88%/4.04V pos yes 16:55:42 reboots 2 hops [0]
+  c8f12a14 ok last 10s bat 83%/3.993V pos yes 16:50:01 reboots 0 hops [0]
+  e0c2a74b ok last 21s bat 97%/4.114V pos yes 16:51:26 reboots 0 hops [0]
+  tags: 00000000 by 631fb25d -84dBm 135s ago; 00000001 by 631fb25d -60dBm 16s ago; 00000002 by c8f12a14 -72dBm 252s ago; 00000003 by e0c2a74b -47dBm 504s ago; 00000004 by 631fb25d -93dBm 682s ago; 00000005 by e0c2a74b -90dBm 2508s ago; 00010002 by 631fb25d -86dBm 16s ago; 01007670 by 631fb25d -94dBm 228s ago; 275165c1 by c8f12a14 -76dBm 2771s ago; 3047d8fa by c8f12a14 -90dBm 2862s ago; 8b8cc623 by c8f12a14 -93dBm 10s ago; cc83d01d by c8f12a14 -88dBm 10s ago; d181d01d by 631fb25d -79dBm 16s ago
+  WARN REBOOT 631fb25d: epochs [39, 40, 42]
+  ERROR frame 16:51:36 631fb25d {'ref_msg_id': 0, 'code': 33, 'detail': 4}
+  ERROR frame 16:51:50 631fb25d {'ref_msg_id': 0, 'code': 33, 'detail': 2}
+  points:
+  A@150m (stage 5 start) node e0c2a74b (150 m plan, GPS 129 m) since 17:05:03 37.2 min: LOCATION 46/74 expected (62%), frames 91/229 sent (39%), last 17:41:55 RSSI -97 dBm SNR -3.8 dB | 10 MIN REACHED
+17:44:17 frames=445 published=456 broker_saw=800 errors=0 bad_usb=4 ERRORframes=2
+  631fb25d ok last 16s bat 88%/4.039V pos yes 16:55:42 reboots 2 hops [0]
+  c8f12a14 ok last 10s bat 83%/3.992V pos yes 16:50:01 reboots 0 hops [0]
+  e0c2a74b ok last 21s bat 97%/4.112V pos yes 16:51:26 reboots 0 hops [0]
+  tags: 00000000 by 631fb25d -84dBm 256s ago; 00000001 by 631fb25d -50dBm 16s ago; 00000002 by c8f12a14 -72dBm 373s ago; 00000003 by e0c2a74b -47dBm 625s ago; 00000004 by c8f12a14 -92dBm 10s ago; 00000005 by e0c2a74b -90dBm 2629s ago; 00010002 by 631fb25d -86dBm 137s ago; 01007670 by 631fb25d -94dBm 349s ago; 275165c1 by c8f12a14 -76dBm 2892s ago; 3047d8fa by c8f12a14 -90dBm 2983s ago; 8b8cc623 by c8f12a14 -91dBm 10s ago; cc83d01d by c8f12a14 -88dBm 10s ago; d181d01d by 631fb25d -79dBm 137s ago
+  WARN REBOOT 631fb25d: epochs [39, 40, 42]
+  ERROR frame 16:51:36 631fb25d {'ref_msg_id': 0, 'code': 33, 'detail': 4}
+  ERROR frame 16:51:50 631fb25d {'ref_msg_id': 0, 'code': 33, 'detail': 2}
+  points:
+  A@150m (stage 5 start) node e0c2a74b (150 m plan, GPS 129 m) since 17:05:03 39.2 min: LOCATION 50/78 expected (64%), frames 97/239 sent (40%), last 17:43:56 RSSI -94 dBm SNR -0.5 dB | 10 MIN REACHED
+17:46:17 frames=471 published=486 broker_saw=848 errors=0 bad_usb=4 ERRORframes=2
+  631fb25d ok last 15s bat 88%/4.038V pos yes 16:55:42 reboots 2 hops [0]
+  c8f12a14 ok last 8s bat 83%/3.993V pos yes 16:50:01 reboots 0 hops [0]
+  e0c2a74b ok last 19s bat 97%/4.113V pos yes 16:51:26 reboots 0 hops [0]
+  tags: 00000000 by 631fb25d -84dBm 376s ago; 00000001 by 631fb25d -50dBm 15s ago; 00000002 by c8f12a14 -72dBm 493s ago; 00000003 by e0c2a74b -47dBm 745s ago; 00000004 by c8f12a14 -90dBm 41s ago; 00000005 by e0c2a74b -90dBm 2749s ago; 00010002 by 631fb25d -86dBm 257s ago; 01007670 by 631fb25d -94dBm 469s ago; 275165c1 by c8f12a14 -76dBm 3012s ago; 3047d8fa by 631fb25d -92dBm 108s ago; 8b8cc623 by c8f12a14 -93dBm 8s ago; cc83d01d by c8f12a14 -88dBm 8s ago; d181d01d by 631fb25d -79dBm 257s ago
+  WARN REBOOT 631fb25d: epochs [39, 40, 42]
+  ERROR frame 16:51:36 631fb25d {'ref_msg_id': 0, 'code': 33, 'detail': 4}
+  ERROR frame 16:51:50 631fb25d {'ref_msg_id': 0, 'code': 33, 'detail': 2}
+  points:
+  A@150m (stage 5 start) node e0c2a74b (150 m plan, GPS 129 m) since 17:05:03 41.3 min: LOCATION 54/82 expected (65%), frames 102/249 sent (40%), last 17:45:58 RSSI -99 dBm SNR -5.8 dB | 10 MIN REACHED
+17:48:18 frames=495 published=510 broker_saw=890 errors=0 bad_usb=4 ERRORframes=2
+  631fb25d ok last 16s bat 88%/4.038V pos yes 16:55:42 reboots 2 hops [0]
+  c8f12a14 ok last 8s bat 83%/3.992V pos yes 16:50:01 reboots 0 hops [0]
+  e0c2a74b stale last 82s bat 97%/4.113V pos yes 16:51:26 reboots 0 hops [0]
+  tags: 00000000 by 631fb25d -84dBm 497s ago; 00000001 by 631fb25d -87dBm 48s ago; 00000002 by c8f12a14 -72dBm 614s ago; 00000003 by e0c2a74b -47dBm 866s ago; 00000004 by c8f12a14 -90dBm 162s ago; 00000005 by e0c2a74b -90dBm 2870s ago; 00010002 by 631fb25d -86dBm 378s ago; 01007670 by e0c2a74b -87dBm 82s ago; 275165c1 by c8f12a14 -76dBm 3133s ago; 3047d8fa by 631fb25d -92dBm 229s ago; 8b8cc623 by c8f12a14 -94dBm 41s ago; cc83d01d by c8f12a14 -90dBm 8s ago; d181d01d by 631fb25d -93dBm 108s ago
+  WARN REBOOT 631fb25d: epochs [39, 40, 42]
+  ERROR frame 16:51:36 631fb25d {'ref_msg_id': 0, 'code': 33, 'detail': 4}
+  ERROR frame 16:51:50 631fb25d {'ref_msg_id': 0, 'code': 33, 'detail': 2}
+  points:
+  A@150m (stage 5 start) node e0c2a74b (150 m plan, GPS 125 m) since 17:05:03 43.3 min: LOCATION 55/86 expected (63%), frames 104/254 sent (40%), last 17:46:56 RSSI -97 dBm SNR -4.2 dB | 10 MIN REACHED
+17:50:19 frames=524 published=544 broker_saw=944 errors=0 bad_usb=6 ERRORframes=2
+  631fb25d ok last 15s bat 88%/4.031V pos yes 16:55:42 reboots 2 hops [0]
+  c8f12a14 ok last 8s bat 83%/3.991V pos yes 16:50:01 reboots 0 hops [0]
+  e0c2a74b ok last 20s bat 97%/4.112V pos yes 16:51:26 reboots 0 hops [0]
+  tags: 00000000 by 631fb25d -84dBm 618s ago; 00000001 by c8f12a14 -88dBm 101s ago; 00000002 by c8f12a14 -72dBm 735s ago; 00000003 by 631fb25d -89dBm 15s ago; 00000004 by c8f12a14 -90dBm 283s ago; 00000005 by e0c2a74b -90dBm 2991s ago; 00010002 by 631fb25d -86dBm 499s ago; 01007670 by e0c2a74b -87dBm 203s ago; 275165c1 by c8f12a14 -76dBm 3254s ago; 3047d8fa by 631fb25d -92dBm 350s ago; 8b8cc623 by c8f12a14 -95dBm 8s ago; cc83d01d by c8f12a14 -92dBm 8s ago; d181d01d by e0c2a74b -87dBm 52s ago
+  WARN REBOOT 631fb25d: epochs [39, 40, 42]
+  ERROR frame 16:51:36 631fb25d {'ref_msg_id': 0, 'code': 33, 'detail': 4}
+  ERROR frame 16:51:50 631fb25d {'ref_msg_id': 0, 'code': 33, 'detail': 2}
+  points:
+  A@150m (stage 5 start) node e0c2a74b (150 m plan, GPS 30 m) since 17:05:03 45.3 min: LOCATION 58/90 expected (64%), frames 111/275 sent (40%), last 17:49:59 RSSI -88 dBm SNR 4.8 dB | 10 MIN REACHED
+17:52:14 frames=555 published=580 broker_saw=1000 errors=0 bad_usb=8 ERRORframes=2
+  631fb25d ok last 10s bat 88%/4.036V pos yes 16:55:42 reboots 2 hops [0]
+  c8f12a14 ok last 2s bat 83%/3.991V pos yes 16:50:01 reboots 0 hops [0]
+  e0c2a74b ok last 13s bat 96%/4.104V pos yes 16:51:26 reboots 0 hops [0]
+  tags: 00000000 by 631fb25d -84dBm 733s ago; 00000001 by c8f12a14 -88dBm 216s ago; 00000002 by c8f12a14 -72dBm 850s ago; 00000003 by e0c2a74b -57dBm 13s ago; 00000004 by e0c2a74b -83dBm 13s ago; 00000005 by e0c2a74b -90dBm 3106s ago; 00010002 by 631fb25d -86dBm 614s ago; 01007670 by e0c2a74b -87dBm 318s ago; 275165c1 by c8f12a14 -76dBm 3369s ago; 3047d8fa by 631fb25d -92dBm 465s ago; 8b8cc623 by c8f12a14 -91dBm 2s ago; cc83d01d by c8f12a14 -91dBm 2s ago; d181d01d by e0c2a74b -88dBm 46s ago
+  WARN REBOOT 631fb25d: epochs [39, 40, 42]
+  ERROR frame 16:51:36 631fb25d {'ref_msg_id': 0, 'code': 33, 'detail': 4}
+  ERROR frame 16:51:50 631fb25d {'ref_msg_id': 0, 'code': 33, 'detail': 2}
+  points:
+  A@150m (stage 5 start) node e0c2a74b (150 m plan, GPS 125 m) since 17:05:03 left 17:46:25 41.4 min: LOCATION 55/82 expected (67%), frames 103/251 sent (41%), last 17:46:25 RSSI -94 dBm SNR -1.0 dB
+17:54:15 frames=581 published=609 broker_saw=1048 errors=0 bad_usb=8 ERRORframes=3
+  631fb25d ok last 9s bat 88%/4.037V pos yes 16:55:42 reboots 2 hops [0]
+  c8f12a14 ok last 1s bat 83%/3.991V pos yes 16:50:01 reboots 0 hops [0]
+  e0c2a74b ok last 27s bat 96%/4.111V pos yes 16:51:26 reboots 1 hops [0]
+  tags: 00000000 by 631fb25d -84dBm 854s ago; 00000001 by c8f12a14 -88dBm 337s ago; 00000002 by c8f12a14 -72dBm 971s ago; 00000003 by 631fb25d -71dBm 102s ago; 00000004 by 631fb25d -82dBm 102s ago; 00000005 by e0c2a74b -90dBm 3227s ago; 00010002 by 631fb25d -86dBm 735s ago; 01007670 by e0c2a74b -87dBm 439s ago; 275165c1 by c8f12a14 -76dBm 3490s ago; 3047d8fa by 631fb25d -92dBm 586s ago; 8b8cc623 by c8f12a14 -92dBm 1s ago; cc83d01d by c8f12a14 -91dBm 1s ago; d181d01d by e0c2a74b -88dBm 167s ago
+  WARN REBOOT 631fb25d: epochs [39, 40, 42]
+  WARN REBOOT e0c2a74b: epochs [20, 21]
+  ERROR frame 16:51:36 631fb25d {'ref_msg_id': 0, 'code': 33, 'detail': 4}
+  ERROR frame 16:51:50 631fb25d {'ref_msg_id': 0, 'code': 33, 'detail': 2}
+  ERROR frame 17:53:22 e0c2a74b {'ref_msg_id': 0, 'code': 33, 'detail': 2}
+  points:
+  A@150m (stage 5 start) node e0c2a74b (150 m plan, GPS 125 m) since 17:05:03 left 17:46:25 41.4 min: LOCATION 55/82 expected (67%), frames 103/251 sent (41%), last 17:46:25 RSSI -94 dBm SNR -1.0 dB
+17:56:15 frames=594 published=623 broker_saw=1073 errors=0 bad_usb=8 ERRORframes=3
+  631fb25d ok last 71s bat 88%/4.037V pos yes 16:55:42 reboots 2 hops [0]
+  c8f12a14 ok last 0s bat 83%/3.99V pos yes 16:50:01 reboots 0 hops [0]
+  e0c2a74b OFFLINE last 147s bat 96%/4.111V pos yes 16:51:26 reboots 1 hops [0]
+  tags: 00000000 by 631fb25d -84dBm 974s ago; 00000001 by c8f12a14 -88dBm 457s ago; 00000002 by c8f12a14 -72dBm 1091s ago; 00000003 by 631fb25d -71dBm 101s ago; 00000004 by 631fb25d -82dBm 222s ago; 00000005 by e0c2a74b -90dBm 3347s ago; 00010002 by 631fb25d -86dBm 855s ago; 01007670 by e0c2a74b -87dBm 559s ago; 275165c1 by c8f12a14 -76dBm 3610s ago; 3047d8fa by 631fb25d -92dBm 706s ago; 8b8cc623 by c8f12a14 -92dBm 63s ago; cc83d01d by c8f12a14 -91dBm 33s ago; d181d01d by e0c2a74b -88dBm 287s ago
+  WARN REBOOT 631fb25d: epochs [39, 40, 42]
+  WARN REBOOT e0c2a74b: epochs [20, 21]
+  WARN OFFLINE e0c2a74b (147 s)
+  ERROR frame 16:51:36 631fb25d {'ref_msg_id': 0, 'code': 33, 'detail': 4}
+  ERROR frame 16:51:50 631fb25d {'ref_msg_id': 0, 'code': 33, 'detail': 2}
+  ERROR frame 17:53:22 e0c2a74b {'ref_msg_id': 0, 'code': 33, 'detail': 2}
+  points:
+  A@150m (stage 5 start) node e0c2a74b (150 m plan, GPS 125 m) since 17:05:03 left 17:46:25 41.4 min: LOCATION 55/82 expected (67%), frames 103/251 sent (41%), last 17:46:25 RSSI -94 dBm SNR -1.0 dB
+17:58:16 frames=605 published=638 broker_saw=1097 errors=0 bad_usb=8 ERRORframes=3
+  631fb25d OFFLINE last 192s bat 88%/4.037V pos yes 16:55:42 reboots 2 hops [0]
+  c8f12a14 ok last 1s bat 83%/3.989V pos yes 16:50:01 reboots 0 hops [0]
+  e0c2a74b OFFLINE last 268s bat 96%/4.111V pos yes 16:51:26 reboots 1 hops [0]
+  tags: 00000000 by 631fb25d -84dBm 1095s ago; 00000001 by c8f12a14 -88dBm 578s ago; 00000002 by c8f12a14 -72dBm 1212s ago; 00000003 by 631fb25d -71dBm 222s ago; 00000004 by c8f12a14 -77dBm 32s ago; 00000005 by e0c2a74b -90dBm 3468s ago; 00010002 by 631fb25d -86dBm 976s ago; 01007670 by e0c2a74b -87dBm 680s ago; 275165c1 by c8f12a14 -86dBm 32s ago; 3047d8fa by 631fb25d -92dBm 827s ago; 8b8cc623 by c8f12a14 -93dBm 93s ago; cc83d01d by c8f12a14 -67dBm 63s ago; d181d01d by e0c2a74b -88dBm 408s ago
+  WARN REBOOT 631fb25d: epochs [39, 40, 42]
+  WARN OFFLINE 631fb25d (192 s)
+  WARN REBOOT e0c2a74b: epochs [20, 21]
+  WARN OFFLINE e0c2a74b (268 s)
+  ERROR frame 16:51:36 631fb25d {'ref_msg_id': 0, 'code': 33, 'detail': 4}
+  ERROR frame 16:51:50 631fb25d {'ref_msg_id': 0, 'code': 33, 'detail': 2}
+  ERROR frame 17:53:22 e0c2a74b {'ref_msg_id': 0, 'code': 33, 'detail': 2}
+  points:
+  A@150m (stage 5 start) node e0c2a74b (150 m plan, GPS 125 m) since 17:05:03 left 17:46:25 41.4 min: LOCATION 55/82 expected (67%), frames 103/251 sent (41%), last 17:46:25 RSSI -94 dBm SNR -1.0 dB
+18:00:17 frames=618 published=655 broker_saw=1125 errors=0 bad_usb=8 ERRORframes=3
+  631fb25d OFFLINE last 313s bat 88%/4.037V pos yes 16:55:42 reboots 2 hops [0]
+  c8f12a14 ok last 2s bat 82%/3.981V pos yes 16:50:01 reboots 0 hops [0]
+  e0c2a74b OFFLINE last 389s bat 96%/4.111V pos yes 16:51:26 reboots 1 hops [0]
+  tags: 00000000 by 631fb25d -84dBm 1216s ago; 00000001 by c8f12a14 -88dBm 699s ago; 00000002 by c8f12a14 -72dBm 1333s ago; 00000003 by 631fb25d -71dBm 343s ago; 00000004 by c8f12a14 -90dBm 121s ago; 00000005 by e0c2a74b -90dBm 3589s ago; 00010002 by 631fb25d -86dBm 1097s ago; 01007670 by e0c2a74b -87dBm 801s ago; 275165c1 by c8f12a14 -85dBm 93s ago; 3047d8fa by c8f12a14 -85dBm 32s ago; 8b8cc623 by c8f12a14 -93dBm 214s ago; cc83d01d by c8f12a14 -91dBm 63s ago; d181d01d by e0c2a74b -88dBm 529s ago
+  WARN REBOOT 631fb25d: epochs [39, 40, 42]
+  WARN OFFLINE 631fb25d (313 s)
+  WARN REBOOT e0c2a74b: epochs [20, 21]
+  WARN OFFLINE e0c2a74b (389 s)
+  ERROR frame 16:51:36 631fb25d {'ref_msg_id': 0, 'code': 33, 'detail': 4}
+  ERROR frame 16:51:50 631fb25d {'ref_msg_id': 0, 'code': 33, 'detail': 2}
+  ERROR frame 17:53:22 e0c2a74b {'ref_msg_id': 0, 'code': 33, 'detail': 2}
+  points:
+  A@150m (stage 5 start) node e0c2a74b (150 m plan, GPS 125 m) since 17:05:03 left 17:46:25 41.4 min: LOCATION 55/82 expected (67%), frames 103/251 sent (41%), last 17:46:25 RSSI -94 dBm SNR -1.0 dB
