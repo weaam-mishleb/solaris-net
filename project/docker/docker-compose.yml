@@ -111,6 +111,10 @@ services:
       TEST_DATABASE_URL: postgresql+psycopg://solaris:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in docker/.env}@postgres:5432/solaris_test
       LOCATION_INTERVAL_S: ${LOCATION_INTERVAL_S:-30}
       LOG_LEVEL: ${INGESTOR_LOG_LEVEL:-INFO}
+      # Display names of tags and nodes for `report export` (SCRUM-50); HA is the only writer
+      SOLARIS_NAMES_FILE: /solaris-names/names.json
+    volumes:
+      - ./homeassistant/config/solaris:/solaris-names:ro
     networks: [solaris-net]
     depends_on:
       mosquitto:
