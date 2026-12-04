@@ -103,6 +103,8 @@ def test_every_reading_keeps_its_unit_after_a_rename_and_after_an_ha_restart(tid
     names = conn.call({"type": "call_service", "domain": "script", "service": "solaris_names_call",
                        "service_data": {"op": "get", "payload": {}}, "return_response": True})["response"]
     original = names["names"].get(f"node:{node}", {}).get("name")
+    if not original:   # the store cannot remove a name again: never leave a test name behind
+        pytest.skip(f"node {node} has no name yet to restore afterwards (let it report once first)")
     try:
         rename(conn, node, "Units check 1")
         check_units(tidy, node, units, "Units check 1")
@@ -117,5 +119,4 @@ def test_every_reading_keeps_its_unit_after_a_rename_and_after_an_ha_restart(tid
         rename(conn, node, "Units check 2")
         check_units(tidy, node, units, "Units check 2")
     finally:
-        if original:
-            rename(ha(tidy), node, original)
+        rename(ha(tidy), node, original)
