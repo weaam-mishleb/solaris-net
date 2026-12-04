@@ -48,6 +48,9 @@ services:
     volumes:
       - ./homeassistant/config:/config
       - ../ha/packages:/config/packages:ro
+      # SCRUM-50: the names writer run by shell_command.solaris_names; names.json itself lives in
+      # ./homeassistant/config/solaris/ (git-ignored runtime data, HA's writable /config)
+      - ../ha/scripts:/config/solaris_scripts:ro
       # Generated dashboards (specs/005, ha/dashboards/build.py), registered in configuration.yaml.
       - ../ha/dashboards:/config/solaris_dashboards:ro
       # Field Console (specs/005 US9): ha/www/solaris is served at /local/solaris/; the design
