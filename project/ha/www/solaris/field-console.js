@@ -51,6 +51,8 @@ const BASES = { map: ['osm', 'esri_street'], sat: ['esri_imagery'] };   // in or
 const LIVE_MIN_M = 2000, LIVE_MAX_M = 15000;  // live area radius: devices' extent + 2 km (2–15 km, Overpass fair use)
 const LIVE_COOLDOWN_MS = 60_000;              // ≥ 60 s between background Overpass fetches, one at a time
 const NET_CHECK_MS = 60_000;                  // re-check online/offline every minute
+const TAG_NEAR_M = 5;          // a tag this close to its hearing node is drawn beside it (SCRUM-61)
+const TAG_DX = 34, TAG_DY = 15, TAG_COL = 10;   // ... in columns of 10, px from the node
 const RING_RADII_M = [50, 100, 150, 200, 300, 500, 750, 1000];  // FT-01 §5 distance rings around Gateway
 const reduceMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -192,11 +194,14 @@ button.fault[aria-pressed="true"] { background: var(--crit); border-color: var(-
 .tag-mk .tbody { fill: var(--c915); stroke: var(--panel); stroke-width: 1.5; }
 .tag-mk .tdot { fill: var(--panel); }
 .tag-mk .halo { fill: var(--c915); fill-opacity: .2; stroke: var(--c915); stroke-width: 1.5; }
-.tag-mk .tl { position: absolute; left: 9px; top: -14px; font: 500 10.5px/1 var(--font-ui); color: var(--c915); white-space: nowrap; text-shadow: 0 0 3px var(--panel), 0 0 3px var(--panel), 0 0 3px var(--panel); pointer-events: none; }
+.tag-mk .tl { position: absolute; left: 9px; top: -6px; font: 500 10.5px/1 var(--font-ui); color: var(--c915); white-space: nowrap; text-shadow: 0 0 3px var(--panel), 0 0 3px var(--panel), 0 0 3px var(--panel); pointer-events: none; }
 .tag-mk.stale svg, .tag-mk.stale .tl { opacity: .45; } .tag-mk.stale .tbody { fill: var(--muted); } .tag-mk.stale .tl { color: var(--muted); }
 .tag-mk.ign .tbody { fill: var(--panel); stroke: var(--muted); stroke-dasharray: 2 2; } .tag-mk.ign .tdot { fill: var(--muted); } .tag-mk.ign .tl { color: var(--muted); font-style: italic; }
 .tagline { fill: none; stroke: var(--c915); stroke-width: 1.2; stroke-opacity: .85; stroke-dasharray: 3 4; }
 .tagline.stale, .tagline.ign { stroke: var(--muted); stroke-opacity: .5; }
+.tag-mk .tlink { stroke: var(--c915); stroke-width: 1.2; stroke-opacity: .85; stroke-dasharray: 3 3; }
+.tag-mk.stale .tlink, .tag-mk.ign .tlink { stroke: var(--muted); }
+.sat .tag-mk .tlink { stroke: #FFFFFF; }
 .dev-icon.stale svg, .dev-icon.stale .dl { opacity: .45; } .tagcirc.stale { opacity: .4; }
 .dev-icon.ign .body { stroke-dasharray: 2 2; } .dev-icon.ign .dl { font-style: italic; color: var(--muted); }
 .place-icon { background: none; border: 0; font: 500 11.5px/1 var(--font-head); color: var(--muted); white-space: nowrap; text-transform: uppercase; letter-spacing: .06em; text-shadow: 0 0 3px var(--panel), 0 0 3px var(--panel); }
@@ -1189,20 +1194,33 @@ class SolarisFieldConsole extends HTMLElement {
       else { k.setLatLng(c.at); if (k.getRadius() !== c.r) k.setRadius(c.r); }
     }
     for (const id of Object.keys(this._cov)) if (!seenC.has(id)) { this.gCov.removeLayer(this._cov[id]); delete this._cov[id]; }
-    // tags (SCRUM-61): hexagon + name, accuracy circle, dashed line to the node that heard it last
+    // tags (SCRUM-61): hexagon + name, accuracy circle, dashed line to the node that heard it last.
+    // A tag's position is its hearing node's (contract 3.5): such tags are fanned out around the
+    // node in screen pixels, the dashed link drawn in the tag's own icon (same at every zoom).
+    const offs = {}, fan = {};
+    for (const g of m.tags) {
+      const h = g.heardBy && this._pos(g.heardBy);
+      if (h && g.lat !== null && g.lon !== null && distM(h, [g.lat, g.lon]) < TAG_NEAR_M) (fan[g.heardBy] = fan[g.heardBy] || []).push(g.key);
+    }
+    // a column left of the node (labels end at the tag), then one right of it below the node's label
+    for (const keys of Object.values(fan)) {
+      const left = keys.sort().slice(0, TAG_COL), right = keys.slice(TAG_COL);
+      left.forEach((k, i) => { offs[k] = [-TAG_DX, Math.round((i - (left.length - 1) / 2) * TAG_DY)]; });
+      right.forEach((k, i) => { offs[k] = [TAG_DX, TAG_DY + i * TAG_DY]; });
+    }
     for (const g of m.tags) {
       if (g.lat === null || g.lon === null) continue;
       const key = g.key; seenTags.add(key);
       const sel = this.S.selected === key, stale = !!g.stale, ign = !!g.ignored, label = g.name || g.id;
       const cls = base => base + (sel ? ' sel' : '') + (stale ? ' stale' : '') + (ign ? ' ign' : '');
-      const heard = g.heardBy ? this._pos(g.heardBy) : null;
-      const line = heard ? [heard, [g.lat, g.lon]] : [];
-      const sig = `${sel}|${stale}|${ign}|${label}`;
+      const heard = g.heardBy ? this._pos(g.heardBy) : null, off = offs[key] || null;
+      const line = heard && !off ? [heard, [g.lat, g.lon]] : [];
+      const sig = `${sel}|${stale}|${ign}|${label}|${off}`;
       let ly = this._tagLayers[key];
       if (!ly) {
         const circ = L.circle([g.lat, g.lon], { radius: Math.max(g.acc || 0, 1), className: cls('tagcirc'), interactive: false }).addTo(this.gTags);
         const ln = L.polyline(line, { className: cls('tagline'), interactive: false }).addTo(this.gTags);
-        const dot = L.marker([g.lat, g.lon], { icon: this._tagIcon(label, cls, sel), title: `${label}${label !== g.id ? ` (tag:${g.id})` : ''}`, keyboard: false, riseOnHover: true }).addTo(this.gTags);
+        const dot = L.marker([g.lat, g.lon], { icon: this._tagIcon(label, cls, sel, off), title: `${label}${label !== g.id ? ` (tag:${g.id})` : ''}`, keyboard: false, riseOnHover: true }).addTo(this.gTags);
         dot.on('click', () => this._select(key));
         ly = this._tagLayers[key] = { circ, dot, ln, sig };
       } else {
@@ -1210,7 +1228,7 @@ class SolarisFieldConsole extends HTMLElement {
         ly.ln.setLatLngs(line);   // follows a handover to another node
         if (ly.sig !== sig) {
           ly.sig = sig;
-          ly.dot.setIcon(this._tagIcon(label, cls, sel));
+          ly.dot.setIcon(this._tagIcon(label, cls, sel, off));
           for (const [layer, base] of [[ly.circ, 'tagcirc'], [ly.ln, 'tagline']]) { const el = layer.getElement(); if (el) el.setAttribute('class', cls(base)); }
         }
       }
@@ -1224,8 +1242,12 @@ class SolarisFieldConsole extends HTMLElement {
   }
 
   // inline SVG, no image or font file: works offline (SCRUM-61)
-  _tagIcon(label, cls, sel) {
-    const html = `<svg width="22" height="22" viewBox="-11 -11 22 22">${sel ? '<circle class="halo" r="10"/>' : ''}<path class="tbody" d="${TAG_HEX}"/><circle class="tdot" r="1.8"/></svg><span class="tl" dir="auto">${esc(label)}</span>`;
+  // off: [dx, dy] px from the hearing node, with a dashed link to it (tags at their node's position)
+  _tagIcon(label, cls, sel, off) {
+    const [dx, dy] = off || [0, 0];
+    const link = off ? `<line class="tlink" x1="0" y1="0" x2="${dx}" y2="${dy}"/>` : '';
+    const html = `<svg width="22" height="22" viewBox="-11 -11 22 22">${link}<g transform="translate(${dx} ${dy})">${sel ? '<circle class="halo" r="10"/>' : ''}<path class="tbody" d="${TAG_HEX}"/><circle class="tdot" r="1.8"/></g></svg>`
+      + `<span class="tl" dir="auto" style="transform:translate(${dx < 0 ? `calc(${dx}px - 100% - 18px)` : `${dx}px`}, ${dy}px)">${esc(label)}</span>`;
     return this.L.divIcon({ className: cls('tag-mk'), html, iconSize: [0, 0], iconAnchor: [0, 0] });
   }
 

@@ -316,8 +316,10 @@ def test_ft01_offline_seconds_link_metrics_and_four_sensor_states():
 def test_scrum61_tag_markers_inline_svg_name_line_stale_and_legend():
     view = (WWW / "field-console.js").read_text(encoding="utf-8")
     # a hexagon drawn inline (no image, no icon font): distinct from nodes (circle/triangle) and the Gateway (square)
-    assert "TAG_HEX = 'M0 -6.5" in view and "_tagIcon(label, cls, sel)" in view
-    assert '<span class="tl" dir="auto">${esc(label)}</span>' in view
+    assert "TAG_HEX = 'M0 -6.5" in view and "_tagIcon(label, cls, sel, off)" in view
+    # a tag at its hearing node's position (contract 3.5) is drawn beside the node, linked in its own icon
+    assert "distM(h, [g.lat, g.lon]) < TAG_NEAR_M" in view and '<line class="tlink"' in view
+    assert '<span class="tl" dir="auto" style=' in view and '${esc(label)}</span>' in view
     # thin dashed line to the node that heard the tag last, moved on handover
     assert ".tagline {" in view and "stroke-dasharray: 3 4" in view and "ly.ln.setLatLngs(line);" in view
     assert ".tag-mk.stale" in view and ".tag-mk.ign" in view
@@ -345,4 +347,4 @@ def test_scrum50_rename_ignore_and_reset_through_the_ha_session_only():
     # names in the map labels, the lists, the details and the routes
     assert "const label = n.name || n.label" in view and "(by[x] && by[x].name) || x" in view
     assert "const title = d.name ||" in view and "d.name ? `<td><span dir=\"auto\">" in view
-    assert "field-console.js?v=15" in (PROJECT / "ha" / "packages" / "solaris.yaml").read_text(encoding="utf-8")
+    assert "field-console.js?v=17" in (PROJECT / "ha" / "packages" / "solaris.yaml").read_text(encoding="utf-8")
