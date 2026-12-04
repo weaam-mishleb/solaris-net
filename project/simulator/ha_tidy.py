@@ -158,6 +158,19 @@ def solaris_ids(devices) -> tuple[dict, dict]:
     return nodes, tags
 
 
+def tag_heard_by(tags: dict, entities: list[dict], states: dict) -> dict:
+    """tag id -> node that heard it last, from the tag device's own tracker (entity registry
+    device_id), never from entity ids or friendly names: a renamed tag (SCRUM-50) keeps working."""
+    out = {}
+    for tid, dev in tags.items():
+        for e in entities:
+            if e.get("device_id") == dev.get("id") and e.get("entity_id", "").startswith("device_tracker."):
+                heard = ((states.get(e["entity_id"]) or {}).get("attributes") or {}).get("heard_by")
+                if heard:
+                    out[tid] = heard
+    return out
+
+
 def clear_retained(topics: list[str], host: str, port: int) -> None:
     import paho.mqtt.client as mqtt
 
@@ -197,13 +210,7 @@ def main(argv=None) -> int:
     states = {s["entity_id"]: s for s in ha.call({"type": "get_states"})}
 
     gone_nodes = sorted(i for i in nodes if any(fnmatch.fnmatchcase(i, p) for p in args.nodes))
-    heard = {}
-    for s in states.values():
-        a = s.get("attributes") or {}
-        if s["entity_id"].startswith("device_tracker.") and "heard_by" in a:
-            for tid, d in tags.items():
-                if s["entity_id"].endswith(tid) or (a.get("friendly_name") or "").endswith(tid):
-                    heard[tid] = a.get("heard_by")
+    heard = tag_heard_by(tags, ha.call({"type": "config/entity_registry/list"}), states)
     gone_tags = sorted(t for t in tags if heard.get(t) in gone_nodes or any(fnmatch.fnmatchcase(t, p) for p in args.tags))
     print(f"{act}nodes to remove ({len(gone_nodes)}): {' '.join(gone_nodes) or '-'}")
     print(f"{act}tags to remove ({len(gone_tags)}): {' '.join(gone_tags) or '-'}")

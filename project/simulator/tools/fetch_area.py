@@ -84,12 +84,33 @@ def ha_states(url: str, token: str) -> list[dict]:
         return json.load(r)
 
 
-def device_positions(states: list[dict]) -> list[tuple[str, float, float]]:
-    """(entity_id, lat, lon) of every solaris_ device tracker with a position (0,0 = no fix)."""
+# Node location trackers found by their device's identifier solaris_<id> (tags: solaris_tag:<id>),
+# never by entity id: nodes registered before SCRUM-50 have HA's area prefix in the entity id
+# (device_tracker.solaris_kind_unknown_solaris_<id>_location), newer ones do not.
+NODE_TRACKERS_TEMPLATE = """{%- set ns = namespace(out=[]) -%}
+{%- for e in integration_entities('mqtt') if e.startswith('device_tracker.') -%}
+  {%- for pair in device_attr(device_id(e), 'identifiers') or [] if pair[1] is string
+        and pair[1].startswith('solaris_') and not pair[1].startswith('solaris_tag:') -%}
+    {%- set ns.out = ns.out + [e] -%}
+  {%- endfor -%}
+{%- endfor -%}{{ ns.out | unique | list | to_json }}"""
+
+
+def node_trackers(url: str, token: str) -> set[str]:
+    """Entity ids of the Solaris node location trackers, from HA's device registry."""
+    req = urllib.request.Request(url.rstrip("/") + "/api/template", method="POST",
+                                 data=json.dumps({"template": NODE_TRACKERS_TEMPLATE}).encode(),
+                                 headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        return set(json.loads(r.read().decode("utf-8")))
+
+
+def device_positions(states: list[dict], trackers: set[str]) -> list[tuple[str, float, float]]:
+    """(entity_id, lat, lon) of every node tracker (see node_trackers) with a position (0,0 = no fix)."""
     out = []
     for st in states:
         eid = st.get("entity_id", "")
-        if not eid.startswith("device_tracker.solaris_"):
+        if eid not in trackers:
             continue
         a = st.get("attributes") or {}
         lat, lon = a.get("latitude"), a.get("longitude")
@@ -172,7 +193,8 @@ def main(argv: list[str] | None = None) -> int:
     if a.from_ha:
         if a.lat is not None or a.lon is not None:
             ap.error("--from-ha takes the centre from the devices; drop --lat/--lon")
-        pts = device_positions(ha_states(a.ha, ha_token()))
+        token = ha_token()
+        pts = device_positions(ha_states(a.ha, token), node_trackers(a.ha, token))
         try:
             site = site_from_positions(pts)
         except ValueError as exc:
