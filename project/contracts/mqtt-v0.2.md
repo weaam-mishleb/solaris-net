@@ -94,12 +94,12 @@ Gateway `gw-01` sends poll 42 at 10:00:00.000Z. The nodes' configured delays are
 Topic `solaris/gateway/gw-01/poll`.
 
 ```json
-{"device_id": "e0c2a74b", "type": "poll_response", "timestamp": "2026-12-10T10:00:02.010Z",
+{"device_id": "631fb25d", "type": "poll_response", "timestamp": "2026-12-10T10:00:02.010Z",
  "poll_id": 42, "gw_received_at": "2026-12-10T10:00:02.143Z", "response_delay_ms": 2143,
  "rssi": -98, "snr": 4.25, "node_rssi": -96, "node_snr": 5.5,
  "percentage": 99, "name": "Node A"}
 ```
-Topic `solaris/nodes/e0c2a74b/poll_response`: node A after 2 s, both sides measured.
+Topic `solaris/nodes/631fb25d/poll_response`: node A after 2 s, both sides measured.
 
 ```json
 {"device_id": "c8f12a14", "type": "poll_response", "timestamp": "2026-12-10T10:00:10.020Z",
@@ -109,12 +109,12 @@ Topic `solaris/nodes/e0c2a74b/poll_response`: node A after 2 s, both sides measu
 Topic `solaris/nodes/c8f12a14/poll_response`: node 2 after 10 s, no node-side measurement.
 
 ```json
-{"device_id": "631fb25d", "type": "poll_response", "timestamp": "2026-12-10T10:00:15.210Z",
+{"device_id": "e0c2a74b", "type": "poll_response", "timestamp": "2026-12-10T10:00:15.210Z",
  "timestamp_source": "gateway", "poll_id": 42, "gw_received_at": "2026-12-10T10:00:15.210Z",
  "response_delay_ms": 15210, "rssi": -104, "snr": -3.5, "node_rssi": -101, "node_snr": -2.0,
  "name": "Node 3"}
 ```
-Topic `solaris/nodes/631fb25d/poll_response`: node 3 after 15 s, clock not synced (Gateway
+Topic `solaris/nodes/e0c2a74b/poll_response`: node 3 after 15 s, clock not synced (Gateway
 time, v0.1 §5.5) and no battery reading.
 
 ## 5. Broker users (change to v0.1 §6, PROPOSAL)
