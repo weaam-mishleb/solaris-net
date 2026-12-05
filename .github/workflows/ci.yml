@@ -115,3 +115,7 @@ jobs:
 
       - name: Gateway USB reader, the board's lines to MQTT messages
         run: python gateway/tests/test_serial_source.py
+
+      # Polling demo (SCRUM-65): poll timing, v0.2 DRAFT messages, fake nodes at 2/10/15 s.
+      - name: Gateway polling demo
+        run: python gateway/tests/test_polling.py

@@ -43,6 +43,7 @@ from translate import (  # noqa: E402
     PROJECT, ContractViolation, MqttMessage, ProtocolError, decode, translate,
 )
 from serial_source import serial_lines, sink_to_frame_lines  # noqa: E402  (after translate: path)
+from polling import Poller  # noqa: E402
 
 class SendFailed(Exception):
     """The broker did not take the message (connection down). It is kept and sent later."""
@@ -345,19 +346,41 @@ def main(argv: list[str] | None = None) -> int:
                     help="with --serial: do not give the board the PC's time")
     ap.add_argument("--log", metavar="FILE",
                     help="with --serial: also append every raw line from the board to FILE")
+    ap.add_argument("--poll-interval", type=float, metavar="S",
+                    help="with --serial: polling demo, send the board `poll <id>` every S s "
+                         "(contract v0.2 DRAFT, PR #53: only with --dry-run until approved)")
+    ap.add_argument("--gateway-id", default="gw-01",
+                    help="this Gateway's id in v0.2 poll messages (default gw-01)")
     ap.add_argument("--dry-run", action="store_true", help="print messages, do not connect")
     ap.add_argument("--host", default=os.getenv("SOLARIS_MQTT_HOST", "localhost"))
     ap.add_argument("--port", type=int, default=int(os.getenv("SOLARIS_MQTT_PORT", "1883")))
     ap.add_argument("--user", default=os.getenv("SOLARIS_MQTT_USER"))
     ap.add_argument("--password", default=os.getenv("SOLARIS_MQTT_PASSWORD"))
     args = ap.parse_args(argv)
+    if args.poll_interval is not None:
+        if not args.serial:
+            ap.error("--poll-interval needs --serial (the board sends the polls)")
+        if not args.dry_run:
+            ap.error("--poll-interval: contract v0.2 is a draft (PR #53), so polls and answers "
+                     "may not be published yet. Add --dry-run.")
 
     if args.vectors:
         lines = vector_lines()
     elif args.serial:
         keep = open(args.log, "a", encoding="utf-8") if args.log else None
-        lines = sink_to_frame_lines(serial_lines(args.serial, set_time=not args.no_set_time),
-                                    keep=keep)
+        on_tick = None
+        if args.poll_interval is not None:
+            poller = Poller(args.gateway_id, SystemClock(), interval_s=args.poll_interval)
+
+            def on_tick(link):
+                issued = poller.issue(lambda text: (link.write(text.encode("ascii")),
+                                                    link.flush()))
+                if issued is not None:
+                    print_sender(poller.poll_message(issued))
+            print(f"polling every {args.poll_interval:g} s as {args.gateway_id} "
+                  "(v0.2 draft, dry run)")
+        lines = sink_to_frame_lines(serial_lines(args.serial, set_time=not args.no_set_time,
+                                                 on_tick=on_tick), keep=keep)
         print(f"reading the Gateway board on {args.serial}. Ctrl+C to stop.")
     elif args.sink_log:
         lines = sink_to_frame_lines(Path(args.sink_log).read_text(encoding="utf-8").splitlines())

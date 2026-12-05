@@ -127,6 +127,23 @@ python gateway/tools/fake_nodes.py --publish --gateway-sync-after 12
                        # Gateway clock unsynced for 12 s: frames wait, then go out with their real times
 ```
 
+### Polling demo (SCRUM-65, contract v0.2 DRAFT, PR #53)
+
+The Gateway sends a poll every 20 s and each node answers after its own delay (2, 10, 15 s),
+with RSSI/SNR measured on both sides. `polling.py` holds the timing and the v0.2 messages.
+v0.2 is not approved yet, so nothing is published: only `--dry-run`.
+
+```bash
+python gateway/tools/fake_nodes.py --poll-demo --distance 80   # 3 fake nodes at 80 m, printed
+python gateway/publish.py --serial COM7 --poll-interval 20 --dry-run
+                       # sends the board `poll <id>` every 20 s (needs SCRUM-63 on the board)
+python gateway/tests/test_polling.py
+```
+
+Still to do once the radio frames exist (SCRUM-62): decode POLL_RESPONSE in the publishing
+loop and hand it to `Poller.response_message()`, and send the v0.2 messages through the
+outage buffer instead of printing them.
+
 Publisher end to end, against any running broker: start `gateway/tools/watch.py` in one
 terminal, run `python gateway/publish.py --vectors` in another. The watcher shows the
 heartbeat and battery messages as `[LIVE]`; the publisher's summary counts the rest.

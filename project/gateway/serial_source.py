@@ -78,9 +78,12 @@ def set_board_time(link, now: Callable[[], float] = time.time) -> None:
 
 def serial_lines(port: str, baud: int = BAUD, set_time: bool = True, opener=None,
                  sleep: Callable[[float], None] = time.sleep, log: Callable[[str], None] = print,
-                 retry_s: float = 2.0) -> Iterator[str]:
+                 retry_s: float = 2.0, on_tick: Callable[[object], None] | None = None
+                 ) -> Iterator[str]:
     """Lines from a serial port, until Ctrl+C. Needs pyserial (gateway/requirements.txt).
     set_time: give the board the PC's time each time the port opens (set_board_time).
+    on_tick: called with the open port after every read, at least once a second (the read
+    times out after 1 s), so it can write commands to the board, e.g. the poll (polling.py).
 
     If the board disappears (USB cable pulled, board reset), the generator keeps the caller
     running: it says so, retries every retry_s seconds, and carries on from the same loop, so
@@ -109,6 +112,8 @@ def serial_lines(port: str, baud: int = BAUD, set_time: bool = True, opener=None
                     set_board_time(link)
                 while True:
                     raw = link.readline()     # b"" after the 1 s timeout: just read again
+                    if on_tick is not None:
+                        on_tick(link)
                     if raw:
                         yield raw.decode("utf-8", errors="replace")
         except errors as exc:
