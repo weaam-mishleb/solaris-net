@@ -140,6 +140,15 @@ python gateway/publish.py --serial COM7 --poll-interval 20 --dry-run
 python gateway/tests/test_polling.py
 ```
 
+Results of the RSSI test: the v0.2 messages (MQTT recording or the dry-run print) plus a
+points file (`distance_m,start,end`, local times) give per distance and per node the answered
+polls and the RSSI/SNR on both sides; `--csv` and `--plot` (matplotlib) are optional:
+
+```bash
+python gateway/tools/rssi_report.py mqtt.log --points points.csv --date 2026-12-10 --plot rssi.png
+python gateway/tests/test_rssi_report.py
+```
+
 Still to do once the radio frames exist (SCRUM-62): decode POLL_RESPONSE in the publishing
 loop and hand it to `Poller.response_message()`, and send the v0.2 messages through the
 outage buffer instead of printing them.
