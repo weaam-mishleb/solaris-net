@@ -114,3 +114,19 @@ def test_server_env_copies_are_git_ignored_and_the_example_is_not():
     docker = (DOCKER / ".gitignore").read_text(encoding="utf-8").splitlines()
     assert ".env" in project and ".env.*" in project and ".env" in docker
     assert "!.env.server.example" in docker
+
+
+def test_the_server_env_always_includes_the_override():
+    env = env_example()
+    assert env["COMPOSE_FILE"] == "docker-compose.yml:docker-compose.server.yml"
+    assert env["COMPOSE_PATH_SEPARATOR"] == ":"
+
+
+def test_shell_scripts_are_lf_in_the_repo_and_forced_lf_by_gitattributes():
+    attrs = (PROJECT / ".gitattributes").read_text(encoding="utf-8").splitlines()
+    assert "*.sh text eol=lf" in attrs
+    scripts = sorted(PROJECT.glob("docker/scripts/*.sh")) + [PROJECT / "ingestor" / "entrypoint.sh"]
+    assert len(scripts) >= 2
+    for sh in scripts:
+        data = sh.read_bytes()
+        assert data.startswith(b"#!/bin/sh\n") and b"\r" not in data, sh
