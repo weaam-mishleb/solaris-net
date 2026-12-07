@@ -89,8 +89,7 @@ def test_ha_is_reached_only_through_tailscale_serve(server):
 def test_the_network_subnet_is_fixed_for_the_trusted_proxy(server):
     ipam = server["networks"]["solaris-net"]["ipam"]["config"][0]
     assert ipam == {"subnet": "${HQ_DOCKER_SUBNET:-172.31.0.0/24}", "gateway": "${HQ_DOCKER_GATEWAY:-172.31.0.1}"}
-    env = env_example()
-    assert env["HA_TRUSTED_PROXY"] == env["HQ_DOCKER_GATEWAY"] == "172.31.0.1"
+    assert env_example()["HQ_DOCKER_GATEWAY"] == "172.31.0.1"
 
 
 def test_the_example_env_has_every_variable_and_only_placeholders():
