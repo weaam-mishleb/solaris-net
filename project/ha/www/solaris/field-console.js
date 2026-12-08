@@ -151,6 +151,7 @@ button.fault[aria-pressed="true"] { background: var(--crit); border-color: var(-
 .dist-ring { fill: none; stroke: var(--c915); stroke-opacity: .45; stroke-width: 1; stroke-dasharray: 4 4; }
 .dist-lbl { background: none; border: 0; font: 500 10.5px/1 var(--font-data); color: var(--c915); white-space: nowrap; text-shadow: 0 0 3px var(--panel), 0 0 3px var(--panel); pointer-events: none; }
 .prep-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--panel-2); font-size: 12px; }
+.prep-bar[hidden] { display: none; }   /* display:flex above would otherwise beat the hidden attribute */
 .prep-bar label { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); }
 .prep-bar input { width: 92px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 4px; background: var(--panel); color: var(--ink); font-family: var(--font-data); font-size: 12px; }
 .prep-bar input.rad { width: 58px; }
