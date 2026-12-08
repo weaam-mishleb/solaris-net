@@ -73,7 +73,7 @@ def test_poll_state_has_one_writer_and_follows_node_removal():
 def test_polling_demo_panel_for_everyone_at_poll_demo():
     panel = {p["name"]: p for p in PKG["panel_custom"]}["solaris-poll-demo"]
     assert (panel["url_path"], panel["require_admin"]) == ("poll-demo", False)
-    assert panel["module_url"] == "/local/solaris/poll-demo.js?v=1"     # raise ?v= on every change of the module
+    assert panel["module_url"] == "/local/solaris/poll-demo.js?v=2"     # raise ?v= on every change of the module
 
 
 def test_polling_demo_panel_only_reads_the_poll_sensor():

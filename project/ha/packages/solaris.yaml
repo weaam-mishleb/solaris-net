@@ -1541,5 +1541,5 @@ panel_custom:
     sidebar_title: "Polling demo (v0.2 draft)"
     sidebar_icon: mdi:radar
     url_path: poll-demo
-    module_url: /local/solaris/poll-demo.js?v=1
+    module_url: /local/solaris/poll-demo.js?v=2
     require_admin: false
