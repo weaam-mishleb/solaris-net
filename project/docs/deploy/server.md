@@ -58,7 +58,10 @@ team laptop ──Tailscale──► server 100.x.y.z ─┬─ :1883 Mosquitto 
    `(admin)` In GitHub, open **weaam-mishleb/solaris-net → Settings → Deploy keys → Add deploy key**, paste the `.pub` line, and leave **Allow write access** unticked.
 
    The alternative is a fine-grained personal access token, created by someone with access to the repository: that repository only, **Contents: Read-only**, with an expiry date. The deploy key is simpler: it is read-only, belongs to this repository only, and the admin can revoke it at any time.
-4. Clone and get Python:
+4. Clone and get Python.
+
+   > **Until #55, #57 and #58 are merged into `main`**, clone the branch that has all three, `demo/2026-12-09`: add `-b demo/2026-12-09` to the `git clone` below, and in §9 pull `origin demo/2026-12-09` instead of `origin main`. Once they are on `main`, switch back with `git checkout main && git pull --ff-only origin main`.
+
    ```sh
    git clone git@github.com:weaam-mishleb/solaris-net.git /opt/solaris-net
    apt-get install -y python3-venv
@@ -195,3 +198,42 @@ Never run `docker compose down -v`: `-v` deletes the database volume.
 ```sh
 cd /opt/solaris-net/project && ../.venv/bin/python simulator/tools/clean_for_field.py
 ```
+
+## 11. Demo data without hardware
+
+No board needed: [`gateway/tools/fake_nodes.py`](../../gateway/tools/fake_nodes.py) plays 3 nodes and sends real binary frames through the Gateway's own code (`publish.py`) to the server's broker. With `--tags 3` each node also sends its position and the tags it hears: 3 tags that stay next to a node and 1 that walks from node to node, so 4 tags in all. HA gives them names in first-seen order, "Node 1".."Node 3" and "Tag 1".."Tag 4", and they can be renamed in the Field Console. A heartbeat goes out every 5 s and a battery report every 15 s; it runs until stopped.
+
+Once, for the Gateway code and tmux:
+
+```sh
+apt-get install -y tmux
+/opt/solaris-net/.venv/bin/pip install -r /opt/solaris-net/project/gateway/requirements.txt
+```
+
+Start it in a tmux session, so it keeps running after you log out. It publishes as `publisher`, with the password from `docker/.mqtt-credentials`, which is loaded into the process only and never printed:
+
+```sh
+tmux new-session -d -s solaris-demo -c /opt/solaris-net/project \
+  'set -a; . docker/.mqtt-credentials; set +a; SOLARIS_MQTT_HOST=$(tailscale ip -4) ../.venv/bin/python gateway/tools/fake_nodes.py --publish --tags 3'
+tmux ls                              # "solaris-demo: 1 windows ..."
+tmux attach -t solaris-demo          # watch it; Ctrl+B then D leaves it running
+```
+
+Node ids are `f0000001`..`f0000003`; tag ids are `7e570000`..`7e570002`, plus the walking tag `7e57ff00`. The nodes sit near `--lat 32.0853 --lon 34.7818` by default; add `--lat`/`--lon` to put them somewhere else. If `tmux ls` shows no session, the script exited: run the quoted command in the foreground to see why (usually a wrong password or `SOLARIS_MQTT_HOST`).
+
+Stop it with Ctrl+C, the same as in a terminal:
+
+```sh
+tmux send-keys -t solaris-demo C-c
+tmux kill-session -t solaris-demo 2>/dev/null; tmux ls   # "no server running" = gone
+```
+
+Then clean up as in §10. `clean_for_field.py --apply` refuses to run while `fake_nodes.py` is running, so stop it first:
+
+```sh
+cd /opt/solaris-net/project
+../.venv/bin/python simulator/tools/clean_for_field.py           # dry run: lists what it would remove
+../.venv/bin/python simulator/tools/clean_for_field.py --apply   # clears retained topics, removes the devices from HA
+```
+
+The demo rows stay in the database. To keep them out of an evidence export, use the `--since` time that `--apply` prints. `solaris/names.json` also keeps the demo names (SCRUM-67), so the next run with the same ids gets the same names.
