@@ -2,3 +2,6 @@
 # pytest equals ingestor/requirements.txt.
 PyYAML==6.0.4
 pytest==9.2.0
+# Renders the package's real templates in ha/tests/test_poll_ha.py (HA's own template engine).
+# Without it those tests skip. Keep at the Jinja2 version Home Assistant uses.
+jinja2==3.1.6

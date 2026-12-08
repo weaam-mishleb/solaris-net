@@ -14,6 +14,8 @@
 #                           (contract v0.1 section 3.5; specs/005 User Story 0, field test)
 #   8. Field Console      - two sidebar pages (specs/005 User Story 9): the live Field Console and
 #                           the unchanged design simulator; files in ha/www/solaris (/local/solaris/)
+#   9. Polls (v0.2 DRAFT) - sensor.solaris_poll_state and solaris_poll_ingest: Online/Offline by
+#                           unanswered polls (SCRUM-58); local dev broker only until PR #53 is approved
 #
 # Concurrency rule: only the registry template sensor writes node state, and only in response
 # to the events solaris_node_seen / solaris_alert_state / solaris_node_removed / HA start.
@@ -387,11 +389,94 @@ template:
               {{ ns.out }}
             {%- else -%}{{ tags }}{%- endif -%}
 
+  # Poll state (contract v0.2 DRAFT, PR #53; SCRUM-58/59). State = number of polled nodes.
+  # Single writer, like the node registry: only the events solaris_poll_seen / solaris_poll_answer
+  # (from solaris_poll_ingest) and solaris_node_removed change it.
+  #   gateways: latest poll per Gateway. A poll_id seen again (retained, after an HA restart)
+  #             changes nothing; a poll_id that goes backwards is a Gateway restart.
+  #   nodes:    a node is "polled" once it answers a poll. On each new poll, a node that answered
+  #             none since the previous poll gets missed + 1; an answer sets missed = 0 and
+  #             offline = false. offline = true once missed reaches the event's threshold
+  #             (solaris_offline_missed_reports). After a Gateway restart the counts start again.
+  #   polls:    the last 15 polls with each node's answer (delay, rssi, snr): the demo timeline.
+  - triggers:
+      - trigger: event
+        event_type: solaris_poll_seen
+        id: poll
+      - trigger: event
+        event_type: solaris_poll_answer
+        id: answer
+      - trigger: event
+        event_type: solaris_node_removed
+        id: removed
+    sensor:
+      - name: "Solaris poll state"
+        unique_id: solaris_poll_state
+        icon: mdi:radar
+        unit_of_measurement: "nodes"
+        state: >-
+          {%- set nodes = (this.attributes.get('nodes') or {}) if this is defined else {} -%}
+          {%- set n = nodes | count -%}
+          {%- if trigger.id == 'answer' and trigger.event.data.device_id not in nodes -%}{{ n + 1 }}
+          {%- elif trigger.id == 'removed' and trigger.event.data.device_id in nodes -%}{{ n - 1 }}
+          {%- else -%}{{ n }}{%- endif -%}
+        attributes:
+          gateways: >-
+            {%- set gws = (this.attributes.get('gateways') or {}) if this is defined else {} -%}
+            {%- set d = trigger.event.data -%}
+            {%- if trigger.id == 'poll' and (gws.get(d.gateway_id) or {}).get('poll_id') != d.poll_id -%}
+              {{ dict(gws, **{d.gateway_id: {'poll_id': d.poll_id, 'sent_ts': d.sent_ts, 'interval_s': d.interval_s, 'rx': d.rx}}) }}
+            {%- else -%}{{ gws }}{%- endif -%}
+          nodes: >-
+            {%- set nodes = (this.attributes.get('nodes') or {}) if this is defined else {} -%}
+            {%- set gws = (this.attributes.get('gateways') or {}) if this is defined else {} -%}
+            {%- set d = trigger.event.data -%}
+            {%- set ns = namespace(out={}) -%}
+            {%- if trigger.id == 'poll' -%}
+              {%- set prev = (gws.get(d.gateway_id) or {}).get('poll_id') -%}
+              {%- if prev is none or d.poll_id == prev -%}{{ nodes }}
+              {%- elif d.poll_id < prev -%}
+                {%- for k, v in nodes.items() -%}
+                  {%- set ns.out = dict(ns.out, **{k: dict(v, missed=0, last_poll_id=none)}) -%}
+                {%- endfor -%}{{ ns.out }}
+              {%- else -%}
+                {%- for k, v in nodes.items() -%}
+                  {%- set answered = v.last_poll_id is not none and v.last_poll_id >= prev -%}
+                  {%- set missed = 0 if answered else (v.missed | default(0)) + 1 -%}
+                  {%- set ns.out = dict(ns.out, **{k: dict(v, missed=missed, offline=(v.offline or missed >= (d.threshold | int(3))))}) -%}
+                {%- endfor -%}{{ ns.out }}
+              {%- endif -%}
+            {%- elif trigger.id == 'answer' -%}
+              {%- set old = nodes.get(d.device_id) or {'first_rx': d.rx} -%}
+              {{ dict(nodes, **{d.device_id: dict(old, last_poll_id=d.poll_id, missed=0, offline=false, rx=d.rx, answer=d.answer)}) }}
+            {%- elif trigger.id == 'removed' -%}
+              {%- for k, v in nodes.items() if k != d.device_id -%}
+                {%- set ns.out = dict(ns.out, **{k: v}) -%}
+              {%- endfor -%}{{ ns.out }}
+            {%- else -%}{{ nodes }}{%- endif -%}
+          polls: >-
+            {%- set polls = (this.attributes.get('polls') or []) if this is defined else [] -%}
+            {%- set gws = (this.attributes.get('gateways') or {}) if this is defined else {} -%}
+            {%- set d = trigger.event.data -%}
+            {%- if trigger.id == 'poll' and (gws.get(d.gateway_id) or {}).get('poll_id') != d.poll_id -%}
+              {{ (polls + [{'gateway_id': d.gateway_id, 'poll_id': d.poll_id, 'sent_ts': d.sent_ts, 'interval_s': d.interval_s, 'answers': {}}])[-15:] }}
+            {%- elif trigger.id == 'answer' -%}
+              {#- the newest poll with this poll_id gets the answer -#}
+              {%- set ns = namespace(out=[], done=false) -%}
+              {%- for q in polls | reverse -%}
+                {%- if not ns.done and q.poll_id == d.poll_id -%}
+                  {%- set ns.out = [dict(q, answers=dict(q.answers, **{d.device_id: {'delay_ms': d.answer.response_delay_ms, 'rssi': d.answer.rssi, 'snr': d.answer.snr}}))] + ns.out -%}
+                  {%- set ns.done = true -%}
+                {%- else -%}{%- set ns.out = [q] + ns.out -%}{%- endif -%}
+              {%- endfor -%}{{ ns.out }}
+            {%- else -%}{{ polls }}{%- endif -%}
+
 recorder:
   exclude:
     entities:
       - sensor.solaris_node_registry
       - sensor.solaris_tag_registry
+      - sensor.solaris_poll_state
 
 # ----------------------------------------------------------------------------------------------
 # Automations
@@ -776,9 +861,18 @@ automation:
     variables:
       missed: "{{ states('input_number.solaris_offline_missed_reports') | float(3) }}"
       interval_s: "{{ states('input_number.solaris_report_interval_s') | float(30) }}"
+      # v0.2 DRAFT (SCRUM-58): while a Gateway is polling (a poll within 2 x its interval), a node
+      # that answers polls is Online/Offline by its missed polls (solaris_poll_ingest), not by time.
+      # If polling stops, the time rule below applies to it again.
+      polled: >-
+        {%- set ns = namespace(active=false) -%}
+        {%- for g in (state_attr('sensor.solaris_poll_state', 'gateways') or {}).values() -%}
+          {%- if g.rx and (now() - as_datetime(g.rx)).total_seconds() <= 2 * (g.interval_s | float(20)) -%}{%- set ns.active = true -%}{%- endif -%}
+        {%- endfor -%}
+        {{ (state_attr('sensor.solaris_poll_state', 'nodes') or {}).keys() | list if ns.active else [] }}
       newly_offline: >-
         {%- set ns = namespace(ids=[]) -%}
-        {%- for k, v in (state_attr('sensor.solaris_node_registry', 'nodes') or {}).items() -%}
+        {%- for k, v in (state_attr('sensor.solaris_node_registry', 'nodes') or {}).items() if k not in polled -%}
           {%- if not v.offline and v.last_rx and (now() - as_datetime(v.last_rx)).total_seconds() > missed * interval_s -%}
             {%- set ns.ids = ns.ids + [k] -%}
           {%- endif -%}
@@ -814,6 +908,170 @@ automation:
       - event: solaris_alert_state
         event_data:
           device_ids: "{{ newly_offline }}"
+
+  # Polls and answers (contract v0.2 DRAFT, PR #53; SCRUM-58). Local dev broker only until #53 is
+  # approved (MOSQUITTO_ACL=acl.proposed). Checks each message like validate_v02_message, updates
+  # sensor.solaris_poll_state (its only writer), and turns missed polls into Online/Offline on
+  # solaris/ha/nodes/<id>/online with the same notification as the time-based sweep: a node is
+  # Offline after solaris_offline_missed_reports polls in a row without its answer (3 x 20 s).
+  - id: solaris_poll_ingest
+    alias: "Solaris: polls and answers (v0.2 draft)"
+    mode: queued
+    max: 200
+    triggers:
+      - trigger: mqtt
+        topic: "solaris/gateway/+/poll"
+        id: poll
+      - trigger: mqtt
+        topic: "solaris/nodes/+/poll_response"
+        id: answer
+    variables:
+      topic_id: "{{ trigger.topic.split('/')[2] }}"
+      mtype: "{{ trigger.topic.split('/')[3] }}"
+      p: "{{ trigger.payload_json if trigger.payload_json is defined and trigger.payload_json is mapping else {} }}"
+      # contracts/mqtt-v0.2.md sections 2-3 (the same rules as schemas/mqtt-v0.2.schema.json)
+      valid: >-
+        {%- set ts_re = '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{1,3})?Z$' -%}
+        {%- set pid = p.get('poll_id') -%}
+        {%- set ok = p.get('device_id') == topic_id
+              and topic_id is match('^[a-z0-9][a-z0-9_-]{0,31}$')
+              and p.get('type') == mtype
+              and p.get('timestamp') is string and p.get('timestamp') is match(ts_re)
+              and p.get('timestamp_source', 'node') in ['node', 'gateway']
+              and pid is integer and pid is not boolean and 0 <= pid <= 4294967295 -%}
+        {%- if ok and mtype == 'poll' -%}
+          {%- set iv = p.get('interval_s') -%}
+          {%- set ok = p.get('sent_ts') == p.get('timestamp') and iv is number and iv is not boolean and iv > 0 -%}
+        {%- elif ok -%}
+          {%- set dl = p.get('response_delay_ms') -%}{%- set r = p.get('rssi') -%}{%- set s = p.get('snr') -%}
+          {%- set nr = p.get('node_rssi') -%}{%- set nsn = p.get('node_snr') -%}
+          {%- set pc = p.get('percentage') -%}{%- set nm = p.get('name') -%}
+          {%- set ok = p.get('gw_received_at') is string and p.get('gw_received_at') is match(ts_re)
+                and dl is integer and dl is not boolean and dl >= 0
+                and r is integer and r is not boolean and -200 <= r <= 0
+                and s is number and s is not boolean and -50 <= s <= 50
+                and ('node_rssi' not in p or (nr is integer and nr is not boolean and -200 <= nr <= 0))
+                and ('node_snr' not in p or (nsn is number and nsn is not boolean and -50 <= nsn <= 50))
+                and ('percentage' not in p or (pc is number and pc is not boolean and 0 <= pc <= 100))
+                and ('name' not in p or (nm is string and 1 <= nm | length <= 32)) -%}
+        {%- endif -%}
+        {{ ok }}
+    conditions:
+      - condition: template
+        value_template: "{{ valid }}"
+    actions:
+      # Read state HERE (not in the automation-level variables), as solaris_ingest does.
+      - variables:
+          before: "{{ state_attr('sensor.solaris_poll_state', 'nodes') or {} }}"
+          registry: "{{ state_attr('sensor.solaris_node_registry', 'nodes') or {} }}"
+          rx: "{{ now().isoformat() }}"
+          threshold: "{{ states('input_number.solaris_offline_missed_reports') | int(3) }}"
+      - choose:
+          - conditions:
+              - condition: template
+                value_template: "{{ trigger.id == 'poll' }}"
+            sequence:
+              - event: solaris_poll_seen
+                event_data:
+                  gateway_id: "{{ topic_id }}"
+                  poll_id: "{{ p.poll_id }}"
+                  sent_ts: "{{ p.sent_ts }}"
+                  interval_s: "{{ p.interval_s }}"
+                  rx: "{{ rx }}"
+                  threshold: "{{ threshold }}"
+              - wait_template: >-
+                  {{ ((state_attr('sensor.solaris_poll_state', 'gateways') or {}).get(topic_id) or {}).get('poll_id') == p.poll_id }}
+                timeout: "00:00:05"
+                continue_on_timeout: true
+              - variables:
+                  newly_offline: >-
+                    {%- set ns = namespace(ids=[]) -%}
+                    {%- for k, v in (state_attr('sensor.solaris_poll_state', 'nodes') or {}).items() -%}
+                      {%- if v.offline and not (before.get(k) or {}).get('offline') -%}{%- set ns.ids = ns.ids + [k] -%}{%- endif -%}
+                    {%- endfor -%}{{ ns.ids }}
+              - repeat:
+                  for_each: "{{ newly_offline }}"
+                  sequence:
+                    - action: mqtt.publish
+                      data:
+                        topic: "solaris/ha/nodes/{{ repeat.item }}/online"
+                        payload: "offline"
+                        retain: true
+                        qos: 1
+                    - action: script.solaris_notify
+                      data:
+                        alert_id: "solaris_offline_{{ repeat.item }}"
+                        type: offline
+                        severity: warning
+                        device_id: "{{ repeat.item }}"
+                        key: offline
+                        state: active
+                        values:
+                          device_id: "{{ repeat.item }}"
+                          value: "{{ as_timestamp(before[repeat.item].rx) | timestamp_custom('%Y-%m-%d %H:%M:%S') }}"
+                          timeout: "{{ threshold }} polls × {{ p.interval_s | int }} s"
+              # Nodes that also send v0.1 messages: show Offline in the node registry too.
+              - if:
+                  - condition: template
+                    value_template: "{{ newly_offline | select('in', registry) | list | count > 0 }}"
+                then:
+                  - event: solaris_alert_state
+                    event_data:
+                      device_ids: "{{ newly_offline | select('in', registry) | list }}"
+        default:
+          - variables:
+              was: "{{ before.get(topic_id) }}"
+              reg: "{{ registry.get(topic_id) }}"
+              back_online: "{{ (was is not none and was.offline) or (reg is not none and reg.offline) }}"
+          - event: solaris_poll_answer
+            event_data:
+              device_id: "{{ topic_id }}"
+              poll_id: "{{ p.poll_id }}"
+              rx: "{{ rx }}"
+              answer: >-
+                {%- set ns = namespace(out={}) -%}
+                {%- for k in ['poll_id', 'timestamp', 'timestamp_source', 'gw_received_at', 'response_delay_ms',
+                              'rssi', 'snr', 'node_rssi', 'node_snr', 'percentage', 'name'] if k in p -%}
+                  {%- set ns.out = dict(ns.out, **{k: p[k]}) -%}
+                {%- endfor -%}{{ ns.out }}
+          - wait_template: >-
+              {{ (((state_attr('sensor.solaris_poll_state', 'nodes') or {}).get(topic_id)) or {}).get('rx') == rx }}
+            timeout: "00:00:05"
+            continue_on_timeout: true
+          - if:
+              - condition: template
+                value_template: "{{ (was is none and reg is none) or back_online }}"
+            then:
+              - action: mqtt.publish
+                data:
+                  topic: "solaris/ha/nodes/{{ topic_id }}/online"
+                  payload: "online"
+                  retain: true
+                  qos: 1
+          - if:
+              - condition: template
+                value_template: "{{ back_online }}"
+            then:
+              - action: script.solaris_notify
+                data:
+                  alert_id: "solaris_offline_{{ topic_id }}"
+                  type: offline
+                  severity: warning
+                  device_id: "{{ topic_id }}"
+                  key: offline_cleared
+                  state: cleared
+                  values:
+                    device_id: "{{ topic_id }}"
+                    value: "{{ (was or {}).get('rx') or (reg or {}).get('last_rx') }}"
+          # A node HA also knows from v0.1 messages: an answer is a sign of life there too.
+          - if:
+              - condition: template
+                value_template: "{{ reg is not none }}"
+            then:
+              - event: solaris_node_seen
+                event_data:
+                  device_id: "{{ topic_id }}"
+                  rx: "{{ rx }}"
 
   # Register each new BLE tag as one device_tracker (specs/005 US0, FR-046). The tracker reads
   # solaris/tags/<tag_id>/location itself; this automation only publishes its discovery config once.
