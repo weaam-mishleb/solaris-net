@@ -66,7 +66,7 @@ Fields reused from v0.1 keep their v0.1 name, type, unit and meaning. Only `poll
 | `timestamp` | string | ✔ | v0.1 §2: when the node measured the values it sends. `timestamp_source` (v0.1 §5.5) applies unchanged |
 | `poll_id` | integer | ✔ | The `poll_id` of the poll this answers. See OQ3 |
 | `gw_received_at` | string | ✔ | v0.1 §5.5 meaning (first device off the mesh that received the answer). Required here because `response_delay_ms` is computed from it |
-| `response_delay_ms` | integer ≥ 0 | ✔ | `gw_received_at` − the poll's `sent_ts`, in ms, computed by the Gateway. Includes the node's configured delay, airtime and any mesh hops |
+| `response_delay_ms` | integer ≥ 0 | ✔ | `gw_received_at` − the poll's `sent_ts`, in ms, computed by the Gateway. Because `sent_ts` is when the poll was issued, it includes the time from the PC writing `poll <id>` to the board transmitting (serial + board scheduling), plus the node's configured delay, airtime and any mesh hops |
 | `rssi` | integer, dBm | ✔ | v0.1 §5.5: last-hop RSSI **measured by the Gateway** on this answer. −200 – 0. See OQ1 |
 | `snr` | number, dB | ✔ | v0.1 §5.5: last-hop SNR **measured by the Gateway** on this answer. −50 – 50. See OQ1 |
 | `node_rssi` | integer, dBm | – | RSSI **measured by the node** on the poll it received. −200 – 0. Absent if the node does not report it. See OQ1 |
@@ -84,7 +84,8 @@ present, `node_rssi` / `node_snr`, `percentage`, and `response_delay_ms` from it
 ## 4. Example: one poll, 3 nodes answering at 2 s / 10 s / 15 s
 
 Gateway `gw-01` sends poll 42 at 10:00:00.000Z. The nodes' configured delays are 2 s, 10 s and
-15 s; the extra ~100–200 ms in `response_delay_ms` is airtime and processing.
+15 s; the extra ~100–200 ms in `response_delay_ms` is serial, board scheduling, airtime and
+processing.
 
 ```json
 {"device_id": "gw-01", "type": "poll", "timestamp": "2026-12-10T10:00:00.000Z",
