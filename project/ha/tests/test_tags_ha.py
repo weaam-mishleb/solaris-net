@@ -37,13 +37,14 @@ def test_tag_ingest_validates_contract_fields_including_timestamp_source():
 
 
 def test_tag_tracker_carries_timestamp_source_and_keeps_newest_sighting():
-    start = TEXT.index("- id: solaris_tag_ingest")
-    end = TEXT.index("# Scripts", start)
+    # the config is built in one script (SCRUM-50: also used after a rename)
+    start = TEXT.index("  solaris_publish_tag_discovery:")
+    end = TEXT.index("  solaris_publish_discovery:", start)
     section = TEXT[start:end]
     assert '"timestamp_source": value_json.get("timestamp_source", "node")' in section
     assert 'as_datetime(value_json.timestamp) < as_datetime(this.attributes.get("timestamp"))' in section
-    assert "'unique_id': 'solaris_tag_' ~ tag_id" in section
-    assert "'identifiers': ['solaris_tag:' ~ tag_id]" in section
+    assert "'unique_id': 'solaris_tag_' ~ tid" in section
+    assert "'identifiers': ['solaris_tag:' ~ tid]" in section
 
 
 def test_remove_tag_clears_discovery_and_registry():

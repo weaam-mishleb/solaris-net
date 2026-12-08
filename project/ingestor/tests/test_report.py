@@ -154,3 +154,102 @@ def test_export_writes_all_csvs_and_per_node_summary(memory_repo, tmp_path, caps
     assert n1["unique_messages"] == 5
     assert len(n1["offline_periods"]) == 1 and n1["offline_periods"][0]["duration_s"] == 180.0
     assert summary["rejected_count"] == 1 and summary["unique_tags"] == ["a1b20001"]
+
+
+# --- SCRUM-50: display names in the export -------------------------------------------------------
+
+def _names_file(tmp_path, history, entries):
+    import json
+    p = tmp_path / "names.json"
+    p.write_text(json.dumps({"version": 1, "next": {"tag": 3, "node": 2}, "entries": entries, "history": history}),
+                 encoding="utf-8")
+    return p
+
+
+def _entry(kind, ident, name, source="auto", ignored=False):
+    return {f"{kind}:{ident}": {"id": ident, "kind": kind, "name": name, "owner": None, "number": 1,
+                                "source": source, "ignored": ignored, "since": "2026-11-23T10:00:00.000Z"}}
+
+
+def _csv(path):
+    import csv
+    with path.open(encoding="utf-8", newline="") as fh:
+        return list(csv.DictReader(fh))
+
+
+def test_export_puts_the_name_valid_at_each_row_next_to_the_id(memory_repo, tmp_path, capsys, monkeypatch):
+    from ingestor.storage.base import SensorReading, TagSighting
+    monkeypatch.delenv("SOLARIS_NAMES_FILE", raising=False)
+    for sec in (0, 120, 240):
+        memory_repo.save(IngestResult(record=TelemetryRow("n1", "location", at(sec), at(sec), seq_num=sec, lat=32.1, lon=35.17)))
+        memory_repo.save(IngestResult(tag=TagSighting(tag_id="a1b20001", heard_by="n1", timestamp=at(sec), received_at=at(sec),
+                                                      lat=32.1, lon=35.17, accuracy_m=15.0, rssi=-60, via=["n1"], seq_num=sec,
+                                                      timestamp_source="node")))
+    memory_repo.save(IngestResult(record=TelemetryRow("n1", "sensors", at(10), at(10), seq_num=1),
+                                  readings=[SensorReading("n1", at(10), at(10), 1, "temperature", "°C", 21.0, seq_num=1)]))
+    memory_repo.save(IngestResult(tag=TagSighting(tag_id="ffff0001", heard_by="n1", timestamp=at(30), received_at=at(30),
+                                                  lat=32.1, lon=35.17, accuracy_m=15.0, rssi=-80, via=["n1"], seq_num=9,
+                                                  timestamp_source="node")))
+    names = _names_file(tmp_path, history=[
+        # first named a moment after its first message arrived (the ensure runs on that message)
+        {"ts": "2026-11-23T10:00:00.050Z", "kind": "node", "id": "n1", "name": "Node 1"},
+        {"ts": "2026-11-23T10:01:00.000Z", "kind": "node", "id": "n1", "name": "North post"},
+        {"ts": "2026-11-23T10:00:00.060Z", "kind": "tag", "id": "a1b20001", "name": "Tag 1"},
+        {"ts": "2026-11-23T10:03:00.000Z", "kind": "tag", "id": "a1b20001", "name": "Weaam phone"},
+        {"ts": "2026-11-23T10:00:30.010Z", "kind": "tag", "id": "ffff0001", "name": "Tag 2"},
+    ], entries={**_entry("node", "n1", "North post", "manual"), **_entry("tag", "a1b20001", "Weaam phone", "manual"),
+                **_entry("tag", "ffff0001", "Tag 2", ignored=True)})
+    out = tmp_path / "out"
+    code, txt = run(memory_repo, capsys, "export", "--since", "2026-11-23T09:59Z", "--until", "2026-11-23T10:10Z",
+                    "--out", str(out), "--names", str(names))
+    assert code == 0 and "n1 (North post):" in txt
+    pos = _csv(out / "positions.csv")
+    assert list(pos[0])[:4] == ["received_at", "timestamp", "device_id", "device_name"]
+    assert [r["device_name"] for r in pos] == ["Node 1", "North post", "North post"]
+    tags = [r for r in _csv(out / "tag_sightings.csv") if r["tag_id"] == "a1b20001"]
+    assert list(tags[0])[:6] == ["received_at", "timestamp", "tag_id", "tag_name", "heard_by", "heard_by_name"]
+    assert [(r["tag_name"], r["heard_by_name"]) for r in tags] == [
+        ("Tag 1", "Node 1"), ("Tag 1", "North post"), ("Weaam phone", "North post")]
+    sens = _csv(out / "sensor_readings.csv")
+    assert (sens[0]["device_id"], sens[0]["device_name"], sens[0]["name"]) == ("n1", "Node 1", "temperature")
+    # the ignored id keeps its rows in the export (hidden in the console only)
+    assert [r["tag_name"] for r in _csv(out / "tag_sightings.csv") if r["tag_id"] == "ffff0001"] == ["Tag 2"]
+    import json
+    summary = json.loads((out / "summary.json").read_text(encoding="utf-8"))
+    assert summary["nodes"]["n1"]["name"] == "North post"
+    assert summary["tag_names"] == {"a1b20001": "Weaam phone", "ffff0001": "Tag 2"}
+    assert summary["ignored"] == {"tags": ["ffff0001"], "nodes": []}
+
+
+def test_export_names_after_a_reset_and_without_a_names_file(memory_repo, tmp_path, capsys, monkeypatch):
+    for sec in (0, 300):
+        memory_repo.save(IngestResult(record=TelemetryRow("n1", "heartbeat", at(sec), at(sec), seq_num=sec)))
+    names = _names_file(tmp_path, history=[
+        {"ts": "2026-11-23T10:00:00.010Z", "kind": "node", "id": "n1", "name": "Node 4"},
+        {"ts": "2026-11-23T10:04:00.000Z", "kind": "node", "id": "n1", "name": None},          # reset numbering
+        {"ts": "2026-11-23T10:05:00.020Z", "kind": "node", "id": "n1", "name": "Node 1"},      # renumbered
+    ], entries=_entry("node", "n1", "Node 1"))
+    monkeypatch.setenv("SOLARIS_NAMES_FILE", str(names))      # the default, as in the container
+    code, _ = run(memory_repo, capsys, "export", "--since", "2026-11-23T09:59Z", "--until", "2026-11-23T10:10Z",
+                  "--out", str(tmp_path / "a"))
+    assert code == 0
+    assert [r["device_name"] for r in _csv(tmp_path / "a" / "heartbeat.csv")] == ["Node 4", "Node 1"]
+    # no file: empty name columns, the export itself is unchanged
+    monkeypatch.setenv("SOLARIS_NAMES_FILE", str(tmp_path / "missing.json"))
+    code, _ = run(memory_repo, capsys, "export", "--since", "2026-11-23T09:59Z", "--until", "2026-11-23T10:10Z",
+                  "--out", str(tmp_path / "b"))
+    assert code == 0 and [r["device_name"] for r in _csv(tmp_path / "b" / "heartbeat.csv")] == ["", ""]
+
+
+def test_a_damaged_names_file_is_a_warning_not_a_failed_export(memory_repo, tmp_path, capsys):
+    memory_repo.save(IngestResult(record=TelemetryRow("n1", "heartbeat", at(0), at(0), seq_num=1)))
+    bad = tmp_path / "names.json"
+    bad.write_text("{not json", encoding="utf-8")
+    code = report.main(["export", "--since", "2026-11-23T09:59Z", "--until", "2026-11-23T10:10Z",
+                        "--out", str(tmp_path / "o"), "--names", str(bad)], repo=memory_repo)
+    assert code == 0 and "names file" in capsys.readouterr().err
+
+
+def test_the_tags_and_sensors_commands_keep_their_columns():
+    assert report.TAG_HEADER[:4] == ["received_at", "timestamp", "tag_id", "heard_by"]
+    assert report.SENSOR_HEADER[:4] == ["received_at", "timestamp", "device_id", "sensor_id"]

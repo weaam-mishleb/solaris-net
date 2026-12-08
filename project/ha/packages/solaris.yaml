@@ -14,6 +14,12 @@
 #                           (contract v0.1 section 3.5; specs/005 User Story 0, field test)
 #   8. Field Console      - two sidebar pages (specs/005 User Story 9): the live Field Console and
 #                           the unchanged design simulator; files in ha/www/solaris (/local/solaris/)
+#   9. Names (SCRUM-50)   - display names for tags and nodes in /config/solaris/names.json, written
+#                           only by ha/scripts/solaris_names.py (shell_command); "Tag N" / "Node N"
+#                           by first-seen order, renamed / ignored / reset from the Field Console via
+#                           the scripts solaris_set_name, solaris_set_ignored, solaris_names_reset.
+#                           sensor.solaris_names mirrors the file. Names are HQ-only: device names and
+#                           friendly names change, entity ids never (default_entity_id from the id).
 #
 # Concurrency rule: only the registry template sensor writes node state, and only in response
 # to the events solaris_node_seen / solaris_alert_state / solaris_node_removed / HA start.
@@ -259,6 +265,13 @@ command_line:
       name: solaris_noop   # notify.solaris_noop: reads the message and discards it
       command: "cat > /dev/null"
 
+# Names (SCRUM-50): the one writer of /config/solaris/names.json. Called only by the script
+# solaris_names_call. op is one of get|ensure|set|ignore|reset (checked by the script); arg is base64
+# JSON. A templated shell_command runs without a shell (create_subprocess_exec after shlex.split),
+# and base64 has no spaces or quotes, so an operator's name never reaches a command line as text.
+shell_command:
+  solaris_names: "python3 /config/solaris_scripts/solaris_names.py {{ op }} {{ arg | default('', true) }}"
+
 input_boolean:
   solaris_defaults_seeded:
     name: "Solaris alert defaults seeded"
@@ -315,6 +328,10 @@ template:
               {%- if d.an_id is defined and d.an_id -%}{%- set rec = dict(rec, an_id=d.an_id) -%}{%- endif -%}
               {%- if d.reading_keys is defined -%}
                 {%- set rec = dict(rec, readings=((rec.get('readings') or []) + (d.reading_keys | reject('in', rec.get('readings') or []) | list))) -%}
+              {%- endif -%}
+              {#- SCRUM-50: unit of each reading as the node sent it, so a rename can republish its sensors unchanged -#}
+              {%- if d.reading_units is defined and d.reading_units is mapping and d.reading_units -%}
+                {%- set rec = dict(rec, reading_units=dict(rec.get('reading_units') or {}, **d.reading_units)) -%}
               {%- endif -%}
               {%- if d.rssi is defined and d.rssi is not none -%}{%- set rec = dict(rec, rssi=d.rssi) -%}{%- endif -%}
               {%- if d.snr is defined and d.snr is not none -%}{%- set rec = dict(rec, snr=d.snr) -%}{%- endif -%}
@@ -387,11 +404,31 @@ template:
               {{ ns.out }}
             {%- else -%}{{ tags }}{%- endif -%}
 
+  # Names (SCRUM-50): a mirror of names.json for HA templates and the Field Console. State = number
+  # of entries; attribute names = {"<kind>:<id>": {id, kind, name, owner, ignored, source, number}}.
+  # Only solaris_names_call fires solaris_names_changed, always with the whole map read back from the
+  # file, so the mirror can never drift from the file. rev lets the caller wait for the update.
+  - triggers:
+      - trigger: event
+        event_type: solaris_names_changed
+    sensor:
+      - name: "Solaris names"
+        unique_id: solaris_names
+        icon: mdi:label-multiple
+        unit_of_measurement: "names"
+        state: "{{ trigger.event.data.names | count }}"
+        attributes:
+          names: "{{ trigger.event.data.names }}"
+          rev: "{{ trigger.event.data.rev }}"
+
 recorder:
   exclude:
     entities:
       - sensor.solaris_node_registry
       - sensor.solaris_tag_registry
+      - sensor.solaris_names
+    event_types:
+      - solaris_names_changed
 
 # ----------------------------------------------------------------------------------------------
 # Automations
@@ -594,6 +631,16 @@ automation:
           new_keys: >-
             {%- set ns = namespace(out=[]) -%}
             {%- for r in new_readings -%}{%- set ns.out = ns.out + [r.name ~ '_' ~ r.sensor_id] -%}{%- endfor -%}{{ ns.out }}
+          # SCRUM-50: units not yet in the registry (new readings, and once for nodes registered
+          # before SCRUM-50: the retained sensors message is replayed on every HA start)
+          unit_updates: >-
+            {%- set have = (rec.get('reading_units') if rec else none) or {} -%}
+            {%- set ns = namespace(out={}) -%}
+            {%- if mtype == 'sensors' -%}
+              {%- for r in p.get('readings') if (r.name ~ '_' ~ r.sensor_id) not in have -%}
+                {%- set ns.out = dict(ns.out, **{r.name ~ '_' ~ r.sensor_id: r.unit}) -%}
+              {%- endfor -%}
+            {%- endif -%}{{ ns.out }}
           kind: >-
             {%- if not needs_kind -%}{{ rec.kind }}
             {%- else -%}
@@ -602,6 +649,16 @@ automation:
                 {%- set ns.k = row.key -%}
               {%- endfor -%}{{ ns.k }}
             {%- endif -%}
+          # Names (SCRUM-50): a node without an entry gets "Node N" before its discovery is published
+          has_name: "{{ ('node:' ~ (device_id | string)) in (state_attr('sensor.solaris_names', 'names') or {}) }}"
+      - if:
+          - condition: template
+            value_template: "{{ not has_name }}"
+        then:
+          - action: script.solaris_names_call
+            data:
+              op: ensure
+              payload: "{{ {'kind': 'node', 'id': device_id | string} }}"
       # --- New node (or first message after specs/005): register via the one discovery script ----
       - if:
           - condition: template
@@ -611,6 +668,15 @@ automation:
             data:
               device_id: "{{ device_id }}"
               kind: "{{ kind }}"
+        else:
+          # a known node that had no name yet (first run after SCRUM-50, or after a reset): apply it
+          - if:
+              - condition: template
+                value_template: "{{ not has_name }}"
+            then:
+              - action: script.solaris_republish_node
+                data:
+                  node_id: "{{ device_id }}"
       - if:
           - condition: template
             value_template: "{{ is_new }}"
@@ -703,6 +769,7 @@ automation:
               kind: "{{ kind }}"
               # registered sensor readings (NodeRecord.readings), merged by the registry
               reading_keys: "{{ new_keys }}"
+              reading_units: "{{ unit_updates }}"
               rssi: "{{ link_rssi }}"
               snr: "{{ link_snr }}"
               hops: "{{ link_hops }}"
@@ -714,6 +781,18 @@ automation:
           {{ ((state_attr('sensor.solaris_node_registry', 'nodes') or {}).get(device_id) or {}).get('last_rx') == rx }}
         timeout: "00:00:05"
         continue_on_timeout: true
+
+      # SCRUM-50: units just recorded for readings HA already had (nodes from before SCRUM-50):
+      # republish once, so every config of the device carries the display name and its unit.
+      - if:
+          - condition: template
+            value_template: >-
+              {{ rec is not none and unit_updates | count > 0
+                 and (rec.get('readings') or []) | select('in', unit_updates.keys() | list) | list | count > 0 }}
+        then:
+          - action: script.solaris_republish_node
+            data:
+              node_id: "{{ device_id }}"
 
   # A kind's interval (or the missed-reports count) changed: republish the discovery configs of the
   # affected nodes, so their staleness window (expire_after) follows (specs/005 US2-AS2, research R3).
@@ -857,37 +936,28 @@ automation:
       - variables:
           is_new: "{{ tag_id not in (state_attr('sensor.solaris_tag_registry', 'tags') or {}) }}"
           rx: "{{ now().isoformat() }}"
+          # Names (SCRUM-50): a tag without an entry gets "Tag N" (first-seen order) before discovery
+          has_name: "{{ ('tag:' ~ (tag_id | string)) in (state_attr('sensor.solaris_names', 'names') or {}) }}"
+      - if:
+          - condition: template
+            value_template: "{{ not has_name }}"
+        then:
+          - action: script.solaris_names_call
+            data:
+              op: ensure
+              payload: "{{ {'kind': 'tag', 'id': tag_id | string} }}"
+      # new tag, or a known tag that had no name yet: (re)publish its discovery with the name
+      - if:
+          - condition: template
+            value_template: "{{ is_new or not has_name }}"
+        then:
+          - action: script.solaris_publish_tag_discovery
+            data:
+              tag_id: "{{ tag_id | string }}"
       - if:
           - condition: template
             value_template: "{{ is_new }}"
         then:
-          - variables:
-              config: >-
-                {%- set vt -%}{% raw %}{%- set fresh = {"latitude": value_json.lat, "longitude": value_json.lon,
-                    "gps_accuracy": value_json.accuracy_m, "heard_by": value_json.heard_by,
-                    "rssi": value_json.rssi, "timestamp": value_json.timestamp,
-                    "timestamp_source": value_json.get("timestamp_source", "node"),
-                    "hops": value_json.get("hops"), "path": value_json.via | join(" › ")} -%}
-                {%- if this is defined and this.attributes is mapping and this.attributes.get("timestamp")
-                      and as_datetime(value_json.timestamp) < as_datetime(this.attributes.get("timestamp")) -%}
-                {{ {"latitude": this.attributes.latitude, "longitude": this.attributes.longitude,
-                    "gps_accuracy": this.attributes.gps_accuracy, "heard_by": this.attributes.heard_by,
-                    "rssi": this.attributes.rssi, "timestamp": this.attributes.timestamp,
-                    "timestamp_source": this.attributes.get("timestamp_source", "node"),
-                    "hops": this.attributes.get("hops"), "path": this.attributes.get("path")} | tojson }}
-                {%- else -%}{{ fresh | tojson }}{%- endif -%}{% endraw %}{%- endset -%}
-                {{ {'name': none, 'unique_id': 'solaris_tag_' ~ tag_id,
-                    'json_attributes_topic': 'solaris/tags/' ~ tag_id ~ '/location',
-                    'json_attributes_template': vt, 'source_type': 'gps', 'icon': 'mdi:tag',
-                    'device': {'identifiers': ['solaris_tag:' ~ tag_id], 'name': 'Tag ' ~ tag_id,
-                               'manufacturer': 'Solaris Net', 'model': 'BLE tag (contract v0.1 section 3.5)'},
-                    'origin': {'name': 'Solaris Net HA package'}} }}
-          - action: mqtt.publish
-            data:
-              topic: "homeassistant/device_tracker/solaris_tag_{{ tag_id }}/tag/config"
-              payload: "{{ config | to_json }}"
-              retain: true
-              qos: 1
           - event: solaris_tag_seen
             event_data:
               tag_id: "{{ tag_id }}"
@@ -896,10 +966,68 @@ automation:
             timeout: "00:00:05"
             continue_on_timeout: true
 
+  # Names (SCRUM-50): the file is the source of truth. On start (and on demand) load it into
+  # sensor.solaris_names, so numbers and hand-set names survive restarts of HA.
+  - id: solaris_names_load
+    alias: "Solaris: load names"
+    mode: single
+    triggers:
+      - trigger: homeassistant
+        event: start
+      - trigger: event
+        event_type: solaris_names_reload
+    actions:
+      - action: script.solaris_names_call
+        data:
+          op: get
+
 # ----------------------------------------------------------------------------------------------
 # Scripts
 # ----------------------------------------------------------------------------------------------
 script:
+  # The ONLY place a tag's discovery config is built (specs/005 US0, FR-046; SCRUM-50 names). Called
+  # for a new tag, for a known tag that gets its first name, and after a rename or reset. The device
+  # name is the tag's display name; the entity id stays device_tracker.tag_<tag_id> (default_entity_id).
+  solaris_publish_tag_discovery:
+    alias: "Solaris: publish tag discovery"
+    mode: queued
+    max: 500
+    fields:
+      tag_id: { description: "Tag id (8 hex digits)", required: true }
+    sequence:
+      - variables:
+          tid: "{{ tag_id | string }}"
+          dev_name: >-
+            {{ ((state_attr('sensor.solaris_names', 'names') or {}).get('tag:' ~ tid) or {}).get('name')
+               or ('Tag ' ~ tid) }}
+          config: >-
+            {%- set vt -%}{% raw %}{%- set fresh = {"latitude": value_json.lat, "longitude": value_json.lon,
+                "gps_accuracy": value_json.accuracy_m, "heard_by": value_json.heard_by,
+                "rssi": value_json.rssi, "timestamp": value_json.timestamp,
+                "timestamp_source": value_json.get("timestamp_source", "node"),
+                "hops": value_json.get("hops"), "path": value_json.via | join(" › ")} -%}
+            {%- if this is defined and this.attributes is mapping and this.attributes.get("timestamp")
+                  and as_datetime(value_json.timestamp) < as_datetime(this.attributes.get("timestamp")) -%}
+            {{ {"latitude": this.attributes.latitude, "longitude": this.attributes.longitude,
+                "gps_accuracy": this.attributes.gps_accuracy, "heard_by": this.attributes.heard_by,
+                "rssi": this.attributes.rssi, "timestamp": this.attributes.timestamp,
+                "timestamp_source": this.attributes.get("timestamp_source", "node"),
+                "hops": this.attributes.get("hops"), "path": this.attributes.get("path")} | tojson }}
+            {%- else -%}{{ fresh | tojson }}{%- endif -%}{% endraw %}{%- endset -%}
+            {{ {'name': none, 'unique_id': 'solaris_tag_' ~ tid,
+                'default_entity_id': 'device_tracker.tag_' ~ tid,
+                'json_attributes_topic': 'solaris/tags/' ~ tid ~ '/location',
+                'json_attributes_template': vt, 'source_type': 'gps', 'icon': 'mdi:tag',
+                'device': {'identifiers': ['solaris_tag:' ~ tid], 'name': dev_name,
+                           'manufacturer': 'Solaris Net', 'model': 'BLE tag (contract v0.1 section 3.5)'},
+                'origin': {'name': 'Solaris Net HA package'}} }}
+      - action: mqtt.publish
+        data:
+          topic: "homeassistant/device_tracker/solaris_tag_{{ tid }}/tag/config"
+          payload: "{{ config | to_json }}"
+          retain: true
+          qos: 1
+
   # The ONLY place node discovery configs are built (specs/005 research R4). Called for a new node,
   # once for nodes registered before specs/005, and when a kind's interval changes (US2).
   solaris_publish_discovery:
@@ -931,8 +1059,12 @@ script:
           timeout_s: >-
             {{ ((states('input_number.solaris_offline_missed_reports') | float(3))
                 * (states('input_number.solaris_report_interval_s') | float(30))) | int }}
+          # SCRUM-50: the node's display name (else the old 'Solaris <id>'); entity ids stay id-based
+          dev_name: >-
+            {{ ((state_attr('sensor.solaris_names', 'names') or {}).get('node:' ~ (device_id | string)) or {}).get('name')
+               or ('Solaris ' ~ device_id) }}
           configs: >-
-            {%- set dev = {'identifiers': ['solaris_' ~ device_id], 'name': 'Solaris ' ~ device_id,
+            {%- set dev = {'identifiers': ['solaris_' ~ device_id], 'name': dev_name,
                            'manufacturer': 'Solaris Net', 'model': 'node (contract v0.1)',
                            'suggested_area': row.area} -%}
             {%- set org = {'name': 'Solaris Net HA package'} -%}
@@ -998,7 +1130,12 @@ script:
             - action: mqtt.publish
               data:
                 topic: "homeassistant/{{ repeat.item.split('/')[0] }}/{{ device_id }}/{{ repeat.item.split('/')[1] }}/config"
-                payload: "{{ configs[repeat.item] | to_json }}"
+                # SCRUM-50: entity id from the node id and the entity name (specs/005 ha-entities.md,
+                # e.g. sensor.solaris_<id>_battery), never from the display name. HA uses it only when
+                # it first creates the entity: existing entities keep their ids.
+                payload: >-
+                  {{ dict(configs[repeat.item], default_entity_id=(repeat.item.split('/')[0] ~ '.'
+                     ~ ('solaris ' ~ device_id ~ ' ' ~ configs[repeat.item].name) | slugify)) | to_json }}
                 retain: true
                 qos: 1
 
@@ -1035,6 +1172,10 @@ script:
           timeout_s: >-
             {{ ((states('input_number.solaris_offline_missed_reports') | float(3))
                 * (states('input_number.solaris_report_interval_s') | float(30))) | int }}
+          # SCRUM-50: same device name as solaris_publish_discovery (one device, one name)
+          dev_name: >-
+            {{ ((state_attr('sensor.solaris_names', 'names') or {}).get('node:' ~ (device_id | string)) or {}).get('name')
+               or ('Solaris ' ~ device_id) }}
       - repeat:
           for_each: "{{ readings }}"
           sequence:
@@ -1051,13 +1192,15 @@ script:
                   {%- set at = "{% set r = (value_json.readings or []) | selectattr('sensor_id', 'eq', " ~ r.sensor_id
                        ~ ") | selectattr('name', 'eq', '" ~ r.name ~ "') | list %}"
                        ~ "{{ {'sensor_id': " ~ r.sensor_id ~ ", 'in_last_frame': (r | count > 0), 'last_frame_ts': value_json.timestamp} | tojson }}" -%}
+                  {%- set label = (r.name | replace('_', ' ') | capitalize) ~ ' ' ~ r.sensor_id -%}
                   {%- set c = {
-                       'name': (r.name | replace('_', ' ') | capitalize) ~ ' ' ~ r.sensor_id,
+                       'name': label,
                        'unique_id': 'solaris_' ~ device_id ~ '_' ~ r.name ~ '_' ~ r.sensor_id,
+                       'default_entity_id': 'sensor.' ~ ('solaris ' ~ device_id ~ ' ' ~ label) | slugify,
                        'state_topic': 'solaris/nodes/' ~ device_id ~ '/sensors', 'value_template': vt,
                        'json_attributes_topic': 'solaris/nodes/' ~ device_id ~ '/sensors', 'json_attributes_template': at,
                        'state_class': 'measurement', 'expire_after': timeout_s,
-                       'device': {'identifiers': ['solaris_' ~ device_id], 'name': 'Solaris ' ~ device_id,
+                       'device': {'identifiers': ['solaris_' ~ device_id], 'name': dev_name,
                                   'manufacturer': 'Solaris Net', 'model': 'node (contract v0.1)', 'suggested_area': row.area},
                        'origin': {'name': 'Solaris Net HA package'}} -%}
                   {%- if cls -%}{%- set c = dict(c, device_class=cls.device_class, unit_of_measurement=cls.unit) -%}
@@ -1245,6 +1388,190 @@ script:
         event_data:
           tag_id: "{{ tag_id }}"
 
+  # ---------------------------------------------------------------------------------------------
+  # Names (SCRUM-50). The Field Console calls solaris_set_name / solaris_set_ignored /
+  # solaris_names_reset with the operator's HA session (no new endpoint) and shows their response.
+  # ---------------------------------------------------------------------------------------------
+  # The only caller of shell_command.solaris_names. Returns the script's JSON ({ok, changed, names,
+  # entry?, removed?, error?}); when the file changed it pushes the whole map to sensor.solaris_names
+  # and waits until the sensor shows it, so the next queued message reads fresh names.
+  solaris_names_call:
+    alias: "Solaris: names file"
+    mode: queued
+    max: 500
+    fields:
+      op: { description: "get | ensure | set | ignore | reset", required: true }
+      payload: { description: "Object for ensure / set / ignore", required: false }
+    sequence:
+      - action: shell_command.solaris_names
+        data:
+          op: "{{ op }}"
+          arg: "{{ (payload | to_json | base64_encode) if payload is defined and payload else '' }}"
+        response_variable: sh
+        continue_on_error: true
+      - variables:
+          result: >-
+            {%- set o = (sh.stdout | from_json(default=none)) if sh is defined and sh is mapping and sh.stdout else none -%}
+            {%- if o is mapping -%}{{ o }}
+            {%- else -%}{{ {'ok': false, 'changed': false,
+                            'error': 'names script failed: ' ~ (((sh.stderr if sh is defined and sh is mapping else '') or 'no output') | string)[:200]} }}
+            {%- endif -%}
+          rev: "{{ now().isoformat() }}"
+      - if:
+          - condition: template
+            value_template: "{{ result.ok and (result.changed or op == 'get') }}"
+        then:
+          - event: solaris_names_changed
+            event_data:
+              names: "{{ result.names }}"
+              rev: "{{ rev }}"
+          - wait_template: "{{ state_attr('sensor.solaris_names', 'rev') == rev }}"
+            timeout: "00:00:05"
+            continue_on_timeout: true
+      - stop: "names file"
+        response_variable: result
+
+  # Rename a tag or a node from the Field Console. Rejected input (empty, > 32 characters, control
+  # characters) comes back as {ok: false, error}. The new name reaches HA (device and friendly names)
+  # without a restart; entity ids do not change.
+  solaris_set_name:
+    alias: "Solaris: rename tag or node"
+    mode: queued
+    max: 50
+    fields:
+      kind: { description: "tag or node", required: true, example: tag }
+      item_id: { description: "Tag id (8 hex digits) or node id", required: true, example: "0000000a" }
+      name: { description: "Display name, 1-32 characters", required: true, example: "Weaam phone" }
+      owner: { description: "Who carries it (optional)", required: false }
+    sequence:
+      - action: script.solaris_names_call
+        data:
+          op: set
+          payload: >-
+            {{ {'kind': kind | string, 'id': item_id | string,
+                'name': (name | string) if name is not none else none,
+                'owner': (owner | string) if owner is defined and owner is not none and owner | string else none} }}
+        response_variable: result
+      - if:
+          - condition: template
+            value_template: "{{ result.ok }}"
+        then:
+          - action: script.solaris_names_republish
+            data:
+              keys: "{{ [kind ~ ':' ~ (item_id | string)] }}"
+      - stop: "renamed"
+        response_variable: result
+
+  # Mark an id as ignored (foreign BLE device) or not. Only the Field Console hides ignored ids;
+  # HA keeps the entity and the export keeps the rows.
+  solaris_set_ignored:
+    alias: "Solaris: ignore tag or node"
+    mode: queued
+    max: 50
+    fields:
+      kind: { description: "tag or node", required: true, example: tag }
+      item_id: { description: "Tag id or node id", required: true, example: "8b8cc623" }
+      ignored: { description: "true = hide in the Field Console", required: true, example: true }
+    sequence:
+      - action: script.solaris_names_call
+        data:
+          op: ignore
+          payload: "{{ {'kind': kind | string, 'id': item_id | string, 'ignored': ignored | bool} }}"
+        response_variable: result
+      - stop: "ignored"
+        response_variable: result
+
+  # New test day: clear the automatic names ("Tag N" / "Node N"); names set by hand and ignored ids
+  # stay. Numbering starts again with the next tag / node seen. The console asks before calling it.
+  solaris_names_reset:
+    alias: "Solaris: reset numbering"
+    mode: queued
+    max: 5
+    sequence:
+      - action: script.solaris_names_call
+        data:
+          op: reset
+        response_variable: result
+      - if:
+          - condition: template
+            value_template: "{{ result.ok and result.removed | count > 0 }}"
+        then:
+          - action: script.solaris_names_republish
+            data:
+              keys: "{{ result.removed }}"
+      - stop: "reset"
+        response_variable: result
+
+  # Push current names to HA's discovery for each "<kind>:<id>" that HA knows (unknown ids get theirs
+  # when they are first seen).
+  solaris_names_republish:
+    alias: "Solaris: apply names to HA"
+    mode: queued
+    max: 50
+    fields:
+      keys: { description: "List of <kind>:<id>", required: true }
+    sequence:
+      - repeat:
+          for_each: "{{ keys }}"
+          sequence:
+            - variables:
+                k: "{{ repeat.item | string }}"
+                rid: "{{ k.split(':', 1)[1] }}"
+            - choose:
+                - conditions:
+                    - condition: template
+                      value_template: "{{ k.startswith('tag:') and rid in (state_attr('sensor.solaris_tag_registry', 'tags') or {}) }}"
+                  sequence:
+                    - action: script.solaris_publish_tag_discovery
+                      data:
+                        tag_id: "{{ rid }}"
+                - conditions:
+                    - condition: template
+                      value_template: "{{ k.startswith('node:') and rid in (state_attr('sensor.solaris_node_registry', 'nodes') or {}) }}"
+                  sequence:
+                    - action: script.solaris_republish_node
+                      data:
+                        node_id: "{{ rid }}"
+
+  # Republish every discovery config of one node with its current name: the 9 node entities and
+  # each registered reading. All of a device's configs carry the same name, so a retained config
+  # can never set the old name back after a restart. Each reading keeps the unit the node sent
+  # (NodeRecord.reading_units); a reading with a fixed class gets its class unit anyway.
+  solaris_republish_node:
+    alias: "Solaris: republish node discovery"
+    mode: queued
+    max: 200
+    fields:
+      node_id: { description: "Node id", required: true }
+    variables:
+      classes: *solaris_sensor_classes
+    sequence:
+      - variables:
+          nid: "{{ node_id | string }}"
+          rec: "{{ (state_attr('sensor.solaris_node_registry', 'nodes') or {}).get(nid) or {} }}"
+          # a reading whose unit is not known yet (no sensors message since SCRUM-50) is left as it is;
+          # solaris_ingest republishes the node once its units arrive
+          readings: >-
+            {%- set units = rec.get('reading_units') or {} -%}
+            {%- set ns = namespace(out=[]) -%}
+            {%- for k in rec.get('readings') or [] -%}
+              {%- set sid = k.split('_') | last -%}{%- set rname = k[:-(sid | length + 1)] -%}
+              {%- if k in units or rname in classes -%}
+                {%- set ns.out = ns.out + [{'sensor_id': sid | int, 'name': rname, 'unit': units.get(k, '')}] -%}
+              {%- endif -%}
+            {%- endfor -%}{{ ns.out }}
+      - action: script.solaris_publish_discovery
+        data:
+          device_id: "{{ nid }}"
+      - if:
+          - condition: template
+            value_template: "{{ readings | count > 0 }}"
+        then:
+          - action: script.solaris_publish_sensor_discovery
+            data:
+              device_id: "{{ nid }}"
+              readings: "{{ readings }}"
+
 # ----------------------------------------------------------------------------------------------
 # Field Console (specs/005 User Story 9, FR-050, FR-051, research R16). The files are served from
 # ha/www/solaris (mounted read-only at /config/www/solaris by docker/docker-compose.yml); the
@@ -1263,7 +1590,7 @@ panel_custom:
     sidebar_title: "Field Console"
     sidebar_icon: mdi:access-point-network
     url_path: field-console
-    module_url: /local/solaris/field-console.js?v=14
+    module_url: /local/solaris/field-console.js?v=17
     require_admin: false
     config:
       source: ha

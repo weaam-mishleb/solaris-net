@@ -312,3 +312,39 @@ def test_ft01_offline_seconds_link_metrics_and_four_sensor_states():
         assert st in src
     assert "console.fact.channels" in src and "console.fact.snr" in src and "console.fact.seq" in src
 
+
+def test_scrum61_tag_markers_inline_svg_name_line_stale_and_legend():
+    view = (WWW / "field-console.js").read_text(encoding="utf-8")
+    # a hexagon drawn inline (no image, no icon font): distinct from nodes (circle/triangle) and the Gateway (square)
+    assert "TAG_HEX = 'M0 -6.5" in view and "_tagIcon(label, cls, sel, off)" in view
+    # a tag at its hearing node's position (contract 3.5) is drawn beside the node, linked in its own icon
+    assert "distM(h, [g.lat, g.lon]) < TAG_NEAR_M" in view and '<line class="tlink"' in view
+    assert '<span class="tl" dir="auto" style=' in view and '${esc(label)}</span>' in view
+    # thin dashed line to the node that heard the tag last, moved on handover
+    assert ".tagline {" in view and "stroke-dasharray: 3 4" in view and "ly.ln.setLatLngs(line);" in view
+    assert ".tag-mk.stale" in view and ".tag-mk.ign" in view
+    for key in ("tag", "tag_stale", "tag_ignored", "tagline"):
+        assert f"  {key}: [" in view, key
+    assert "'tag', 'tag_stale', 'tagline'" in (WWW / "console" / "ha-source.js").read_text(encoding="utf-8")
+    assert "keys.splice(keys.indexOf('tag') + 1" in view   # "ignored tag" in the legend only while shown
+    prof = {p.stem: json.loads(p.read_text(encoding="utf-8")) for p in (WWW / "console" / "profiles").glob("*.json")}
+    assert prof["dev"]["tag_stale_s"] == prof["field-test"]["tag_stale_s"] == 90
+
+
+def test_scrum50_rename_ignore_and_reset_through_the_ha_session_only():
+    view = (WWW / "field-console.js").read_text(encoding="utf-8")
+    src = (WWW / "console" / "ha-source.js").read_text(encoding="utf-8")
+    # no endpoint of our own: the HA scripts, with the operator's session (callWS)
+    assert "type: 'call_service', domain: 'script', service, service_data: data || {}, return_response: true" in src
+    assert "{ set: 'solaris_set_name', ignore: 'solaris_set_ignored', reset: 'solaris_names_reset' }" in src
+    assert "fetch(" not in src
+    # 1-32 characters checked before sending; the server's message shown otherwise
+    assert "[...name].length > 32 ? 'console.names.err_long'" in view and "!name ? 'console.names.err_empty'" in view
+    assert "console.names.err_server" in view
+    # reset asks first; ignored ids hidden unless "show ignored"
+    assert "if (!window.confirm(this.t('console.names.reset_confirm'))) return;" in view
+    assert "const show = x => this.S.showIgnored || !x.ignored;" in view
+    # names in the map labels, the lists, the details and the routes
+    assert "const label = n.name || n.label" in view and "(by[x] && by[x].name) || x" in view
+    assert "const title = d.name ||" in view and "d.name ? `<td><span dir=\"auto\">" in view
+    assert "field-console.js?v=17" in (PROJECT / "ha" / "packages" / "solaris.yaml").read_text(encoding="utf-8")

@@ -48,6 +48,9 @@ services:
     volumes:
       - ./homeassistant/config:/config
       - ../ha/packages:/config/packages:ro
+      # SCRUM-50: the names writer run by shell_command.solaris_names; names.json itself lives in
+      # ./homeassistant/config/solaris/ (git-ignored runtime data, HA's writable /config)
+      - ../ha/scripts:/config/solaris_scripts:ro
       # Generated dashboards (specs/005, ha/dashboards/build.py), registered in configuration.yaml.
       - ../ha/dashboards:/config/solaris_dashboards:ro
       # Field Console (specs/005 US9): ha/www/solaris is served at /local/solaris/; the design
@@ -108,6 +111,10 @@ services:
       TEST_DATABASE_URL: postgresql+psycopg://solaris:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in docker/.env}@postgres:5432/solaris_test
       LOCATION_INTERVAL_S: ${LOCATION_INTERVAL_S:-30}
       LOG_LEVEL: ${INGESTOR_LOG_LEVEL:-INFO}
+      # Display names of tags and nodes for `report export` (SCRUM-50); HA is the only writer
+      SOLARIS_NAMES_FILE: /solaris-names/names.json
+    volumes:
+      - ./homeassistant/config/solaris:/solaris-names:ro
     networks: [solaris-net]
     depends_on:
       mosquitto:
