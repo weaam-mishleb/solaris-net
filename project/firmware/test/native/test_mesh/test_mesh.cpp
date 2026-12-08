@@ -561,6 +561,60 @@ static void test_gateway_acks_are_not_held() {
   TEST_ASSERT_EQUAL_INT(1, r.delivered);
 }
 
+// Polling demo (SCRUM-62): one POLL for every node, each node echoes poll_id.
+static void test_poll_reaches_every_node_and_answers_come_back() {
+  MockMeshBus bus;
+  MockMeshComm node(bus, kNodeId), other(bus, kOtherNodeId), gw(bus, kGatewayId, gatewayConfig());
+  std::vector<uint32_t> polled;  // device ids that heard the poll
+  node.onReceive([&](const Frame& f, const RxInfo&) {
+    if (f.header.msg_type != MSG_POLL) return;
+    polled.push_back(node.deviceId());
+    Frame r;
+    initFrame(r, MSG_POLL_RESPONSE);
+    r.body.poll_response.poll_id = f.body.poll.poll_id;
+    r.body.poll_response.battery_pct = 80;
+    node.send(r);
+  });
+  other.onReceive([&](const Frame& f, const RxInfo&) {
+    if (f.header.msg_type == MSG_POLL) polled.push_back(other.deviceId());
+  });
+  std::vector<Frame> answers;
+  gw.onReceive([&](const Frame& f, const RxInfo&) {
+    if (f.header.msg_type == MSG_POLL_RESPONSE) answers.push_back(f);
+  });
+  Frame p;
+  initFrame(p, MSG_POLL);
+  p.header.device_id = kBroadcastDeviceId;
+  p.body.poll.poll_id = 42;
+  TEST_ASSERT_TRUE(gw.send(p) >= 0);
+  bus.advance(1000);
+  TEST_ASSERT_EQUAL_UINT32(2, polled.size());
+  TEST_ASSERT_EQUAL_UINT32(1, answers.size());
+  TEST_ASSERT_EQUAL_HEX32(kNodeId, answers[0].header.device_id);
+  TEST_ASSERT_EQUAL_UINT32(42, answers[0].body.poll_response.poll_id);
+  TEST_ASSERT_EQUAL_UINT8(80, answers[0].body.poll_response.battery_pct);
+  TEST_ASSERT_FALSE(answers[0].header.ack_req);
+}
+
+static void test_poll_for_one_device_id_is_not_taken_as_a_broadcast() {
+  MockMeshBus bus;
+  MockMeshComm node(bus, kNodeId), gw(bus, kGatewayId, gatewayConfig()), gw2(bus, kOtherNodeId, gatewayConfig());
+  int polls = 0, gw2_polls = 0;
+  node.onReceive([&](const Frame& f, const RxInfo&) { polls += f.header.msg_type == MSG_POLL; });
+  gw2.onReceive([&](const Frame& f, const RxInfo&) { gw2_polls += f.header.msg_type == MSG_POLL; });
+  Frame p;
+  initFrame(p, MSG_POLL);
+  p.header.device_id = kNodeId;  // a POLL is only ever broadcast
+  gw.send(p);
+  Frame b;
+  initFrame(b, MSG_POLL);
+  b.header.device_id = kBroadcastDeviceId;
+  gw.send(b);
+  bus.advance(1000);
+  TEST_ASSERT_EQUAL_INT(1, polls);
+  TEST_ASSERT_EQUAL_INT(0, gw2_polls);  // a Gateway ignores POLLs
+}
+
 static void test_pending_table_limit() {
   MockMeshBus bus;
   MockMeshComm node(bus, kNodeId);
@@ -596,6 +650,8 @@ int main(int, char**) {
   RUN_TEST(test_hold_from_the_scheduled_start_loses_the_frame_after_the_battery_frame);
   RUN_TEST(test_hold_counts_from_when_the_battery_frame_is_off_the_air);
   RUN_TEST(test_a_nodes_frames_never_overlap_on_the_air);
+  RUN_TEST(test_poll_reaches_every_node_and_answers_come_back);
+  RUN_TEST(test_poll_for_one_device_id_is_not_taken_as_a_broadcast);
   RUN_TEST(test_gateway_acks_are_not_held);
   return UNITY_END();
 }

@@ -74,6 +74,8 @@ int fixedBodySize(uint8_t t) {
     case MSG_ERROR: return 6;
     case MSG_NETWORK_STATUS: return 8;
     case MSG_LOCATION: return 13;
+    case MSG_POLL: return 4;
+    case MSG_POLL_RESPONSE: return 7;
     default: return -1;
   }
 }
@@ -135,7 +137,9 @@ uint8_t defaultPriority(uint8_t t) {
     case MSG_ERROR: return 0;
     case MSG_CONFIG_UPDATE:
     case MSG_COMMAND:
-    case MSG_ACK: return 1;
+    case MSG_ACK:
+    case MSG_POLL:
+    case MSG_POLL_RESPONSE: return 1;  // no jitter: a node answers after its exact delay
     case MSG_HEARTBEAT:
     case MSG_NETWORK_STATUS:
     case MSG_LOCATION: return 3;
@@ -157,7 +161,7 @@ uint16_t defaultAckPolicy() {
 
 bool isUplinkType(uint8_t t) {
   return t == MSG_SENSOR_DATA || t == MSG_DEVICE_STATUS || t == MSG_BATTERY_STATUS || t == MSG_HEARTBEAT ||
-         t == MSG_NETWORK_STATUS || t == MSG_LOCATION || t == MSG_TAG_REPORT;
+         t == MSG_NETWORK_STATUS || t == MSG_LOCATION || t == MSG_TAG_REPORT || t == MSG_POLL_RESPONSE;
 }
 
 void initFrame(Frame& f, MsgType type) {
@@ -257,6 +261,18 @@ int encode(const Frame& f, uint8_t* out, size_t out_cap) {
       w.u8(b.neighbor_count);
       w.u16(b.tx_retries);
       w.u16(b.tx_drops);
+      break;
+    }
+    case MSG_POLL:
+      w.u32(f.body.poll.poll_id);
+      break;
+    case MSG_POLL_RESPONSE: {
+      const PollResponse& b = f.body.poll_response;
+      if (b.battery_pct > 100 && b.battery_pct != kBatteryPctUnknown) return ERR_FIELD_RANGE;
+      w.u32(b.poll_id);
+      w.u8((uint8_t)b.node_rssi);
+      w.u8((uint8_t)b.node_snr_q4);
+      w.u8(b.battery_pct);
       break;
     }
     case MSG_LOCATION: {
@@ -402,6 +418,18 @@ Result decode(const uint8_t* in, size_t len, Frame& f) {
       b.tx_drops = r.u16();
       break;
     }
+    case MSG_POLL:
+      f.body.poll.poll_id = r.u32();
+      break;
+    case MSG_POLL_RESPONSE: {
+      PollResponse& b = f.body.poll_response;
+      b.poll_id = r.u32();
+      b.node_rssi = (int8_t)r.u8();
+      b.node_snr_q4 = (int8_t)r.u8();
+      b.battery_pct = r.u8();
+      if (b.battery_pct > 100 && b.battery_pct != kBatteryPctUnknown) return ERR_FIELD_RANGE;
+      break;
+    }
     case MSG_LOCATION: {
       Location& b = f.body.location;
       b.lat_e7 = (int32_t)r.u32();
@@ -466,6 +494,8 @@ const char* msgTypeName(uint8_t t) {
     case MSG_NETWORK_STATUS: return "NETWORK_STATUS";
     case MSG_LOCATION: return "LOCATION";
     case MSG_TAG_REPORT: return "TAG_REPORT";
+    case MSG_POLL: return "POLL";
+    case MSG_POLL_RESPONSE: return "POLL_RESPONSE";
     default: return "UNKNOWN";
   }
 }

@@ -117,6 +117,16 @@ int frameToJson(const Frame& f, char* buf, size_t cap) {
             b.rssi, b.snr_q4, b.neighbor_count, b.tx_retries, b.tx_drops);
       break;
     }
+    case MSG_POLL:
+      o.add("\"poll_id\":%lu", (unsigned long)f.body.poll.poll_id);
+      break;
+    case MSG_POLL_RESPONSE: {
+      const PollResponse& b = f.body.poll_response;
+      // battery_pct 255 = no reading, kept as on the wire (the Python codec decodes it the same)
+      o.add("\"poll_id\":%lu,\"node_rssi\":%d,\"node_snr_q4\":%d,\"battery_pct\":%u", (unsigned long)b.poll_id,
+            b.node_rssi, b.node_snr_q4, b.battery_pct);
+      break;
+    }
     case MSG_LOCATION: {
       const Location& b = f.body.location;
       o.add("\"lat_e7\":%ld,\"lon_e7\":%ld,\"alt_m\":%d,\"satellites\":%u,\"fix_age_s\":%u", (long)b.lat_e7,

@@ -45,8 +45,13 @@ enum MsgType {
   MSG_NETWORK_STATUS = 0x09,
   MSG_LOCATION = 0x0A,    // OQ-3
   MSG_TAG_REPORT = 0x0B,  // OQ-12, spec 004 FR-004
+  MSG_POLL = 0x0C,           // polling demo (SCRUM-62): Gateway -> every node
+  MSG_POLL_RESPONSE = 0x0D,  // polling demo (SCRUM-62): node -> Gateway
 };
-const uint8_t kMaxMsgType = 0x0B;
+const uint8_t kMaxMsgType = 0x0D;
+
+// header.device_id of a frame for every node (POLL).
+const uint32_t kBroadcastDeviceId = 0xFFFFFFFF;
 
 // status bitfield
 const uint8_t kStatusSensorFault = 0x01;
@@ -203,6 +208,20 @@ struct NetworkStatus {
   uint16_t tx_drops;
 };
 
+// Polling demo (SCRUM-62, MQTT contract v0.2). The Gateway asks every node at once;
+// each node answers after its own delay with what it measured on the POLL.
+struct Poll {
+  uint32_t poll_id;  // set by the Gateway software, echoed in every answer
+};
+
+struct PollResponse {
+  uint32_t poll_id;     // the POLL this answers
+  int8_t node_rssi;     // dBm, the POLL as this node heard it
+  int8_t node_snr_q4;   // SNR dB * 4, the POLL as this node heard it
+  uint8_t battery_pct;  // 0-100; 255 = no battery reading
+};
+const uint8_t kBatteryPctUnknown = 255;
+
 // Positions in degrees x 10^7 (GPS resolution is far coarser than 1 cm).
 const int32_t kMaxLatE7 = 900000000;
 const int32_t kMaxLonE7 = 1800000000;
@@ -249,6 +268,8 @@ struct Frame {
     NetworkStatus network;
     Location location;
     TagReport tags;
+    Poll poll;
+    PollResponse poll_response;
   } body;  // HEARTBEAT has no body
   uint8_t auth_tag[kAuthTagSize];  // only on the wire when header.auth
 };

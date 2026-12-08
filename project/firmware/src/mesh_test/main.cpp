@@ -45,6 +45,28 @@ static MeshCoreComm* comm = NULL;
 static uint32_t next_heartbeat_at, next_battery_at, next_netstat_at, next_display_at;
 static uint32_t next_location_at, next_tags_at;
 static char json[kJsonMaxSize];
+
+// ---- polling demo (SCRUM-62/63/64, MQTT contract v0.2) -------------------------
+// Sink: "poll <id>" from the Gateway software sends POLL to every node.
+// Node (env mesh_poll_node, SOLARIS_POLL_DEMO): answers each POLL with POLL_RESPONSE
+// after its own delay, and sends nothing else. Delay and name are per board:
+// "delay <ms>" and "name <text>" over USB, kept in flash.
+#ifndef SOLARIS_POLL_DEMO
+#define SOLARIS_POLL_DEMO 0
+#endif
+#ifndef SOLARIS_POLL_DELAY_MS
+#define SOLARIS_POLL_DELAY_MS 2000
+#endif
+static const size_t kNameMax = 32;
+static char node_name[kNameMax + 1];
+static uint32_t poll_delay_ms = SOLARIS_POLL_DELAY_MS;
+static bool poll_due = false;          // node: an answer is waiting for its delay
+static uint32_t poll_answer_at = 0;
+static PollResponse poll_answer;
+static bool poll_heard = false;        // node: what the screen shows
+static PollResponse last_poll;
+static uint32_t last_poll_sent = 0;    // sink: last poll_id sent
+static uint32_t polls_sent = 0;
 static char line[96];
 static size_t line_len = 0;
 
@@ -187,7 +209,70 @@ static void sendTags(uint8_t count) {
   reportSend(f, comm->send(f));
 }
 
+static uint8_t batteryPctOrUnknown() {
+  uint16_t mv = board.getBattMilliVolts();
+  return mv == 0 ? kBatteryPctUnknown : batteryPercent(mv);
+}
+
+static int8_t clampI8(float v) { return (int8_t)(v < -128 ? -128 : (v > 127 ? 127 : v)); }
+
+// Node: a POLL arrived. Measure it now, answer after this board's delay.
+static void schedulePollAnswer(const Frame& f, const RxInfo& info) {
+  memset(&poll_answer, 0, sizeof(poll_answer));
+  poll_answer.poll_id = f.body.poll.poll_id;
+  poll_answer.node_rssi = clampI8(info.rssi_dbm);
+  poll_answer.node_snr_q4 = clampI8(info.snr_db * 4.0f);
+  poll_answer.battery_pct = batteryPctOrUnknown();
+  poll_answer_at = info.rx_millis + poll_delay_ms;
+  poll_due = true;
+  last_poll = poll_answer;
+  poll_heard = true;
+}
+
+static void sendPollAnswer() {
+  poll_due = false;
+  Frame f;
+  initFrame(f, MSG_POLL_RESPONSE);
+  f.body.poll_response = poll_answer;
+  refreshNodeState();
+  int32_t r = comm->send(f);
+  Serial.printf("{\"event\":\"poll_answered\",\"poll_id\":%lu,\"delay_ms\":%lu,\"result\":%ld}\n",
+                (unsigned long)poll_answer.poll_id, (unsigned long)poll_delay_ms, (long)r);
+  Serial.flush();
+}
+
+// Sink: the Gateway software chose the id (from its synced clock), as with "time".
+static void sendPoll(uint32_t poll_id) {
+  Frame f;
+  initFrame(f, MSG_POLL);
+  f.header.device_id = kBroadcastDeviceId;
+  f.body.poll.poll_id = poll_id;
+  int32_t r = comm->send(f);
+  if (r >= 0) {
+    last_poll_sent = poll_id;
+    polls_sent++;
+    Serial.printf("{\"event\":\"poll_sent\",\"poll_id\":%lu,\"ms\":%lu}\n", (unsigned long)poll_id,
+                  (unsigned long)millis());
+  } else {
+    Serial.printf("{\"event\":\"poll_error\",\"poll_id\":%lu,\"error\":\"%s\"}\n", (unsigned long)poll_id,
+                  resultName(r));
+  }
+  Serial.flush();
+}
+
+static void loadPollSettings() {
+  poll_delay_ms = prefs.getULong("poll_delay", SOLARIS_POLL_DELAY_MS);
+  size_t n = prefs.getString("name", node_name, sizeof(node_name));
+  if (n == 0) node_name[0] = 0;
+}
+
+static void printPollSettings() {
+  Serial.printf("{\"event\":\"poll_settings\",\"name\":\"%s\",\"delay_ms\":%lu}\n", node_name,
+                (unsigned long)poll_delay_ms);
+}
+
 static void onFrame(const Frame& f, const RxInfo& info) {
+  if (!kIsSink && f.header.msg_type == MSG_POLL) schedulePollAnswer(f, info);
   if (frameToJson(f, json, sizeof(json)) < 0) {
     Serial.println("{\"event\":\"rx_error\",\"error\":\"json_overflow\"}");
     return;
@@ -221,6 +306,7 @@ static void handleCommand(const char* cmd) {
     printStats();
   } else if (strcmp(cmd, "id") == 0) {
     printId();
+    if (!kIsSink) printPollSettings();
   } else if (strcmp(cmd, "send") == 0 && !kIsSink) {
     sendBattery();
   } else if (strcmp(cmd, "loc") == 0 && !kIsSink) {
@@ -229,6 +315,21 @@ static void handleCommand(const char* cmd) {
     // "tags" sends SOLARIS_TEST_TAG_COUNT tags, "tags 22" a full frame.
     int n = cmd[4] == ' ' ? atoi(cmd + 5) : SOLARIS_TEST_TAG_COUNT;
     sendTags((uint8_t)(n < 0 ? 0 : (n > 255 ? 255 : n)));
+  } else if (strncmp(cmd, "poll ", 5) == 0 && kIsSink) {
+    sendPoll((uint32_t)strtoul(cmd + 5, NULL, 10));
+  } else if (strncmp(cmd, "delay ", 6) == 0 && !kIsSink) {
+    // This node's answer delay, e.g. "delay 2000" / 10000 / 15000. Kept in flash.
+    poll_delay_ms = (uint32_t)strtoul(cmd + 6, NULL, 10);
+    prefs.putULong("poll_delay", poll_delay_ms);
+    printPollSettings();
+  } else if (strncmp(cmd, "name ", 5) == 0 && !kIsSink) {
+    // Display name, as in HQ's names file (MQTT v0.2 OQ4). "name -" clears it.
+    const char* n = cmd + 5;
+    if (strcmp(n, "-") == 0) n = "";
+    strncpy(node_name, n, kNameMax);
+    node_name[kNameMax] = 0;
+    prefs.putString("name", node_name);
+    printPollSettings();
   } else if (strncmp(cmd, "time ", 5) == 0) {
     // Set the clock (e.g. from the PC on the sink); its ACKs then carry gw_time.
     uint32_t t = (uint32_t)strtoul(cmd + 5, NULL, 10);
@@ -236,7 +337,8 @@ static void handleCommand(const char* cmd) {
     Serial.printf("{\"event\":\"time\",\"unix\":%lu}\n", (unsigned long)rtc_clock.getCurrentTime());
   } else if (cmd[0] != 0) {
     Serial.println(
-        "{\"event\":\"help\",\"commands\":[\"id\",\"status\",\"send\",\"loc\",\"tags [n]\",\"time <unix>\"]}");
+        "{\"event\":\"help\",\"commands\":[\"id\",\"status\",\"send\",\"loc\",\"tags [n]\",\"time <unix>\","
+        "\"poll <id> (sink)\",\"delay <ms> (node)\",\"name <text> (node)\"]}");
   }
 }
 
@@ -257,8 +359,42 @@ static void readSerial() {
 #ifdef DISPLAY_CLASS
 static bool display_ok = false;
 
+static void displayLine(int row, const char* text) {
+  display.setCursor(0, row * 12);
+  display.print(text);
+}
+
+// Poll demo node: name or id, then what it measured on the last POLL and its battery.
+static void updatePollDisplay() {
+  char buf[40];
+  display.startFrame();
+  display.setTextSize(1);
+  if (node_name[0]) snprintf(buf, sizeof(buf), "%s", node_name);
+  else snprintf(buf, sizeof(buf), "Node %08lx", (unsigned long)comm->deviceId());
+  displayLine(0, buf);
+  if (poll_heard) {
+    snprintf(buf, sizeof(buf), "poll #%lu", (unsigned long)last_poll.poll_id);
+    displayLine(1, buf);
+    snprintf(buf, sizeof(buf), "RSSI %d dBm", last_poll.node_rssi);
+    displayLine(2, buf);
+    snprintf(buf, sizeof(buf), "SNR %.2f dB", last_poll.node_snr_q4 / 4.0);
+    displayLine(3, buf);
+  } else {
+    displayLine(1, "waiting for poll");
+  }
+  uint8_t pct = batteryPctOrUnknown();
+  if (pct == kBatteryPctUnknown) snprintf(buf, sizeof(buf), "batt --  delay %lus", (unsigned long)(poll_delay_ms / 1000));
+  else snprintf(buf, sizeof(buf), "batt %u%%  delay %lus", pct, (unsigned long)(poll_delay_ms / 1000));
+  displayLine(4, buf);
+  display.endFrame();
+}
+
 static void updateDisplay() {
   if (!display_ok) return;
+  if (SOLARIS_POLL_DEMO && !kIsSink) {
+    updatePollDisplay();
+    return;
+  }
   const LinkStats& s = comm->stats();
   char buf[32];
   display.startFrame();
@@ -266,7 +402,9 @@ static void updateDisplay() {
   snprintf(buf, sizeof(buf), "Solaris %s %08lx", kRoleName, (unsigned long)comm->deviceId());
   display.setCursor(0, 0);
   display.print(buf);
-  snprintf(buf, sizeof(buf), "%.3fMHz %ddBm", (double)LORA_FREQ, SOLARIS_TX_POWER_DBM);
+  if (kIsSink && polls_sent > 0) snprintf(buf, sizeof(buf), "poll #%lu sent %lu", (unsigned long)last_poll_sent,
+                                          (unsigned long)polls_sent);
+  else snprintf(buf, sizeof(buf), "%.3fMHz %ddBm", (double)LORA_FREQ, SOLARIS_TX_POWER_DBM);
   display.setCursor(0, 12);
   display.print(buf);
   snprintf(buf, sizeof(buf), "tx %lu ok %lu fail %lu", (unsigned long)s.tx_frames, (unsigned long)s.delivered,
@@ -294,6 +432,7 @@ void setup() {
   display_ok = display.begin();
 #endif
   prefs.begin("solaris", false);
+  loadPollSettings();
 
   if (!radio_init()) halt("radio_init_failed");
   fast_rng.begin(radio_driver.getRngSeed());
@@ -325,7 +464,10 @@ void setup() {
   next_netstat_at = now + jittered(SOLARIS_NETSTAT_S);
   next_location_at = now + jittered(15);
   next_tags_at = now + jittered(20);
-  if (!kIsSink) sendDeviceStatus();
+  if (!kIsSink) {
+    if (SOLARIS_POLL_DEMO) printPollSettings();
+    else sendDeviceStatus();
+  }
 }
 
 void loop() {
@@ -333,7 +475,8 @@ void loop() {
   readSerial();
 
   uint32_t now = millis();
-  if (!kIsSink) {
+  if (!kIsSink && poll_due && (int32_t)(now - poll_answer_at) >= 0) sendPollAnswer();
+  if (!kIsSink && !SOLARIS_POLL_DEMO) {
     if ((int32_t)(now - next_heartbeat_at) >= 0) {
       sendHeartbeat();
       next_heartbeat_at = now + jittered(SOLARIS_HEARTBEAT_S);

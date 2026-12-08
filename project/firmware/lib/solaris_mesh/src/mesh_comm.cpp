@@ -191,10 +191,12 @@ uint32_t MeshCommBase::scheduleDelay(uint32_t delay, bool asks_ack, size_t len) 
 
 bool MeshCommBase::acceptsFromRole(const Header& h) const {
   if (cfg_.role == ROLE_NODE) {
-    // Gateway->node frames carry the target's device_id.
+    // Gateway->node frames carry the target's device_id; a POLL is for every node.
+    if (h.msg_type == MSG_POLL) return h.device_id == kBroadcastDeviceId;
     return h.device_id == device_id_ && !isUplinkType(h.msg_type);
   }
-  return h.device_id != device_id_ && h.msg_type != MSG_COMMAND && h.msg_type != MSG_CONFIG_UPDATE;
+  return h.device_id != device_id_ && h.msg_type != MSG_COMMAND && h.msg_type != MSG_CONFIG_UPDATE &&
+         h.msg_type != MSG_POLL;
 }
 
 uint32_t MeshCommBase::replayKey(const Header& h) const {
