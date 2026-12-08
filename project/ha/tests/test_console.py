@@ -373,4 +373,5 @@ def test_scrum50_rename_ignore_and_reset_through_the_ha_session_only():
     # names in the map labels, the lists, the details and the routes
     assert "const label = n.name || n.label" in view and "(by[x] && by[x].name) || x" in view
     assert "const title = d.name ||" in view and "d.name ? `<td><span dir=\"auto\">" in view
-    assert "field-console.js?v=17" in (PROJECT / "ha" / "packages" / "solaris.yaml").read_text(encoding="utf-8")
+    url = re.search(r"field-console\.js\?v=(\d+)", (PROJECT / "ha" / "packages" / "solaris.yaml").read_text(encoding="utf-8"))
+    assert url and int(url.group(1)) >= 17   # 17 here; #57 (prep bar) moves it to 18
