@@ -1,4 +1,4 @@
-# Status: Ron's layer (Data & Home Assistant), updated 2026-11-26
+# Status: Ron's layer (Data & Home Assistant), updated 2026-12-09
 
 Handoff note so a new session starts with the same context. Read this first, then the files it
 links. Paths are relative to `project/` unless they start with `../`.
@@ -12,6 +12,30 @@ links. Paths are relative to `project/` unless they start with `../`.
 | Constitution | **v2.0.3** (`.specify/memory/constitution.md`, T067 / I2): `ingestor/` is Ron's folder; MQTT contract row points at `contracts/mqtt-v0.1.md` ("every listed contract reviewer approves") |
 | Field test (FT-01 v1.2, spec 004) | Bench test **Fri 27**, demo **Sun 29**, results Mon 30; **site coordinates still TBD**. Runbook: `docs/field-test/hq-runbook.md`, results template: `docs/field-test/hq-results-template.md`, 10-min E2E Gateway record: `docs/validation/2026-11-26-e2e-gateway.md` |
 | Spec 005 / 003 | US0, US9 Field Console (`?v=14`), US11 node sensors, and FT-01 HQ gaps (`T131`–`T138`) all done and validated end-to-end against Yair's Gateway code. Spec 003: 83/84 done (only `T040` awaits `T035` after demo) |
+
+## 2026-12-09: polling demo at HQ (contract v0.2 DRAFT, SCRUM-56 to SCRUM-59)
+
+Branch **`feature/polling-hq`** (worktree `../solaris-polling`), based on **`contract/v0.2-polling`
+(PR #53)**, not on main. PR body: `docs/pr/feature-polling-hq.md` (git-ignored, `gh` not logged in).
+
+- **Rule: local dev broker only until PR #53 is approved.** v0.2 topics go only to a broker on this
+  machine started with `MOSQUITTO_ACL=acl.proposed`; never to a shared or server broker. The default
+  `acl` lets nobody publish them. `simulator/tools/poll_feed.py` refuses any non-loopback host.
+- **SCRUM-56**: v0.2 schema, `validate_v02_message`, examples (5 valid, 12 invalid, 4 doc), the §5 lines
+  in `acl.proposed` only.
+- **SCRUM-58**: HA marks a polled node Offline after 3 unanswered polls (`sensor.solaris_poll_state`);
+  `poll_feed.py` runs Yair's `poll_demo()` (PR #54, read-only checkout `../solaris-gw-polling`) live.
+- **SCRUM-59**: panel "Polling demo (v0.2 draft)" at `/poll-demo` (`poll-demo.js?v=2`), a card per
+  node and the poll timeline, en/he. Screenshots: `docs/pr/screens-polling/` (git-ignored).
+- **SCRUM-57**: migration `0006_polls` (`polls`, `poll_responses`, append-only, INFO audit
+  `poll_unmatched`), memory + PostgreSQL, answer-to-poll matching, `report polls`, poll CSVs and a
+  `polling` section in `report export`. See `ingestor/README.md`, "Polls and answers".
+- **Tests (2026-12-09)**: ingestor 237 passed on memory + PostgreSQL (throwaway `postgres:18.7`
+  container, never the stack DB); `ha/tests` 101 passed, 3 skipped; `build.py --check` OK; contracts
+  v0.1 18/25/5 and v0.2 5/12/4 OK. The PR #54 cases need `SOLARIS_GATEWAY_POLLING_DIR`.
+- **Demo branch** `demo/2026-12-09` = main + #58 + #55 + #57 (server deploy note in
+  `docs/deploy/server.md` §3.4 and §11). When #55 and #57 are both on main, `ha/tests/test_console.py`
+  must accept `?v=18` (fixed on the demo branch in `dc40cdf`).
 
 ## 2026-11-26: FT-01 v1.2 HQ readiness, rebase onto `8e2d377`, default `acl`, 10-min E2E Gateway run
 
