@@ -70,6 +70,26 @@ def test_poll_state_has_one_writer_and_follows_node_removal():
     assert "sensor.solaris_poll_state" in PKG["recorder"]["exclude"]["entities"]
 
 
+def test_polling_demo_panel_for_everyone_at_poll_demo():
+    panel = {p["name"]: p for p in PKG["panel_custom"]}["solaris-poll-demo"]
+    assert (panel["url_path"], panel["require_admin"]) == ("poll-demo", False)
+    assert panel["module_url"] == "/local/solaris/poll-demo.js?v=1"     # raise ?v= on every change of the module
+
+
+def test_polling_demo_panel_only_reads_the_poll_sensor():
+    src = (PROJECT / "ha" / "www" / "solaris" / "poll-demo.js").read_text(encoding="utf-8")
+    assert "const SENSOR = 'sensor.solaris_poll_state';" in src
+    assert re.findall(r"h\.states\[(\w+)\]", src) == ["SENSOR"]
+    for writes in ("callService", "callWS", "callApi", "sendMessage", "localStorage"):
+        assert writes not in src
+    assert re.findall(r"fetch\(([^,)]+)", src) == ["BASE + 'i18n.json'"]
+    assert "customElements.define('solaris-poll-demo'" in src
+    # a custom element's constructor may not set attributes: `this.lang = ...` sets the `lang`
+    # attribute, and HA then fails to create the panel ("The result must not have attributes")
+    ctor = src.split("constructor() {", 1)[1].split("\n  }\n", 1)[0]
+    assert "this.lang" not in src and "setAttribute" not in ctor
+
+
 def test_dev_acl_lets_ha_read_what_it_subscribes_to():
     acl = (PROJECT / "docker" / "mosquitto" / "config" / "acl.proposed").read_text(encoding="utf-8")
     ha = acl.split("user homeassistant", 1)[1].split("\nuser ", 1)[0]

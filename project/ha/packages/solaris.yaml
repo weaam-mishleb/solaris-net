@@ -15,7 +15,8 @@
 #   8. Field Console      - two sidebar pages (specs/005 User Story 9): the live Field Console and
 #                           the unchanged design simulator; files in ha/www/solaris (/local/solaris/)
 #   9. Polls (v0.2 DRAFT) - sensor.solaris_poll_state and solaris_poll_ingest: Online/Offline by
-#                           unanswered polls (SCRUM-58); local dev broker only until PR #53 is approved
+#                           unanswered polls (SCRUM-58); local dev broker only until PR #53 is approved.
+#                           Shown by the "Polling demo" panel (ha/www/solaris/poll-demo.js, SCRUM-59)
 #
 # Concurrency rule: only the registry template sensor writes node state, and only in response
 # to the events solaris_node_seen / solaris_alert_state / solaris_node_removed / HA start.
@@ -1534,4 +1535,11 @@ panel_custom:
     sidebar_icon: mdi:graph-outline
     url_path: network-design
     module_url: /local/solaris/network-design.js?v=1
+    require_admin: false
+  # Contract v0.2 DRAFT (PR #53): node cards and the poll timeline from sensor.solaris_poll_state.
+  - name: solaris-poll-demo
+    sidebar_title: "Polling demo (v0.2 draft)"
+    sidebar_icon: mdi:radar
+    url_path: poll-demo
+    module_url: /local/solaris/poll-demo.js?v=1
     require_admin: false

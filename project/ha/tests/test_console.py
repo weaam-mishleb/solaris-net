@@ -25,7 +25,7 @@ WWW = PROJECT / "ha" / "www" / "solaris"
 VENDOR = WWW / "vendor"
 SIMULATOR_HTML = PROJECT / "docs" / "design" / "mesh-field-console.html"
 SIMULATOR_SHA256 = "efefa1ec761f05fb8aec5058be5dc43d9d3e7ea123bdd325f9347db24a5c4e25"   # as received 2026-11-24
-MODULES = ("field-console.js", "network-design.js", "console/util.js", "console/fit.js", "console/ha-source.js",
+MODULES = ("field-console.js", "network-design.js", "poll-demo.js", "console/util.js", "console/fit.js", "console/ha-source.js",
            "console/sim-source.js", "console/osm-area.js", "console/area-store.js")
 AREAS = WWW / "areas"
 AREA_FILES = sorted(p for p in AREAS.glob("*.json") if p.name != "index.json")
