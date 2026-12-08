@@ -54,8 +54,10 @@ from validate_examples import (  # noqa: E402
     RESERVED_TOPIC_RES,
     TAG_TOPIC_RE,
     TOPIC_RE,
+    is_v02_topic,
     load_schema,
     validate_message,
+    validate_v02_message,
 )
 
 log = logging.getLogger("ingestor")
@@ -140,6 +142,8 @@ class Handler:
     def process(self, topic: str, body: bytes, received_at: datetime) -> IngestResult | None:
         if ONLINE_TOPIC_RE.match(topic):
             return self.handle_online(topic, body, received_at)
+        if is_v02_topic(topic):
+            return self.handle_v02(topic, body, received_at)
         if any(r.match(topic) for r in RESERVED_TOPIC_RES):
             log.debug("ignoring reserved topic %s", topic)
             return None
@@ -295,6 +299,24 @@ class Handler:
                               state=replace(state, updated_at=received_at))
         self.repo.save(result)
         return result
+
+    # --- v0.2 DRAFT poll topics (contracts/mqtt-v0.2.md, PR #53) ------------------------------
+    def handle_v02(self, topic: str, body: bytes, received_at: datetime) -> IngestResult | None:
+        """poll / poll_response: validated, not stored yet (SCRUM-57). They are not v0.1
+        telemetry, so they never onboard a node or touch its state (the Gateway's poll would
+        otherwise make `gw-01` a node). Invalid ones are rejected like any other message."""
+        if not body:
+            log.debug("retained v0.2 message cleared: %s", topic)
+            return None
+        try:
+            payload = _decode(body)
+            errors = validate_v02_message(topic, payload, retain=True)
+            if errors:
+                raise Rejected(errors)
+        except Rejected as exc:
+            return self._reject(topic, body, received_at, exc.errors)
+        log.debug("v0.2 %s valid, not stored yet (SCRUM-57)", topic)
+        return None
 
     def _reject(self, topic, body, received_at, errors) -> IngestResult:
         m = TOPIC_RE.match(topic) or ONLINE_TOPIC_RE.match(topic)

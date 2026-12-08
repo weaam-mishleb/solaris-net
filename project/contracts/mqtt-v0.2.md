@@ -9,8 +9,8 @@ exactly as it is.** v0.2 = v0.1 + the two topics below.
 this draft is agreed.
 **Author**: Ron Perelman (Data & HA) · **Reviewers**: Yair Cohen (Gateway & Security), Weaam
 Mishleb (Mesh), Oshri Zalman (Edge Node)
-**Examples**: `contracts/examples/v0.2/valid/` (not checked by `validate_examples.py` yet; the
-v0.2 schema and validator support come with SCRUM-56, once the fields are agreed)
+**Examples**: `contracts/examples/v0.2/valid/` and `invalid/`, checked with the schema
+`schemas/mqtt-v0.2.schema.json` by `validate_examples.py` (its own summary line; SCRUM-56)
 
 ## Decisions (closed 05.12, Yair's review)
 
@@ -125,8 +125,9 @@ time, v0.1 §5.5) and no battery reading.
 | `homeassistant` | – | `solaris/gateway/+/poll` (`solaris/nodes/#` already covers responses) |
 | `observer` | – | none (`solaris/#` already covers both) |
 
-`solaris/gateway/…` is a reserved topic in v0.1 §5.6 and the broker ACL blocks it today; the
-ACL change is part of SCRUM-56, not this draft. `solaris/gateway/<gateway_id>/status` stays
+`solaris/gateway/…` is a reserved topic in v0.1 §5.6 and the default broker ACL blocks it. The
+lines above are in the dev-only `docker/mosquitto/config/acl.proposed` (SCRUM-56) and move to
+the default `acl` once this contract is approved. `solaris/gateway/<gateway_id>/status` stays
 reserved.
 
 ## 6. Sign-off
