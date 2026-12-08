@@ -1,8 +1,8 @@
 # Solaris Net MQTT Contract v0.2 — DRAFT (polling demo)
 
 **Status**: **PROPOSAL, not agreed.** Nothing may publish these topics until every reviewer
-approves and the open questions below are closed. Until then `mqtt-v0.1.md` is the only
-normative contract.
+approves (the open questions were closed on 05.12, see Decisions below). Until then
+`mqtt-v0.1.md` is the only normative contract.
 **Change type**: additive minor version (v0.1 §5.3). **Every v0.1 topic, field and rule stays
 exactly as it is.** v0.2 = v0.1 + the two topics below.
 **Ticket**: SCRUM-55 · implementation follows in SCRUM-56–59 (ingestor, HA, console), after
@@ -12,17 +12,16 @@ Mishleb (Mesh), Oshri Zalman (Edge Node)
 **Examples**: `contracts/examples/v0.2/valid/` (not checked by `validate_examples.py` yet; the
 v0.2 schema and validator support come with SCRUM-56, once the fields are agreed)
 
-## Open questions
+## Decisions (closed 05.12, Yair's review)
 
-Ron closes these with the team before merge. The fields below are written for the proposed
-answer; a different answer changes the marked fields.
+The fields below are written for these decisions.
 
-| # | Question | Proposal | Fields it decides |
+| # | Question | Decision | Fields it decides |
 |---|---|---|---|
-| OQ1 | Are RSSI/SNR measured at the node (when it receives the poll), at the Gateway (when it receives the answer), or both? | Both. The Gateway always measures the answer and sends it as `rssi` / `snr` (same meaning as v0.1 §5.5). If the node also measures the poll it received, it reports it and the Gateway sends it as `node_rssi` / `node_snr`. The node's screen shows its own measurement (`node_*`) | `rssi`, `snr`, `node_rssi`, `node_snr` |
-| OQ2 | Where is each node's delay set (firmware constant, config), and what is the poll interval? | Delay: per-node config set at flashing, not a firmware constant. Interval: longer than the longest node delay (e.g. 20 s for delays 2/10/15 s), so one poll's answers arrive before the next poll | `interval_s` (value), `response_delay_ms` (meaning) |
-| OQ3 | Does the node echo `poll_id` in its answer? | Yes. If it does not, the Gateway attaches the `poll_id` of its latest poll, which is only correct when the interval is longer than the longest delay (OQ2) | `poll_id` on `poll_response` |
-| OQ4 | Who sets the node `name` that appears on the node screen? | One names file in HQ (SCRUM-50) that is also used for flashing, so the node screen and HQ show the same name | `name` |
+| OQ1 | Are RSSI/SNR measured at the node (when it receives the poll), at the Gateway (when it receives the answer), or both? | **Both sides measure.** The Gateway always measures the answer and sends it as `rssi` / `snr` (same meaning as v0.1 §5.5). The node's measurement of the poll it received is sent as `node_rssi` / `node_snr`, which **stay optional** | `rssi`, `snr`, `node_rssi`, `node_snr` |
+| OQ2 | Where is each node's delay set (firmware constant, config), and what is the poll interval? | **Delay per node, set at flashing** (not a firmware constant). **`interval_s` = 20** for delays 2 / 10 / 15 s, so one poll's answers arrive before the next poll | `interval_s` (value), `response_delay_ms` (meaning) |
+| OQ3 | Does the node echo `poll_id` in its answer? | **Yes, the node echoes `poll_id`** | `poll_id` on `poll_response` |
+| OQ4 | Who sets the node `name` that appears on the node screen? | **One names file** (SCRUM-50), also used for flashing, so the node screen and HQ show the same name | `name` |
 
 ## 1. What v0.2 adds
 
@@ -52,7 +51,7 @@ Consumers that only know v0.1 are not affected: they ignore sub-topics they don'
 | `type` | string | ✔ | `poll`. Must equal the last topic level |
 | `timestamp` | string | ✔ | v0.1 §2 format. **Equal to `sent_ts`** (kept so every message has the common fields) |
 | `poll_id` | integer 0 – 2³²−1 | ✔ | Set by the Gateway, +1 per poll, wraps to 0. Unique within one Gateway run; consumers MUST NOT assume it continues across a Gateway restart |
-| `sent_ts` | string | ✔ | When the Gateway sent the poll on the radio. v0.1 timestamp format, from a synced clock only (v0.1 §5.5 clock rule) |
+| `sent_ts` | string | ✔ | When the Gateway issued the poll (the HQ PC writes `poll <id>` to the board), not the radio TX time. v0.1 timestamp format, from a synced clock only (v0.1 §5.5 clock rule) |
 | `interval_s` | number > 0 | ✔ | The poll interval in use. See OQ2 |
 
 ## 3. `poll_response`: `solaris/nodes/<device_id>/poll_response`
@@ -133,7 +132,7 @@ reserved.
 
 Approve in the pull request (Yair, Weaam, Oshri). Before approving, check:
 
-- [ ] Open questions OQ1–OQ4 answered, and the fields they decide updated
+- [x] Open questions OQ1–OQ4 answered (05.12, Yair's review), and the fields they decide updated
 - [ ] Topics and publisher (§1)
 - [ ] `poll` fields (§2)
 - [ ] `poll_response` fields; reused v0.1 fields keep their v0.1 meaning (§3)
