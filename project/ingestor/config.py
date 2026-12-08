@@ -42,6 +42,7 @@ MQTT_CLIENT_ID = "solaris-ingestor"
 TELEMETRY_SUBSCRIPTION = "solaris/nodes/+/+"
 TAG_SUBSCRIPTION = "solaris/tags/+/location"    # contract v0.1 section 3.5 (field test)
 ONLINE_SUBSCRIPTION = "solaris/ha/nodes/+/online"
+POLL_SUBSCRIPTION = "solaris/gateway/+/poll"      # contract v0.2 DRAFT (PR #53); poll_response is under nodes/+/+
 
 
 @dataclass(frozen=True)

@@ -440,7 +440,7 @@ def test_burst_after_an_outage_and_a_lost_hold_is_only_info(memory_repo, device_
     assert len(memory_repo.records(device_id=device_id)) == 5
 
 
-# --- v0.2 DRAFT poll topics (SCRUM-56): validated, not stored until SCRUM-57 ----------------------
+# --- v0.2 DRAFT poll topics (SCRUM-56/57): stored in their own tables (more in test_polls.py) -----
 
 def poll(gateway_id, poll_id=1, sec=0.0) -> dict:
     return {"device_id": gateway_id, "type": "poll", "timestamp": ts(sec), "poll_id": poll_id,
@@ -454,11 +454,11 @@ def poll_response(device_id, poll_id=1, sec=2.0, **extra) -> dict:
     return p
 
 
-def test_v02_poll_and_answer_are_valid_but_neither_stored_nor_a_node(handler, memory_repo, device_id):
+def test_v02_poll_and_answer_are_stored_but_neither_is_a_node(handler, memory_repo, device_id):
     gateway_id = f"gw-{device_id}"[:32]
     p = poll(gateway_id)
-    assert send(handler, p, t=f"solaris/gateway/{gateway_id}/poll") is None
-    assert send(handler, poll_response(device_id)) is None
+    assert send(handler, p, t=f"solaris/gateway/{gateway_id}/poll").poll.poll_id == 1
+    assert send(handler, poll_response(device_id)).poll_response.poll_ref == memory_repo.polls()[0].id
     for d in (gateway_id, device_id):
         assert memory_repo.records(device_id=d) == []
         assert memory_repo.get_node_state(d) is None      # the Gateway's poll never onboards gw-...
