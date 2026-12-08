@@ -67,6 +67,19 @@ class Poller:
         self.names = dict(names or {})
         self._next_at: float | None = None      # None = poll as soon as the clock is synced
         self._recent: dict[int, IssuedPoll] = {}
+        self._pending: list[MqttMessage] = []   # poll messages for publish.run() to send
+
+    def issue_and_queue(self, write: Callable[[str], None]) -> IssuedPoll | None:
+        """issue(), and keep its v0.2 message for take_pending(). For publish.py: the board
+        command goes out from the serial loop, the message through run()'s outbox, in order."""
+        issued = self.issue(write)
+        if issued is not None:
+            self._pending.append(self.poll_message(issued))
+        return issued
+
+    def take_pending(self) -> list[MqttMessage]:
+        pending, self._pending = self._pending, []
+        return pending
 
     def due(self) -> bool:
         if not self.clock.synced():
@@ -150,6 +163,23 @@ class Poller:
         if name:
             payload["name"] = name[:32]
         return MqttMessage(f"solaris/nodes/{device_id}/poll_response", payload)
+
+
+NO_BATTERY = 255             # battery_pct value meaning "no reading" (SCRUM-62)
+
+
+def answer_from_frame(frame: dict) -> dict:
+    """A decoded POLL_RESPONSE frame (0x0D, SCRUM-62) -> the answer dict response_message()
+    takes. Body: poll_id u32, node_rssi i8 dBm, node_snr_q4 i8 (quarter dB), battery_pct u8
+    (255 = no reading). The node's name does not travel on the radio: it comes from `names`."""
+    body = frame.get("body") or {}
+    answer = {"device_id": frame.get("device_id"), "poll_id": body.get("poll_id"),
+              "node_rssi": body.get("node_rssi")}
+    q4 = body.get("node_snr_q4")
+    answer["node_snr"] = q4 / 4 if isinstance(q4, (int, float)) else None
+    pct = body.get("battery_pct")
+    answer["battery_pct"] = None if pct in (None, NO_BATTERY) else pct
+    return answer
 
 
 def _in_range(field: str, value, low: float, high: float):

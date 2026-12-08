@@ -43,7 +43,7 @@ from translate import (  # noqa: E402
     PROJECT, ContractViolation, MqttMessage, ProtocolError, decode, translate,
 )
 from serial_source import serial_lines, sink_to_frame_lines  # noqa: E402  (after translate: path)
-from polling import Poller  # noqa: E402
+from polling import Poller, PollError, answer_from_frame  # noqa: E402
 
 class SendFailed(Exception):
     """The broker did not take the message (connection down). It is kept and sent later."""
@@ -121,7 +121,8 @@ class Held:
 
 def run(lines: Iterable[str], send: Callable[[MqttMessage], None],
         clock=None, log: Callable[[str], None] = print, stats: Stats | None = None,
-        capacity: int = HOLD_CAPACITY, outbox_capacity: int = OUTBOX_CAPACITY) -> Stats:
+        capacity: int = HOLD_CAPACITY, outbox_capacity: int = OUTBOX_CAPACITY,
+        poller=None) -> Stats:
     """The loop. `send` publishes one message; `clock` is the receiving device's clock
     (gateway/clock.py, default: this PC's clock, always synced).
     Pass your own `stats` to keep the counts if the loop is interrupted (Ctrl+C).
@@ -133,7 +134,10 @@ def run(lines: Iterable[str], send: Callable[[MqttMessage], None],
 
     If `send` raises SendFailed (broker unreachable), that message and every later one wait
     in an outbox, in order, and are retried each time a frame arrives. Nothing is published
-    out of order, so the broker's retained value is always the newest one."""
+    out of order, so the broker's retained value is always the newest one.
+
+    `poller` (polling.Poller, polling demo): its poll messages go through the same outbox,
+    and POLL_RESPONSE frames become v0.2 poll_response messages instead of v0.1 ones."""
     clock = clock if clock is not None else SystemClock()
     stats = stats if stats is not None else Stats()
     held: deque[Held] = deque()
@@ -175,7 +179,7 @@ def run(lines: Iterable[str], send: Callable[[MqttMessage], None],
             log(f"clock synced: publishing {len(held)} held frame(s)")
             stats.waiting_since = None
         while held and clock.synced():
-            for number, message in translate_held(held.popleft(), clock, stats, log):
+            for number, message in translate_held(held.popleft(), clock, stats, log, poller):
                 if older_tag_sighting(message, newest_tag):
                     stats.older_tags += 1
                     stats.count("tag sighting older than the one already published")
@@ -185,6 +189,12 @@ def run(lines: Iterable[str], send: Callable[[MqttMessage], None],
 
     try:
         for number, line in enumerate(lines, 1):
+            if poller is not None:
+                polls = poller.take_pending()
+                for message in polls:
+                    queue(number, message)
+                if polls:
+                    drain()
             try:
                 parsed = parse_line(line)
             except ValueError as exc:
@@ -241,10 +251,14 @@ def older_tag_sighting(message: MqttMessage, newest: dict[str, str]) -> bool:
     return False
 
 
-def translate_held(item: Held, clock, stats: Stats,
-                   log: Callable[[str], None]) -> list[tuple[int, MqttMessage]]:
+def translate_held(item: Held, clock, stats: Stats, log: Callable[[str], None],
+                   poller=None) -> list[tuple[int, MqttMessage]]:
     """Translate one held frame with its real receive time."""
     received_at = clock.wall_at(item.rx_mono)
+    if poller is not None:
+        polled = translate_poll_frame(item, poller, stats, log)
+        if polled is not None:
+            return polled
     try:
         result = translate(item.frame, received_at, rssi=item.rssi, snr=item.snr)
     except ContractViolation as exc:
@@ -256,6 +270,35 @@ def translate_held(item: Held, clock, stats: Stats,
         stats.skipped += 1
         stats.count(f"skipped: {result.skipped}")
     return [(item.number, message) for message in result.messages]
+
+
+def translate_poll_frame(item: Held, poller, stats: Stats,
+                         log: Callable[[str], None]) -> list[tuple[int, MqttMessage]] | None:
+    """Polling demo frames. None = not a polling frame, translate it as usual."""
+    frame = decode(item.frame)
+    kind = frame.get("type")
+    if kind == "POLL":                       # another Gateway's poll: not ours to publish
+        stats.skipped += 1
+        stats.count("skipped: POLL heard from another Gateway")
+        return []
+    if kind != "POLL_RESPONSE":
+        return None
+    if item.rssi is None or item.snr is None:
+        stats.skipped += 1
+        stats.count("skipped: POLL_RESPONSE without the Gateway's RSSI/SNR")
+        log(f"line {item.number}: POLL_RESPONSE without rssi/snr, not published")
+        return []
+    try:
+        # The node's clock is not synced in the polling firmware, so the Gateway's receive
+        # time is the timestamp (timestamp_source "gateway", v0.1 section 5.5).
+        message = poller.response_message(answer_from_frame(frame), item.rx_mono,
+                                          item.rssi, item.snr)
+    except PollError as exc:
+        stats.skipped += 1
+        stats.count("skipped: poll answer not published")
+        log(f"line {item.number}: poll answer not published ({exc})")
+        return []
+    return [(item.number, message)]
 
 
 def vector_lines() -> list[str]:
@@ -349,6 +392,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--poll-interval", type=float, metavar="S",
                     help="with --serial: polling demo, send the board `poll <id>` every S s "
                          "(contract v0.2 DRAFT, PR #53: only with --dry-run until approved)")
+    ap.add_argument("--names", metavar="FILE",
+                    help="with --poll-interval: JSON {device_id: name} for poll_response `name`")
     ap.add_argument("--gateway-id", default="gw-01",
                     help="this Gateway's id in v0.2 poll messages (default gw-01)")
     ap.add_argument("--dry-run", action="store_true", help="print messages, do not connect")
@@ -364,19 +409,20 @@ def main(argv: list[str] | None = None) -> int:
             ap.error("--poll-interval: contract v0.2 is a draft (PR #53), so polls and answers "
                      "may not be published yet. Add --dry-run.")
 
+    poller = None
     if args.vectors:
         lines = vector_lines()
     elif args.serial:
         keep = open(args.log, "a", encoding="utf-8") if args.log else None
         on_tick = None
         if args.poll_interval is not None:
-            poller = Poller(args.gateway_id, SystemClock(), interval_s=args.poll_interval)
+            names = json.loads(Path(args.names).read_text(encoding="utf-8")) if args.names else {}
+            poller = Poller(args.gateway_id, SystemClock(), interval_s=args.poll_interval,
+                            names=names)
 
             def on_tick(link):
-                issued = poller.issue(lambda text: (link.write(text.encode("ascii")),
-                                                    link.flush()))
-                if issued is not None:
-                    print_sender(poller.poll_message(issued))
+                poller.issue_and_queue(lambda text: (link.write(text.encode("ascii")),
+                                                     link.flush()))
             print(f"polling every {args.poll_interval:g} s as {args.gateway_id} "
                   "(v0.2 draft, dry run)")
         lines = sink_to_frame_lines(serial_lines(args.serial, set_time=not args.no_set_time,
@@ -395,7 +441,7 @@ def main(argv: list[str] | None = None) -> int:
         send, close = mqtt_sender(args)
     stats = Stats()
     try:
-        run(lines, send, stats=stats)
+        run(lines, send, stats=stats, poller=poller)
     except KeyboardInterrupt:
         print("\nstopped")
     finally:

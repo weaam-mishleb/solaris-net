@@ -51,8 +51,13 @@ def sink_to_frame_lines(raw: Iterable[str], log: Callable[[str], None] = print,
         if kind == "time":
             log(f"board clock set: unix {event.get('unix')} (its ACKs now give the nodes this time)")
             continue
-        if kind in ERROR_EVENTS:
+        if kind in ERROR_EVENTS or kind == "poll_error":
             log(f"board: {text}")
+            continue
+        if kind == "poll_sent":
+            # The board transmitted a poll (SCRUM-63). Passed on as a comment line so the
+            # publishing loop wakes up and sends the poll message even if no node answers.
+            yield f"# poll_sent {event.get('poll_id')}"
             continue
         if kind != "rx" or "frame" not in event:
             continue

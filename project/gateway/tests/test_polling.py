@@ -205,6 +205,88 @@ def test_publish_refuses_polling_without_dry_run_while_v02_is_a_draft():
         raise AssertionError(f"expected a refusal for {argv}")
 
 
+# ---- wired into publish.run (POLL_RESPONSE frames from the board, SCRUM-62/63) ----------
+# main's codec does not know 0x0C/0x0D yet (they come with Weaam's feature/mesh-polling), so
+# these tests stand in a decoder that returns what that codec returns for them.
+
+RESPONSE_HEX = "0d01"                  # stand-in bytes; only the stand-in decoder reads them
+POLL_HEX = "0c01"
+
+
+def stand_in_decoder(real):
+    def decode(data: bytes):
+        if data.hex() == RESPONSE_HEX:
+            return {"type": "POLL_RESPONSE", "device_id": "631fb25d", "seq": 7,
+                    "timestamp": 0, "status": 16,
+                    "body": {"poll_id": 0, "node_rssi": -96, "node_snr_q4": 22,
+                             "battery_pct": 255}}
+        if data.hex() == POLL_HEX:
+            return {"type": "POLL", "device_id": "ffffffff", "body": {"poll_id": 9}}
+        return real(data)
+    return decode
+
+
+def test_answer_from_frame_reads_the_poll_response_body():
+    from polling import answer_from_frame
+    frame = {"type": "POLL_RESPONSE", "device_id": "631fb25d",
+             "body": {"poll_id": 5, "node_rssi": -101, "node_snr_q4": -27, "battery_pct": 84}}
+    assert answer_from_frame(frame) == {"device_id": "631fb25d", "poll_id": 5,
+                                        "node_rssi": -101, "node_snr": -6.75, "battery_pct": 84}
+    frame["body"]["battery_pct"] = 255          # 255 = no battery reading: no `percentage`
+    assert answer_from_frame(frame)["battery_pct"] is None
+
+
+def test_run_publishes_the_poll_then_each_answer_in_order():
+    poller, clock = synced_poller(names={"631fb25d": "Node A"})
+    real = publish.decode
+    publish.decode = stand_in_decoder(real)
+    try:
+        poller.issue_and_queue(lambda _c: None)          # the serial loop sent `poll 0`
+
+        def lines():
+            yield "# poll_sent 0"                         # the board: poll transmitted
+            clock.advance(2.15)
+            yield f"{RESPONSE_HEX} -98.0 4.25"            # Node A answers 2.15 s later
+            yield f"{POLL_HEX} -60.0 9.0"                 # another Gateway's poll: ignored
+
+        sent = []
+        stats = publish.run(lines(), sent.append, clock=clock, log=lambda _m: None,
+                            poller=poller)
+    finally:
+        publish.decode = real
+    assert [m.topic for m in sent] == ["solaris/gateway/gw-01/poll",
+                                       "solaris/nodes/631fb25d/poll_response"]
+    p = sent[1].payload
+    assert (p["poll_id"], p["response_delay_ms"], p["rssi"], p["snr"]) == (0, 2150, -98, 4.25)
+    assert (p["node_rssi"], p["node_snr"], p["name"]) == (-96, 5.5, "Node A")
+    assert "percentage" not in p and p["timestamp_source"] == "gateway"
+    assert stats.published == 2 and stats.skipped == 1
+
+
+def test_an_answer_without_the_gateways_rssi_is_not_published():
+    poller, clock = synced_poller()
+    real = publish.decode
+    publish.decode = stand_in_decoder(real)
+    try:
+        poller.issue_and_queue(lambda _c: None)
+        sent = []
+        stats = publish.run([RESPONSE_HEX], sent.append, clock=clock, log=lambda _m: None,
+                            poller=poller)
+    finally:
+        publish.decode = real
+    assert [m.payload["type"] for m in sent] == ["poll"] and stats.skipped == 1
+
+
+def test_the_board_s_poll_sent_wakes_the_loop_and_poll_error_is_logged():
+    from serial_source import sink_to_frame_lines
+    seen = []
+    out = list(sink_to_frame_lines(['{"event":"poll_sent","poll_id":42,"ms":123}',
+                                    '{"event":"poll_error","poll_id":43,"err":-2}'],
+                                   log=seen.append))
+    assert out == ["# poll_sent 42"] and publish.parse_line(out[0]) is None
+    assert any("poll_error" in m for m in seen)
+
+
 if __name__ == "__main__":
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_")]
     failed = 0

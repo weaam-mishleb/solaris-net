@@ -149,9 +149,10 @@ python gateway/tools/rssi_report.py mqtt.log --points points.csv --date 2026-12-
 python gateway/tests/test_rssi_report.py
 ```
 
-Still to do once the radio frames exist (SCRUM-62): decode POLL_RESPONSE in the publishing
-loop and hand it to `Poller.response_message()`, and send the v0.2 messages through the
-outage buffer instead of printing them.
+With the board on `feature/mesh-polling` (SCRUM-62/63): the board prints each POLL_RESPONSE as
+an `rx` line; `publish.run()` turns it into `poll_response` (node SNR = `node_snr_q4 / 4`,
+`battery_pct` 255 = no `percentage`) and sends the poll messages through the same outbox, in
+order. `--names FILE` (JSON `{device_id: name}`) fills `name`. Not tried on boards yet.
 
 Publisher end to end, against any running broker: start `gateway/tools/watch.py` in one
 terminal, run `python gateway/publish.py --vectors` in another. The watcher shows the
