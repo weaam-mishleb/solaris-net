@@ -40,7 +40,7 @@ from typing import Callable, Iterable
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from clock import SystemClock  # noqa: E402
 from translate import (  # noqa: E402
-    PROJECT, ContractViolation, MqttMessage, ProtocolError, decode, translate,
+    PROJECT, ContractViolation, MqttMessage, ProtocolError, decode, iso_utc, translate,
 )
 from serial_source import serial_lines, sink_to_frame_lines  # noqa: E402  (after translate: path)
 from polling import Poller, PollError, answer_from_frame  # noqa: E402
@@ -421,8 +421,14 @@ def main(argv: list[str] | None = None) -> int:
                             names=names)
 
             def on_tick(link):
-                poller.issue_and_queue(lambda text: (link.write(text.encode("ascii")),
-                                                     link.flush()))
+                issued = poller.issue_and_queue(lambda text: (link.write(text.encode("ascii")),
+                                                              link.flush()))
+                if issued is not None and keep is not None:
+                    # The USB log alone then holds the whole RSSI test: polls and answers.
+                    keep.write(json.dumps({"event": "poll_issued", "poll_id": issued.poll_id,
+                                           "sent_ts": iso_utc(issued.sent_at),
+                                           "interval_s": poller.interval_s}) + "\n")
+                    keep.flush()
             print(f"polling every {args.poll_interval:g} s as {args.gateway_id} "
                   "(v0.2 draft, dry run)")
         lines = sink_to_frame_lines(serial_lines(args.serial, set_time=not args.no_set_time,

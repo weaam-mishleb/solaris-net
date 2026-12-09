@@ -8,12 +8,15 @@ node. The nodes are moved away step by step; a points file says when they stood 
 This tool puts the two together: per distance and per node, how many polls were answered and
 what signal was measured on each side.
 
+    python gateway/tools/rssi_report.py usb.jsonl --points points.csv --date 2026-12-10
     python gateway/tools/rssi_report.py mqtt.log --points points.csv --date 2026-12-10
     python gateway/tools/rssi_report.py mqtt.log --points points.csv --date 2026-12-10 \\
         --csv results.csv --plot rssi.png
 
-Messages: any text file with one v0.2 message per line. The JSON object on the line is used,
-so the MQTT recording (`topic {json}`) and publish.py's dry-run print both work.
+Messages: any text file with one JSON object per line. The Gateway's USB log alone is enough
+(publish.py --serial ... --poll-interval 20 --log usb.jsonl): it holds every poll issued and
+every POLL_RESPONSE with both sides' RSSI/SNR. v0.2 messages also work: the MQTT recording
+(`topic {json}`) or publish.py's dry-run print.
 
 Points file (CSV, header row), one row per stop:
 
@@ -64,8 +67,30 @@ def parse_ts(text: str) -> datetime:
     return datetime.fromisoformat(text.replace("Z", "+00:00"))
 
 
+def from_usb_log(event: dict) -> dict | None:
+    """A line of the Gateway's USB log (publish.py --log) as a v0.2-like message, or None.
+    `poll_issued` is written by publish.py for each poll; an `rx` line with a POLL_RESPONSE
+    frame is the board's report of an answer (rx_unix = the board's clock, set from the PC)."""
+    kind = event.get("event")
+    if kind == "poll_issued":
+        return {"type": "poll", "poll_id": event.get("poll_id"), "sent_ts": event.get("sent_ts")}
+    frame = event.get("frame") or {}
+    if kind != "rx" or frame.get("type") != "POLL_RESPONSE" or event.get("rx_unix") is None:
+        return None
+    body = frame.get("body") or {}
+    q4 = body.get("node_snr_q4")
+    pct = body.get("battery_pct")
+    return {"type": "poll_response", "device_id": frame.get("device_id"),
+            "poll_id": body.get("poll_id"),
+            "gw_received_at": datetime.fromtimestamp(event["rx_unix"], timezone.utc).isoformat(),
+            "rssi": event.get("rssi"), "snr": event.get("snr"),
+            "node_rssi": body.get("node_rssi"), "node_snr": q4 / 4 if q4 is not None else None,
+            "percentage": None if pct in (None, 255) else pct}
+
+
 def read_messages(lines) -> tuple[list[dict], list[dict]]:
-    """(polls, answers) from lines that each carry one v0.2 JSON message."""
+    """(polls, answers) from lines that each carry one JSON object: v0.2 messages (MQTT
+    recording, dry-run print) or the Gateway's USB log (publish.py --log)."""
     polls, answers = [], []
     for line in lines:
         start = line.find("{")
@@ -77,7 +102,11 @@ def read_messages(lines) -> tuple[list[dict], list[dict]]:
             continue
         if not isinstance(msg, dict):
             continue
-        if msg.get("type") == "poll" and "sent_ts" in msg:
+        if "event" in msg:
+            msg = from_usb_log(msg)
+            if msg is None:
+                continue
+        if msg.get("type") == "poll" and msg.get("sent_ts"):
             polls.append(msg)
         elif msg.get("type") == "poll_response" and "gw_received_at" in msg:
             answers.append(msg)

@@ -127,6 +127,28 @@ def test_full_iso_times_need_no_date():
     assert stops[0].end - stops[0].start == timedelta(minutes=2)
 
 
+def test_the_usb_log_alone_is_enough():
+    """publish.py --log writes poll_issued; the board writes rx lines with POLL_RESPONSE."""
+    sent = "2026-12-10T08:00:00.000Z"                   # 10:00 in Israel
+    lines = [
+        json.dumps({"event": "poll_issued", "poll_id": 7, "sent_ts": sent, "interval_s": 20}),
+        json.dumps({"event": "poll_sent", "poll_id": 7, "ms": 1234}),
+        json.dumps({"event": "rx", "rssi": -98.0, "snr": 4.25, "hops": 0,
+                    "rx_unix": 1796889602, "frame": {"type": "POLL_RESPONSE",
+                    "device_id": "631fb25d", "body": {"poll_id": 7, "node_rssi": -96,
+                                                      "node_snr_q4": 22, "battery_pct": 255}}}),
+        json.dumps({"event": "rx", "rssi": -70.0, "snr": 9.0, "rx_unix": 1796889603,
+                    "frame": {"type": "LOCATION", "device_id": "631fb25d", "body": {}}}),
+    ]
+    points = "distance_m,start,end\n5,09:59:50,10:01:00\n"
+    polls, answers, (nodes, table, outside) = report(lines, points)
+    assert len(polls) == 1 and len(answers) == 1 and outside == 0
+    a = answers[0]
+    assert (a["rssi"], a["node_rssi"], a["node_snr"], a["percentage"]) == (-98.0, -96, 5.5, None)
+    stop, sent_count, cells = table[0]
+    assert sent_count == 1 and cells["631fb25d"].answers == 1
+
+
 if __name__ == "__main__":
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_")]
     failed = 0
