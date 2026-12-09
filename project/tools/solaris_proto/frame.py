@@ -40,11 +40,15 @@ MSG_TYPES = {
     0x09: "NETWORK_STATUS",
     0x0A: "LOCATION",
     0x0B: "TAG_REPORT",
+    0x0C: "POLL",           # polling demo (SCRUM-62): Gateway -> every node
+    0x0D: "POLL_RESPONSE",  # polling demo (SCRUM-62): node -> Gateway
 }
+BROADCAST_DEVICE_ID = "ffffffff"  # header device_id of a POLL
+BATTERY_PCT_UNKNOWN = 255         # POLL_RESPONSE with no battery reading
 MSG_IDS = {name: code for code, name in MSG_TYPES.items()}
 AUTH_REQUIRED = {"CONFIG_UPDATE", "COMMAND"}
 DEFAULT_PRIORITY = {"ERROR": 0, "CONFIG_UPDATE": 1, "COMMAND": 1, "ACK": 1, "HEARTBEAT": 3, "NETWORK_STATUS": 3,
-                    "LOCATION": 3}
+                    "LOCATION": 3, "POLL": 1, "POLL_RESPONSE": 1}
 DEFAULT_ACK = {"CONFIG_UPDATE", "COMMAND", "ERROR"}
 
 # code: (name, unit, scale exponent, valid min, valid max)
@@ -73,6 +77,8 @@ _FIXED = {
     "ERROR": (("ref_msg_id", "code", "detail"), "<HHH"),
     "NETWORK_STATUS": (("hops", "rssi", "snr_q4", "neighbor_count", "tx_retries", "tx_drops"), "<BbbBHH"),
     "LOCATION": (("lat_e7", "lon_e7", "alt_m", "satellites", "fix_age_s"), "<iihBH"),
+    "POLL": (("poll_id",), "<I"),
+    "POLL_RESPONSE": (("poll_id", "node_rssi", "node_snr_q4", "battery_pct"), "<IbbB"),
 }
 
 
@@ -97,6 +103,8 @@ def _valid_position(b: dict) -> bool:
 def _check_fields(name: str, b: dict) -> None:
     """Field rules shared by decode() and encode(), as in the C++ codec."""
     if name == "BATTERY_STATUS" and b["pct"] > 100:
+        raise ProtocolError("field_range")
+    if name == "POLL_RESPONSE" and 100 < b["battery_pct"] != BATTERY_PCT_UNKNOWN:
         raise ProtocolError("field_range")
     if name == "LOCATION" and (b["satellites"] < 1 or not _valid_position(b)):
         raise ProtocolError("field_range")  # satellites = 0 means "no fix": never sent
