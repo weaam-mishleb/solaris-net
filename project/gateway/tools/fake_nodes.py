@@ -13,6 +13,8 @@ Usage (from project/):
     python gateway/tools/fake_nodes.py --publish --tags 12  # + node positions and 12 tags (map)
     python gateway/tools/fake_nodes.py --publish --gateway-sync-after 12
                                      # Gateway clock unsynced for 12 s: frames wait, then go out
+    python gateway/tools/fake_nodes.py --poll-demo --distance 80
+                                     # polling demo: answers after 2/10/15 s, RSSI for 80 m
 
 Without --publish it prints one line per frame, `<hex> <rssi> <snr>`, the input format of
 gateway/publish.py. Ctrl+C stops it.
@@ -21,6 +23,7 @@ gateway/publish.py. Ctrl+C stops it.
 from __future__ import annotations
 
 import argparse
+import math
 import os
 import random
 import sys
@@ -33,6 +36,7 @@ GATEWAY = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(GATEWAY))
 import publish  # noqa: E402  (also puts tools/ on the path)
 from clock import SyncAfterClock, SystemClock  # noqa: E402
+from polling import POLL_INTERVAL_S, PollError, Poller  # noqa: E402
 from solaris_proto import encode  # noqa: E402
 
 STATUS_CLOCK_UNSYNCED = 0x10
@@ -141,6 +145,101 @@ def frame_lines(nodes: list[FakeNode], rounds: int, interval: float, battery_eve
         round_no += 1
 
 
+# ---- polling demo (SCRUM-65, contract v0.2 DRAFT) -------------------------------------
+# The Gateway polls, and each node answers after its own delay. Until the POLL_RESPONSE
+# frame exists (SCRUM-62) these nodes give the answer as a plain dict, which is what
+# polling.Poller.response_message() takes.
+
+# Link model for fake RSSI: log-distance path loss, anchored on the field test of 30.11
+# (about -103 dBm at about 140 m, SCRUM-44). Exponent 2.7: open ground, antennas low.
+RSSI_AT_140_M = -103.0
+PATH_LOSS_EXPONENT = 2.7
+NOISE_FLOOR_DBM = -96.0      # effective, not thermal (-120): on 30.11 delivery already fell at
+                             # -103 dBm, so SNR there was a few dB below zero
+SNR_MAX_DB = 13.0            # the SX1262 reports at most about this, close or far
+SNR_MIN_DB = -10.0           # SF8 cannot decode below about this: the frame is lost
+
+
+def fake_rssi(distance_m: float, rng: random.Random) -> float:
+    d = max(distance_m, 1.0)
+    return RSSI_AT_140_M - 10 * PATH_LOSS_EXPONENT * math.log10(d / 140.0) + rng.gauss(0, 2.0)
+
+
+def fake_snr(rssi: float, rng: random.Random) -> float:
+    return min(SNR_MAX_DB, rssi - NOISE_FLOOR_DBM + rng.gauss(0, 1.0))
+
+
+@dataclass
+class FakePollNode:
+    device_id: str
+    name: str
+    delay_s: float             # how long after a poll this node answers
+    distance_m: float = 20.0   # from the Gateway
+    battery_pct: int = 95
+
+    def answer(self, poll_id: int, rng: random.Random):
+        """(delay s, answer dict, rssi at the Gateway, snr at the Gateway), or None when the
+        poll or the answer is too weak to decode."""
+        node_rssi = fake_rssi(self.distance_m, rng)          # the node hearing the poll
+        node_snr = fake_snr(node_rssi, rng)
+        if node_snr < SNR_MIN_DB:
+            return None                                       # the node never heard the poll
+        gw_rssi = fake_rssi(self.distance_m, rng)             # the Gateway hearing the answer
+        gw_snr = fake_snr(gw_rssi, rng)
+        if gw_snr < SNR_MIN_DB:
+            return None
+        airtime_s = rng.uniform(0.08, 0.2)
+        answer = {"device_id": self.device_id, "poll_id": poll_id,
+                  "node_rssi": round(max(-200.0, min(0.0, node_rssi))),
+                  "node_snr": round(node_snr * 4) / 4,          # SNR comes in 0.25 dB steps
+                  "battery_pct": self.battery_pct}
+        return (self.delay_s + airtime_s, answer,
+                round(max(-200.0, min(0.0, gw_rssi))), round(gw_snr * 4) / 4)
+
+
+def make_poll_nodes(distance_m: float = 20.0) -> list[FakePollNode]:
+    """The demo's three nodes: answers after 2, 10 and 15 s (PR #53 OQ2)."""
+    return [FakePollNode("f0000001", "Node 1", 2.0, distance_m, 97),
+            FakePollNode("f0000002", "Node 2", 10.0, distance_m, 88),
+            FakePollNode("f0000003", "Node 3", 15.0, distance_m, 76)]
+
+
+def poll_demo(nodes: list[FakePollNode], poller, rounds: int, wait: Callable[[float], None],
+              send: Callable, rng: random.Random, board: Callable[[str], None] = lambda _c: None,
+              log: Callable[[str], None] = print) -> dict:
+    """Run `rounds` polls (0 = forever): each one sent to `board` and published, then every
+    node's answer published at its delay. `wait(s)` lets s seconds pass (time.sleep, or a
+    test clock's advance). Returns counts."""
+    counts = {"polls": 0, "answers": 0, "lost": 0, "rejected": 0}
+    round_no = 0
+    while rounds == 0 or round_no < rounds:
+        while not poller.due():
+            wait(0.5)
+        issued = poller.issue(board)
+        counts["polls"] += 1
+        send(poller.poll_message(issued))
+        replies = []
+        for node in nodes:
+            reply = node.answer(issued.poll_id, rng)
+            if reply is None:
+                counts["lost"] += 1
+                log(f"poll {issued.poll_id}: no answer from {node.name} ({node.distance_m:g} m)")
+            else:
+                replies.append(reply)
+        elapsed = 0.0
+        for delay_s, answer, rssi, snr in sorted(replies, key=lambda r: r[0]):
+            wait(delay_s - elapsed)
+            elapsed = delay_s
+            try:
+                send(poller.response_message(answer, poller.clock.monotonic(), rssi, snr))
+                counts["answers"] += 1
+            except PollError as exc:
+                counts["rejected"] += 1
+                log(f"poll {issued.poll_id}: answer not published ({exc})")
+        round_no += 1
+    return counts
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Fake field nodes sending binary frames")
     ap.add_argument("--nodes", type=int, default=3, help="how many nodes (default 3)")
@@ -166,9 +265,29 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--port", type=int, default=int(os.getenv("SOLARIS_MQTT_PORT", "1883")))
     ap.add_argument("--user", default=os.getenv("SOLARIS_MQTT_USER"))
     ap.add_argument("--password", default=os.getenv("SOLARIS_MQTT_PASSWORD"))
+    ap.add_argument("--poll-demo", action="store_true",
+                    help="polling demo instead: 3 nodes answer each poll after 2/10/15 s; "
+                         "prints the v0.2 DRAFT messages (never published, PR #53)")
+    ap.add_argument("--poll-interval", type=float, default=POLL_INTERVAL_S, metavar="S",
+                    help="with --poll-demo: seconds between polls (20)")
+    ap.add_argument("--distance", type=float, default=20.0, metavar="M",
+                    help="with --poll-demo: the nodes' distance from the Gateway, for RSSI (20)")
     args = ap.parse_args(argv)
 
     rng = random.Random(args.seed)
+    if args.poll_demo:
+        nodes = make_poll_nodes(args.distance)
+        poller = Poller("gw-01", SystemClock(), interval_s=args.poll_interval,
+                        names={n.device_id: n.name for n in nodes})
+        print(f"polling demo: 3 nodes at {args.distance:g} m, a poll every "
+              f"{args.poll_interval:g} s (v0.2 draft, print only). Ctrl+C to stop.")
+        try:
+            counts = poll_demo(nodes, poller, args.count, time.sleep, publish.print_sender, rng)
+        except KeyboardInterrupt:
+            print("\nstopped")
+            return 0
+        print(" ".join(f"{k}={v}" for k, v in counts.items()))
+        return 0
     lines = frame_lines(make_nodes(args.nodes, args.lat, args.lon), args.count, args.interval,
                         args.battery_every, args.loss, rng, tags=args.tags)
     if not args.publish:
