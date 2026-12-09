@@ -127,6 +127,33 @@ python gateway/tools/fake_nodes.py --publish --gateway-sync-after 12
                        # Gateway clock unsynced for 12 s: frames wait, then go out with their real times
 ```
 
+### Polling demo (SCRUM-65, contract v0.2 DRAFT, PR #53)
+
+The Gateway sends a poll every 20 s and each node answers after its own delay (2, 10, 15 s),
+with RSSI/SNR measured on both sides. `polling.py` holds the timing and the v0.2 messages.
+v0.2 is not approved yet, so nothing is published: only `--dry-run`.
+
+```bash
+python gateway/tools/fake_nodes.py --poll-demo --distance 80   # 3 fake nodes at 80 m, printed
+python gateway/publish.py --serial COM7 --poll-interval 20 --dry-run
+                       # sends the board `poll <id>` every 20 s (needs SCRUM-63 on the board)
+python gateway/tests/test_polling.py
+```
+
+Results of the RSSI test: the v0.2 messages (MQTT recording or the dry-run print) plus a
+points file (`distance_m,start,end`, local times) give per distance and per node the answered
+polls and the RSSI/SNR on both sides; `--csv` and `--plot` (matplotlib) are optional:
+
+```bash
+python gateway/tools/rssi_report.py mqtt.log --points points.csv --date 2026-12-10 --plot rssi.png
+python gateway/tests/test_rssi_report.py
+```
+
+With the board on `feature/mesh-polling` (SCRUM-62/63): the board prints each POLL_RESPONSE as
+an `rx` line; `publish.run()` turns it into `poll_response` (node SNR = `node_snr_q4 / 4`,
+`battery_pct` 255 = no `percentage`) and sends the poll messages through the same outbox, in
+order. `--names FILE` (JSON `{device_id: name}`) fills `name`. Not tried on boards yet.
+
 Publisher end to end, against any running broker: start `gateway/tools/watch.py` in one
 terminal, run `python gateway/publish.py --vectors` in another. The watcher shows the
 heartbeat and battery messages as `[LIVE]`; the publisher's summary counts the rest.
