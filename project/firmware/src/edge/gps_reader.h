@@ -12,6 +12,10 @@ namespace edge_gps {
 // Opens Serial1 on the GPS pins. Power is board_power's setGpsPower().
 void begin();
 
+// Asks the receiver to use GPS, BeiDou and GLONASS together (L76K "$PCAS04,7";
+// a u-blox ignores it). More satellites in view, faster first fix (SCRUM-42).
+void configure();
+
 // Feeds whatever NMEA has arrived to the parser. Call often while waiting.
 void poll();
 

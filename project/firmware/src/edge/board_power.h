@@ -48,6 +48,11 @@ struct BoardSensors {
 };
 BoardSensors readBoardSensors();
 
+// Field demo: every sensor rail MeshCore and LilyGO keep on (ALDO1, ALDO2, BLDO1,
+// BLDO2), on for the whole wake-up instead of only around a read. The QMI8658's
+// supply is one of them (SCRUM-41).
+void setSensorRails(bool on);
+
 // USB is plugged in (VBUS present).
 bool usbPowered();
 

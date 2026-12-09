@@ -24,6 +24,11 @@ void begin() {
   started = true;
 }
 
+void configure() {
+  if (!started) return;
+  Serial1.print("$PCAS04,7*1E\r\n");
+}
+
 void poll() {
   if (!started) return;
   while (Serial1.available()) {
