@@ -1,5 +1,5 @@
 """
-polling.py - the polling demo on the Gateway side (SCRUM-65; contract v0.2 DRAFT, PR #53).
+polling.py - the polling demo on the Gateway side (SCRUM-65; contract v0.2, approved in #53).
 
 For the demo the Gateway asks and the nodes answer: every `interval_s` seconds the Gateway
 sends a poll on the radio, and each node answers after its own delay (e.g. 2, 10 and 15 s).
@@ -16,8 +16,8 @@ defined (SCRUM-62):
 `answer` is a plain dict with the POLL_RESPONSE fields. Once the codec decodes that frame,
 publish.py hands its body here; until then tools/fake_nodes.py makes such dicts.
 
-Contract v0.2 is a DRAFT: nothing may publish these topics until every reviewer approves it
-(PR #53). publish.py therefore only allows polling with --dry-run for now.
+Contract v0.2 was approved by every reviewer and merged on 09.12 (#53), so publish.py
+publishes these topics. The broker's ACL lets the Gateway's publisher user write them (#63).
 """
 
 from __future__ import annotations
