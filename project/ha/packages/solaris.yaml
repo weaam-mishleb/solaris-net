@@ -14,8 +14,8 @@
 #                           (contract v0.1 section 3.5; specs/005 User Story 0, field test)
 #   8. Field Console      - two sidebar pages (specs/005 User Story 9): the live Field Console and
 #                           the unchanged design simulator; files in ha/www/solaris (/local/solaris/)
-#   9. Polls (v0.2 DRAFT) - sensor.solaris_poll_state and solaris_poll_ingest: Online/Offline by
-#                           unanswered polls (SCRUM-58); local dev broker only until PR #53 is approved.
+#   9. Polls (v0.2)       - sensor.solaris_poll_state and solaris_poll_ingest: Online/Offline by
+#                           unanswered polls (SCRUM-58); contract v0.2 approved (#53, 09.12).
 #                           Shown by the "Polling demo" panel (ha/www/solaris/poll-demo.js, SCRUM-59)
 #
 # Concurrency rule: only the registry template sensor writes node state, and only in response
@@ -910,8 +910,8 @@ automation:
         event_data:
           device_ids: "{{ newly_offline }}"
 
-  # Polls and answers (contract v0.2 DRAFT, PR #53; SCRUM-58). Local dev broker only until #53 is
-  # approved (MOSQUITTO_ACL=acl.proposed). Checks each message like validate_v02_message, updates
+  # Polls and answers (contract v0.2, #53; SCRUM-58). The default `acl` grants the topics since #53
+  # was merged. Checks each message like validate_v02_message, updates
   # sensor.solaris_poll_state (its only writer), and turns missed polls into Online/Offline on
   # solaris/ha/nodes/<id>/online with the same notification as the time-based sweep: a node is
   # Offline after solaris_offline_missed_reports polls in a row without its answer (3 x 20 s).
@@ -1536,10 +1536,10 @@ panel_custom:
     url_path: network-design
     module_url: /local/solaris/network-design.js?v=1
     require_admin: false
-  # Contract v0.2 DRAFT (PR #53): node cards and the poll timeline from sensor.solaris_poll_state.
+  # Contract v0.2 (#53): node cards and the poll timeline from sensor.solaris_poll_state.
   - name: solaris-poll-demo
-    sidebar_title: "Polling demo (v0.2 draft)"
+    sidebar_title: "Polling demo (v0.2)"
     sidebar_icon: mdi:radar
     url_path: poll-demo
-    module_url: /local/solaris/poll-demo.js?v=2
+    module_url: /local/solaris/poll-demo.js?v=3
     require_admin: false

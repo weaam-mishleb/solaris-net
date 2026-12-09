@@ -1,5 +1,5 @@
 """
-poll_feed.py - live polling-demo data for HQ, from Yair's fake nodes (contract v0.2 DRAFT).
+poll_feed.py - live polling-demo data for HQ, from Yair's fake nodes (contract v0.2, #53).
 
 This is an adapter, not a simulator: every poll and every node answer comes from
 gateway/tools/fake_nodes.py `poll_demo()` and gateway/polling.py `Poller` (PR #54, branch
@@ -7,9 +7,9 @@ feature/gateway-polling), imported from a read-only checkout you name with --gat
 Nothing of his is copied into this tree. This file only gives his loop an MQTT sender and,
 optionally, silences some nodes so the demo can show a node going Offline.
 
-    LOCAL DEV BROKER ONLY. Contract v0.2 is a draft (PR #53): until it is approved, its topics
-    may be published only to a broker on this machine started with MOSQUITTO_ACL=acl.proposed.
-    Any other host is refused; there is no option to override that.
+    LOCAL DEV BROKER ONLY. This is a dev tool: its nodes are fake, so it publishes only to a
+    broker on this machine, never to a shared or server broker where its polls would mix with
+    a real Gateway's. Any other host is refused; there is no option to override that.
 
 Usage (from project/; the checkout is e.g. `git worktree add --detach ../solaris-gw-polling
 origin/feature/gateway-polling`):
@@ -70,7 +70,7 @@ def silence(nodes, ids: set[str], after: int, polls_seen: list[int]) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Polling-demo feed for HQ (v0.2 DRAFT, local dev broker only)")
+    ap = argparse.ArgumentParser(description="Polling-demo feed for HQ (fake nodes, local dev broker only)")
     ap.add_argument("--gateway-dir", required=True, type=Path,
                     help="gateway/ folder of a read-only checkout of feature/gateway-polling (PR #54)")
     ap.add_argument("--interval", type=float, default=20.0, help="seconds between polls (20, PR #53 OQ2)")

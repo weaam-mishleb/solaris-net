@@ -1,8 +1,7 @@
 # Solaris Net MQTT Contract v0.2 — DRAFT (polling demo)
 
-**Status**: **PROPOSAL, not agreed.** Nothing may publish these topics until every reviewer
-approves (the open questions were closed on 05.12, see Decisions below). Until then
-`mqtt-v0.1.md` is the only normative contract.
+**Status**: **APPROVED.** Open questions decided on 05.12 (see Decisions below); PR #53 merged
+on 09.12. Normative together with `mqtt-v0.1.md`.
 **Change type**: additive minor version (v0.1 §5.3). **Every v0.1 topic, field and rule stays
 exactly as it is.** v0.2 = v0.1 + the two topics below.
 **Ticket**: SCRUM-55 · implementation follows in SCRUM-56–59 (ingestor, HA, console), after

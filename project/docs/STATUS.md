@@ -15,23 +15,23 @@ links. Paths are relative to `project/` unless they start with `../`.
 
 ## 2026-12-09: polling demo at HQ (contract v0.2 DRAFT, SCRUM-56 to SCRUM-59)
 
-Branch **`feature/polling-hq`** (worktree `../solaris-polling`), based on **`contract/v0.2-polling`
-(PR #53)**, not on main. PR body: `docs/pr/feature-polling-hq.md` (git-ignored, `gh` not logged in).
+Branch **`feature/polling-hq`** (worktree `../solaris-polling`), base **main** (#52 and #53 merged
+there on 09.12, contract v0.2 approved). PR body: `docs/pr/feature-polling-hq.md` (git-ignored, `gh` not
+logged in).
 
-- **Rule: local dev broker only until PR #53 is approved.** v0.2 topics go only to a broker on this
-  machine started with `MOSQUITTO_ACL=acl.proposed`; never to a shared or server broker. The default
-  `acl` lets nobody publish them. `simulator/tools/poll_feed.py` refuses any non-loopback host.
-- **SCRUM-56**: v0.2 schema, `validate_v02_message`, examples (5 valid, 12 invalid, 4 doc), the §5 lines
-  in `acl.proposed` only.
+- **v0.2 approved** (#53 merged 09.12): the §5 lines are in the default `acl` (`acl.proposed` proposes
+  nothing now) and `mqtt-v0.2.md` says APPROVED. `simulator/tools/poll_feed.py` (fake nodes) still
+  refuses any non-loopback broker: it is a dev tool.
+- **SCRUM-56**: v0.2 schema, `validate_v02_message`, examples (5 valid, 12 invalid, 4 doc).
 - **SCRUM-58**: HA marks a polled node Offline after 3 unanswered polls (`sensor.solaris_poll_state`);
   `poll_feed.py` runs Yair's `poll_demo()` (PR #54, read-only checkout `../solaris-gw-polling`) live.
-- **SCRUM-59**: panel "Polling demo (v0.2 draft)" at `/poll-demo` (`poll-demo.js?v=2`), a card per
+- **SCRUM-59**: panel "Polling demo (v0.2 draft)" at `/poll-demo` (`poll-demo.js?v=3`), a card per
   node and the poll timeline, en/he. Screenshots: `docs/pr/screens-polling/` (git-ignored).
 - **SCRUM-57**: migration `0006_polls` (`polls`, `poll_responses`, append-only, INFO audit
   `poll_unmatched`), memory + PostgreSQL, answer-to-poll matching, `report polls`, poll CSVs and a
   `polling` section in `report export`. See `ingestor/README.md`, "Polls and answers".
-- **Tests (2026-12-09)**: ingestor 237 passed on memory + PostgreSQL (throwaway `postgres:18.7`
-  container, never the stack DB); `ha/tests` 101 passed, 3 skipped; `build.py --check` OK; contracts
+- **Tests (2026-12-09)**: ingestor 242 passed on memory + PostgreSQL (throwaway `postgres:18.7`
+  container, never the stack DB); `ha/tests` 102 passed, 3 skipped; `build.py --check` OK; contracts
   v0.1 18/25/5 and v0.2 5/12/4 OK. The PR #54 cases need `SOLARIS_GATEWAY_POLLING_DIR`.
 - **Demo branch** `demo/2026-12-09` = main + #58 + #55 + #57 (server deploy note in
   `docs/deploy/server.md` §3.4 and §11). When #55 and #57 are both on main, `ha/tests/test_console.py`

@@ -73,7 +73,7 @@ def test_poll_state_has_one_writer_and_follows_node_removal():
 def test_polling_demo_panel_for_everyone_at_poll_demo():
     panel = {p["name"]: p for p in PKG["panel_custom"]}["solaris-poll-demo"]
     assert (panel["url_path"], panel["require_admin"]) == ("poll-demo", False)
-    assert panel["module_url"] == "/local/solaris/poll-demo.js?v=2"     # raise ?v= on every change of the module
+    assert panel["module_url"] == "/local/solaris/poll-demo.js?v=3"     # raise ?v= on every change of the module
 
 
 def test_polling_demo_panel_only_reads_the_poll_sensor():
@@ -90,13 +90,17 @@ def test_polling_demo_panel_only_reads_the_poll_sensor():
     assert "this.lang" not in src and "setAttribute" not in ctor
 
 
-def test_dev_acl_lets_ha_read_what_it_subscribes_to():
-    acl = (PROJECT / "docker" / "mosquitto" / "config" / "acl.proposed").read_text(encoding="utf-8")
+@pytest.mark.parametrize("name", ["acl", "acl.proposed"])
+def test_acl_lets_the_gateway_publish_and_ha_read_the_poll_topics(name):
+    """v0.2 was approved (#53, 09.12): its lines are in the default `acl`, and the dev ACL keeps them."""
+    acl = (PROJECT / "docker" / "mosquitto" / "config" / name).read_text(encoding="utf-8")
+    publisher = acl.split("user publisher", 1)[1].split("\nuser ", 1)[0]
+    assert "topic write solaris/gateway/+/poll" in publisher
+    assert "topic write solaris/nodes/+/poll_response" in publisher
     ha = acl.split("user homeassistant", 1)[1].split("\nuser ", 1)[0]
     assert "topic read solaris/gateway/+/poll" in ha
     assert "topic read solaris/nodes/#" in ha                     # covers poll_response
-    default = (PROJECT / "docker" / "mosquitto" / "config" / "acl").read_text(encoding="utf-8")
-    assert "solaris/gateway/+/poll" not in default                # v0.2 is a draft: dev ACL only
+    assert "solaris/gateway/+/status" not in acl.replace("# solaris/gateway/+/status", "")   # still reserved
 
 
 # --- the real templates, rendered -----------------------------------------------------------------

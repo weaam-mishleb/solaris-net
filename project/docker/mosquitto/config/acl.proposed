@@ -1,7 +1,7 @@
 # Solaris Net - DEV-ONLY broker ACL: `acl` plus topics proposed to the MQTT contract reviewers but
 # not merged yet. Select with MOSQUITTO_ACL=acl.proposed in docker/.env; never the default.
-# Proposed now: the v0.2 DRAFT poll topics (contracts/mqtt-v0.2.md section 5, PR #53, SCRUM-56).
-# LOCAL DEV BROKER ONLY until PR #53 is approved: never on a shared or server broker.
+# Proposed now: nothing. The v0.2 poll topics (contracts/mqtt-v0.2.md section 5) moved to `acl`
+# when PR #53 was merged (09.12).
 # When a new proposal is drafted, add it here first; once merged, move its lines to `acl`.
 #
 # Base: contracts/mqtt-v0.1.md section 6. No secrets here.
@@ -15,7 +15,7 @@ topic write solaris/nodes/+/heartbeat
 topic write solaris/nodes/+/location
 topic write solaris/nodes/+/sensors
 topic write solaris/tags/+/location
-# v0.2 DRAFT (PR #53)
+# v0.2 (contracts/mqtt-v0.2.md section 5, #53)
 topic write solaris/gateway/+/poll
 topic write solaris/nodes/+/poll_response
 
@@ -24,7 +24,7 @@ user homeassistant
 topic read solaris/nodes/#
 topic read solaris/tags/#
 topic read solaris/data/#
-# v0.2 DRAFT (PR #53); poll_response is already covered by solaris/nodes/#
+# v0.2 (#53); poll_response is already covered by solaris/nodes/#
 topic read solaris/gateway/+/poll
 topic readwrite solaris/ha/#
 topic readwrite homeassistant/#

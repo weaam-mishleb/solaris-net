@@ -12,7 +12,7 @@ keeps every node message as permanent history in PostgreSQL. It also:
 - computes **mesh latency** (`gw_received_at − timestamp` on `battery` and `heartbeat` when
   `timestamp_source` is `"node"`, contract v0.1 §5.5; `location_age_sec` on `location`) and flags
   sudden voltage and latency changes with a z-score on a sliding window;
-- stores **polls and poll answers** (contract v0.2 DRAFT, PR #53; local dev broker only until it is approved);
+- stores **polls and poll answers** (contract v0.2, #53);
 - answers KPI questions with a small report CLI (`delivery`, `latency`, `stats`, `audit`, `tags`, `sensors`,
   `polls`).
 
@@ -199,11 +199,10 @@ python -m ingestor.report sensors --since 2026-11-29T00:00Z --latest --device ma
 `--latest` gives the newest reading of each node and `sensor_id`. Tests: `ingestor/tests/test_sensors.py`
 (the pipeline cases skip until the contract with `sensors` is in `contracts/`).
 
-## Polls and answers (contract v0.2 DRAFT, PR #53, SCRUM-57)
+## Polls and answers (contract v0.2, #53, SCRUM-57)
 
-**Draft.** Until PR #53 is approved, v0.2 topics are published only to a local dev broker started with
-`MOSQUITTO_ACL=acl.proposed`; the default `acl` lets nobody write them, so on a normal stack these tables
-stay empty. The ingestor subscribes to `solaris/gateway/+/poll` (the `observer` reads `solaris/#` under
+Contract v0.2 was approved (#53, 09.12): the default `acl` lets `publisher` write both topics. The
+dev feed `simulator/tools/poll_feed.py` (fake nodes) still publishes to a local broker only. The ingestor subscribes to `solaris/gateway/+/poll` (the `observer` reads `solaris/#` under
 both ACLs); `poll_response` arrives under `solaris/nodes/+/+`.
 
 Migration `0006_polls` adds two append-only tables:

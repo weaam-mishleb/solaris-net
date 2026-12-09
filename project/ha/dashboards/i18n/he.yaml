@@ -53,7 +53,7 @@ console.design_title: "תכנון הרשת (סימולציה)"
 console.design_note: "נתוני דוגמה מסימולציה: מסמך התכנון, לא הרשת החיה. הרשת החיה מוצגת בקונסולת השטח."
 # Polling demo panel (contract v0.2 DRAFT, SCRUM-59)
 console.poll.title: "הדגמת תשאול"
-console.poll.draft: "חוזה v0.2 טיוטה · ברוקר פיתוח מקומי בלבד"
+console.poll.draft: "חוזה v0.2"
 console.poll.no_sensor: "{entity} לא נמצא: האם חבילת Solaris טעונה?"
 console.poll.no_polls: "עדיין אין תשאולים. הפעילו את התשאול ב-Gateway, או את סימולטור ההדגמה simulator/tools/poll_feed.py."
 console.poll.no_nodes: "אף צומת עוד לא ענה לתשאול."

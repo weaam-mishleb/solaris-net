@@ -53,7 +53,7 @@ console.design_title: "Network design (simulated)"
 console.design_note: "Simulated example data: the design reference, not the live network. The live network is on Field Console."
 # Polling demo panel (contract v0.2 DRAFT, SCRUM-59)
 console.poll.title: "Polling demo"
-console.poll.draft: "contract v0.2 DRAFT · local dev broker only"
+console.poll.draft: "contract v0.2"
 console.poll.no_sensor: "{entity} not found: is the Solaris package loaded?"
 console.poll.no_polls: "No polls yet. Start the Gateway's polling, or the demo feed simulator/tools/poll_feed.py."
 console.poll.no_nodes: "No node has answered a poll yet."
