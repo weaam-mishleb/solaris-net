@@ -25,6 +25,45 @@ pio device monitor -e edge_demo
 The `boot` line shows `"all_sensors":true,"interval_s":30`. Another interval:
 `-D EDGE_INTERVAL_S=60` in `platformio.local.ini` (see below for why).
 
+## What changed after the field tests of 29.11 and 30.11 (firmware 0.7.0)
+
+The tests showed four Edge problems (results: `docs/field-test/findings-2026-11-30/`, Jira label
+`field-test-30-11`). What the logs say, and what this firmware does about each:
+
+| Jira | Seen in the field | What the logs show | Fix |
+|---|---|---|---|
+| SCRUM-40 | Nodes restarted and went silent | ERROR 33 = `E_HW_FAULT`. **Detail 4 = the node came back from a crash or watchdog reset** (c8f12a14 on 29.11, 631fb25d on 30.11). Detail 2 = the IMU missing (SCRUM-41). Other restarts were power-on resets (`reset_reason` 1, no crash): the cell lost contact while a node was carried | Loop-task stack 8 → 16 KB: MeshCore's packet handling and crypto run deep inside the wake-up, and an overflow is the most likely crash. The `wake` line now shows `stack_free` and `heap_min`. After a crash the `boot` line says where it happened: `"crash_in":"rx"` (or `sensors`, `locate`, `tx`, `sleep`, `bench`). DEVICE_STATUS, which carries the reset reason, now asks for an ACK so it is not lost |
+| SCRUM-41 | IMU (ids 20–27) always null | WHO_AM_I never answered, on every board; the magnetometer (ALDO2) did | MeshCore and LilyGO keep every PMU rail on, BLDO2 included, and this firmware switched BLDO2 off. The demo build now keeps ALDO1, ALDO2, BLDO1 and BLDO2 on for the whole wake-up. The driver also tries SPI mode 0, SPI mode 3, and I2C 0x6B/0x6A, and `sensors` prints what each attempt read |
+| SCRUM-42 | 17–23 min to the first GPS fix | A cold start on every power-up | (1) The GPS was switched off by every reboot; now it is switched on first thing at boot and never off by a reboot. (2) The PMU's backup charging for the GPS (VBACKUP), which MeshCore turns off, is on again: with a charged backup the receiver keeps its orbit data through a power cut. (3) GPS + BeiDou + GLONASS (`$PCAS04,7`). The `wake` line shows `ttff_s`, seconds from switch-on to the first fix |
+| SCRUM-43 | Tag 1 not heard at the start of stage 4 | Heard later at −47…−60 dBm, so not range. The firmware has no UUID filter by default (it even reported other people's beacons), so not the filter either: the phone was not advertising | Phone settings below. The BLE scan is 5 s in the demo build (was 3 s), and the `wake` line lists the tags heard: `"heard":["00000001:-51",...]` |
+| SCRUM-37 | (917–920 MHz plan) | SENSOR_DATA with 20 readings is 521 ms at SF8/125, over the 400 ms dwell limit | `EDGE_MAX_SENSORS_PER_FRAME=10` sends the readings in frames of 10 |
+
+### Before the next field test (per board, 10 minutes)
+
+1. Flash `edge_demo` from main. Leave the board **on battery for a few hours before the test** (or
+   overnight on USB): this charges the GPS backup cell, after which first fixes take seconds to a
+   couple of minutes instead of 20.
+2. With USB, type `sensors`:
+   - `"found":4` and `"imu":{"bus":"spi0"}` (or `spi3`, `i2c_6b`, `i2c_6a`): the IMU answers. Check
+     acceleration Z ≈ +1 g (table below).
+   - `"bus":"none"`: it still does not answer. The `who_am_i` values say why: `0x00` or `0xff` on
+     every attempt = nothing drives the line (no supply, or no chip on this board revision);
+     `0xee` = no I2C ACK. Send that line to Oshri. The other 12 readings are not affected.
+3. Outdoors, switched on 20 minutes before the start: wait for `"fix_now":true` and note `ttff_s`.
+4. Check the cell sits firmly in its holder: a cell that moves when the board is carried causes
+   power-on resets (SCRUM-40). Tape it in place, or run the node from a power bank.
+
+### Phones as tags (SCRUM-43)
+
+- Use **Android** with a beacon app (for example *Beacon Simulator*) in iBeacon mode, major 0, minor =
+  the tag number. Keep the app **in the foreground, screen on**, and battery saver **off**: Android
+  slows or stops advertising for apps in the background.
+- **iPhone** advertises iBeacon only while the app is in the foreground with the screen on. A phone
+  that locks stops being a tag, which is the likely story of tag 1 on 30.11.
+- Before stage 4, check each phone on a node's `wake` line: its `"0000000N:…"` must be in `"heard"`.
+- To hide other people's beacons, build with `-D EDGE_TAG_UUID='"<the UUID set in the phones>"'`
+  (`field-test.md`). Without it every iBeacon is reported, which shows up as unknown tags on the map.
+
 ## What each node sends
 
 | sensor_id | What | Type (code) | Unit | Chip |
@@ -80,8 +119,8 @@ now and prints it without sending:
 
 - The BME280 is tried at 0x77 and 0x76, and the magnetometer at 0x1C and 0x3C (QMC6310U / N), so
   either version of the board works.
-- While sensors are read, the PMU powers the magnetometer/IMU rail (ALDO2) and the SD slot (BLDO1),
-  about 50 ms per wake-up; both are off the rest of the time.
+- In the demo build the sensor rails (ALDO1, ALDO2, BLDO1, BLDO2) stay on for the whole wake-up. In
+  the plain `edge` build they are on only around the read.
 
 ## Where to see it
 
@@ -95,7 +134,7 @@ now and prints it without sending:
 
 ## Demo script (suggested)
 
-1. Gateway board and laptop at a fixed point. Nodes switched on outdoors 10 minutes early (GPS fix).
+1. Gateway board and laptop at a fixed point. Nodes switched on outdoors 20 minutes early (GPS fix).
 2. **Sensors**: hold a node and tilt it. On the next wake-up `tilt` and the acceleration change. Turn
    it: `heading` changes. Lift it a few metres up stairs: `altitude` moves (barometric, ±1 m noise).
 3. **Tags**: phones with a beacon app in iBeacon mode, each with a different minor (`tag_id` =

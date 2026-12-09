@@ -36,8 +36,15 @@ class Qmi8658Sensor : public solaris::edge::SensorDriver {
   bool begin() override;
   size_t read(solaris::edge::Measurement* out, size_t cap) override;
 
+  // Diagnostics (SCRUM-41): the bus it answered on ("spi0", "spi3", "i2c_6b",
+  // "i2c_6a" or "none"), and WHO_AM_I as read by each attempt in that order
+  // (0x05 = the chip, 0x00/0xFF = nothing driving the line, 0xEE = no I2C ACK).
+  const char* bus() const;
+  const uint8_t* probe() const { return probe_; }
+
  private:
   bool found_ = false;
+  uint8_t probe_[4] = {0xEE, 0xEE, 0xEE, 0xEE};
 };
 
 class Qmc6310Sensor : public solaris::edge::SensorDriver {
