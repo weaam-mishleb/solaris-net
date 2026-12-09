@@ -65,6 +65,8 @@
 //   EDGE_INTERVAL_S=n          wake up every n s whatever the configuration says
 //                              (also the bench-mode interval)
 //   EDGE_SEA_LEVEL_HPA=x       sea-level pressure of the day, for the altitude
+//   EDGE_MAX_SENSORS_PER_FRAME=n  readings per SENSOR_DATA, more frames if needed
+//                              (10 for 917-920 MHz, SCRUM-37)
 #include <Arduino.h>
 #include <Mesh.h>
 #include <Preferences.h>
@@ -123,6 +125,15 @@
 #ifndef EDGE_SEA_LEVEL_HPA
 #define EDGE_SEA_LEVEL_HPA 1013.25
 #endif
+#ifndef EDGE_MAX_SENSORS_PER_FRAME
+#define EDGE_MAX_SENSORS_PER_FRAME 23  // all in one SENSOR_DATA; 10 at 917-920 MHz (SCRUM-37)
+#endif
+
+// The loop task runs the whole wake-up, MeshCore's packet handling and crypto
+// included, under deep call chains. Arduino's default 8 KB is too tight: the
+// field-test crashes (ERROR E_HW_FAULT detail 4, SCRUM-40) are most likely its
+// overflow. 16 KB, and the "wake" line reports what was left (stack_free).
+SET_LOOP_TASK_STACK_SIZE(16 * 1024);
 
 using namespace solaris;
 using namespace solaris::edge;
@@ -135,7 +146,7 @@ static const uint32_t kAckWaitMs = 25000;
 static const uint32_t kMaxRadioMs = 40000;
 // IDENTIFY keeps the node awake, blinking, this long.
 static const uint32_t kIdentifyMs = 10000;
-static const uint32_t kRtcMagic = 0x534F4C36;  // "SOL6": RTC memory holds this layout
+static const uint32_t kRtcMagic = 0x534F4C37;  // "SOL7": RTC memory holds this layout
 // Without a BLE scan, how long to read the GPS for a fix (NMEA comes once a second).
 static const uint32_t kGpsListenMs = 1500;
 // The longest a wake-up waits for the scan to end, past its planned length.
@@ -157,8 +168,30 @@ struct RtcState {
   LocationMemory where;   // last GPS fix (location.h)
   uint64_t mono_base_ms;  // mono clock at this boot's millis() = 0
   bool gps_on;            // GPS rail as last set
+  uint64_t gps_on_mono;   // when the GPS was switched on
+  uint32_t ttff_s;        // seconds from switch-on to the first fix; 0 = none yet
 };
 RTC_DATA_ATTR static RtcState rtc;
+
+// Which part of the wake-up was running, kept through a crash or watchdog reset
+// (RTC_NOINIT: not cleared on reset, only on a power cut). After a crash the boot
+// line says where it happened (SCRUM-40).
+enum WakePhase : uint8_t {
+  PHASE_NONE = 0, PHASE_SETUP, PHASE_SENSORS, PHASE_LOCATE, PHASE_TX, PHASE_RX, PHASE_SLEEP, PHASE_BENCH
+};
+static const uint32_t kCrumbMagic = 0x43524D42;  // "CRMB"
+struct Crumb {
+  uint32_t magic;
+  uint8_t phase;
+  uint32_t wake;
+};
+RTC_NOINIT_ATTR static Crumb crumb;
+static const char* const kPhaseNames[] = {"none", "setup", "sensors", "locate", "tx", "rx", "sleep", "bench"};
+static void phase(WakePhase p) {
+  crumb.magic = kCrumbMagic;
+  crumb.phase = p;
+  crumb.wake = rtc.wake_count;
+}
 
 // MeshCore pieces, as in the relay and test firmware. 8 packets is plenty for
 // a node that sends a few frames per wake-up and forwards nothing.
@@ -259,12 +292,17 @@ static void printStatus() {
 
 // The sensor loses its settings while its rail is off, so begin() every time.
 static SensorReport readSensors(size_t* found) {
-  edge_board::setSensorRail(true);
-  edge_board::setMotionRail(true);  // also in the plain build: see board_power.h
+  // Demo build: every sensor rail stays on for the whole wake-up (setup()).
+  if (!EDGE_ALL_SENSORS) {
+    edge_board::setSensorRail(true);
+    edge_board::setMotionRail(true);  // also in the plain build: see board_power.h
+  }
   size_t n = sensor_mgr.begin();
   SensorReport report = sensor_mgr.collect();
-  edge_board::setSensorRail(false);
-  edge_board::setMotionRail(false);
+  if (!EDGE_ALL_SENSORS) {
+    edge_board::setSensorRail(false);
+    edge_board::setMotionRail(false);
+  }
   if (found != NULL) *found = n;
   return report;
 }
@@ -303,6 +341,10 @@ static void setGps(bool on) {
   if (on == rtc.gps_on) return;
   edge_board::setGpsPower(on);
   rtc.gps_on = on;
+  if (on) {
+    rtc.gps_on_mono = monoMs();
+    edge_gps::begin();
+  }
 }
 
 // The GPS gives the node's clock its time when nothing else has (the Gateway's
@@ -348,6 +390,7 @@ static LocateResult locate() {
     if (g.fix_now && recordFix(rtc.where, g.fix, monoMs())) {
       r.fix_now = true;
       takeGpsTime(g.unix_time);
+      if (rtc.ttff_s == 0) rtc.ttff_s = (uint32_t)((monoMs() - rtc.gps_on_mono) / 1000) + 1;
     }
     if (EDGE_GPS_REFRESH_S > 0 && !gpsWanted(rtc.where, monoMs(), EDGE_GPS_REFRESH_S)) setGps(false);
   }
@@ -437,7 +480,8 @@ static void reportNow() {
   SensorReport report = readSensors(NULL);
   WakePlan plan = planReportNow(config, report, rtc.outside_mask);
   rtc.outside_mask = plan.outside_mask;
-  SendResult sent = sendWake(*comm, plan, report, battery, rtc.low_battery, deviceInfo());
+  SendResult sent =
+      sendWake(*comm, plan, report, battery, rtc.low_battery, deviceInfo(), EDGE_MAX_SENSORS_PER_FRAME);
   wait_for_ack = wait_for_ack || plan.alert;
   Serial.printf("{\"event\":\"report_now\",\"sent\":%u,\"refused\":%u,\"alert\":%s}\n", sent.sent,
                 sent.refused, plan.alert ? "true" : "false");
@@ -538,15 +582,25 @@ static void printReading(const SensorReport& r, const BatteryReading& b, const W
   f.body.sensor = r.data;
   if (proto::frameToJson(f, json, sizeof(json)) < 0) json[0] = 0;
 
+  // The tags this scan heard, "id:rssi", first 8 (SCRUM-43: which phone was heard).
+  char heard[8 * 16 + 1];
+  size_t hl = 0;
+  heard[0] = 0;
+  for (uint8_t i = 0; i < tags.count() && i < 8; i++) {
+    hl += snprintf(heard + hl, sizeof(heard) - hl, "%s\"%08lx:%d\"", i ? "," : "",
+                   (unsigned long)tags.at(i).tag_id, (int)tags.at(i).rssi);
+  }
+
   Serial.printf(
       "{\"event\":\"wake\",\"wake\":%lu,\"awake_ms\":%lu,\"radio_ms\":%lu,\"battery\":{\"present\":%s,"
       "\"mv\":%u,\"percent\":%u,\"charging\":%s,\"low\":%s},\"sensors_found\":%u,\"failed\":%u,"
       "\"out_of_range\":%u,\"sent\":{\"sensor_data\":%s,\"alert\":%s,\"battery\":%s,"
       "\"device\":%s,\"heartbeat\":%s,\"network\":%s,\"errors\":%u,\"ok\":%u,\"refused\":%u},"
       "\"delivered\":%lu,\"delivery_failed\":%lu,\"downlinks\":%lu,"
-      "\"gps\":{\"on\":%s,\"sentences\":%lu,\"fix_now\":%s,\"fix_age_s\":%u,\"satellites\":%u},"
-      "\"ble\":{\"scan_ms\":%lu,\"adverts\":%lu,\"tags\":%u,\"dropped\":%lu},"
-      "\"location\":%s,\"tag_frames\":%u,\"tags_sent\":%u,\"reading\":%s}\n",
+      "\"gps\":{\"on\":%s,\"sentences\":%lu,\"fix_now\":%s,\"fix_age_s\":%u,\"satellites\":%u,"
+      "\"ttff_s\":%lu},\"ble\":{\"scan_ms\":%lu,\"adverts\":%lu,\"tags\":%u,\"dropped\":%lu,\"heard\":[%s]},"
+      "\"location\":%s,\"tag_frames\":%u,\"tags_sent\":%u,\"imu\":\"%s\",\"stack_free\":%lu,"
+      "\"heap_min\":%lu,\"reading\":%s}\n",
       (unsigned long)rtc.wake_count, (unsigned long)awake_ms, (unsigned long)radio_ms,
       b.present ? "true" : "false", b.mv, b.percent, b.charging ? "true" : "false",
       rtc.low_battery ? "true" : "false", (unsigned)sensors_found, r.failed, r.out_of_range,
@@ -556,8 +610,10 @@ static void printReading(const SensorReport& r, const BatteryReading& b, const W
       sent.refused, (unsigned long)delivered,
       (unsigned long)delivery_failed, (unsigned long)downlinks, loc.gps_on ? "true" : "false",
       (unsigned long)loc.sentences, loc.fix_now ? "true" : "false", fixAgeS(rtc.where, monoMs()),
-      rtc.where.satellites, (unsigned long)loc.scan_ms, (unsigned long)loc.adverts, tags.count(),
-      (unsigned long)tags.dropped(), location_sent ? "true" : "false", tag_sent.frames, tag_sent.tags,
+      rtc.where.satellites, (unsigned long)rtc.ttff_s, (unsigned long)loc.scan_ms, (unsigned long)loc.adverts,
+      tags.count(), (unsigned long)tags.dropped(), heard, location_sent ? "true" : "false", tag_sent.frames,
+      tag_sent.tags, EDGE_ALL_SENSORS ? imu.bus() : "off", (unsigned long)uxTaskGetStackHighWaterMark(NULL),
+      (unsigned long)ESP.getMinFreeHeap(),
       json[0] ? json : "null");
 }
 
@@ -571,6 +627,7 @@ static uint64_t wakeCycle() {
   rtc.low_battery = updateLowBattery(rtc.low_battery, battery, config);
 
   // Read
+  phase(PHASE_SENSORS);
   size_t found = 0;
   SensorReport report = readSensors(&found);
 
@@ -587,6 +644,7 @@ static uint64_t wakeCycle() {
   rtc.outside_mask = plan.outside_mask;
 
   // Locate: GPS fix and BLE tags (spec 004)
+  phase(PHASE_LOCATE);
   LocateResult loc = locate();
 
   // TX (with diagnostics) and RX window. Faults are checked only when they can
@@ -599,6 +657,7 @@ static uint64_t wakeCycle() {
   TagSendResult tag_sent = {0, 0, 0};
   uint32_t radio_ms = 0;
   if (radio_ok) {
+    phase(PHASE_TX);
     HealthInput health;
     health.cold_boot = ctx.cold_boot;
     health.reset = resetKind();
@@ -607,7 +666,7 @@ static uint64_t wakeCycle() {
     health.sensors_found = (uint8_t)found;
     faults = checkFaults(health, report, rtc.faults);
 
-    sent = sendWake(*comm, plan, report, battery, rtc.low_battery, deviceInfo());
+    sent = sendWake(*comm, plan, report, battery, rtc.low_battery, deviceInfo(), EDGE_MAX_SENSORS_PER_FRAME);
     if (networkStatusDue(plan, rtc.link)) {
       network_sent = sendNetworkStatus(*comm, rtc.link) >= 0;
       network_sent ? sent.sent++ : sent.refused++;
@@ -622,6 +681,7 @@ static uint64_t wakeCycle() {
     sent.sent += tag_sent.frames;
     sent.refused += tag_sent.refused;
     wait_for_ack = plan.alert || errors_sent > 0;
+    phase(PHASE_RX);
     radio_ms = runRxWindow();
   }
 
@@ -651,8 +711,10 @@ static void printSensors() {
   if (proto::frameToJson(f, json, sizeof(json)) < 0) json[0] = 0;
   Serial.printf(
       "{\"event\":\"sensors\",\"drivers\":%u,\"found\":%u,\"records\":%u,\"failed\":%u,"
-      "\"out_of_range\":%u,\"dropped\":%u,\"reading\":%s}\n",
+      "\"out_of_range\":%u,\"dropped\":%u,\"imu\":{\"bus\":\"%s\",\"who_am_i\":{\"spi0\":\"0x%02x\","
+      "\"spi3\":\"0x%02x\",\"i2c_6b\":\"0x%02x\",\"i2c_6a\":\"0x%02x\"}},\"reading\":%s}\n",
       (unsigned)sensor_mgr.driverCount(), (unsigned)found, r.data.count, r.failed, r.out_of_range, r.dropped,
+      EDGE_ALL_SENSORS ? imu.bus() : "off", imu.probe()[0], imu.probe()[1], imu.probe()[2], imu.probe()[3],
       json[0] ? json : "null");
 }
 
@@ -787,6 +849,7 @@ static void sleepOrStayOnBench(uint64_t sleep_us) {
     Serial.printf("{\"event\":\"sleep\",\"sleep_s\":%lu}\n", sleep_s);
     prefs.end();
     rtc.mono_base_ms += millis() + sleep_us / 1000;  // the next boot's millis() starts at 0
+    phase(PHASE_SLEEP);
     edge_board::deepSleep(sleep_us);  // radio and sensor rails off; does not return
   }
   Serial.printf("{\"event\":\"bench\",\"would_sleep_s\":%lu,\"next_in_s\":%lu}\n", sleep_s,
@@ -796,6 +859,15 @@ static void sleepOrStayOnBench(uint64_t sleep_us) {
 void setup() {
   Serial.begin(115200);
   prefs.begin("solaris", false);
+
+  // Where the last run was when it crashed, before this boot overwrites it.
+  const char* crash_in = NULL;
+  if (resetKind() == RESET_CRASH) {
+    crash_in = crumb.magic == kCrumbMagic && crumb.phase < sizeof(kPhaseNames) / sizeof(kPhaseNames[0])
+                   ? kPhaseNames[crumb.phase]
+                   : "unknown";
+  }
+  uint32_t crash_wake = crumb.magic == kCrumbMagic ? crumb.wake : 0;
 
   cold_boot = esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_UNDEFINED;
   if (cold_boot || rtc.magic != kRtcMagic) {
@@ -808,8 +880,20 @@ void setup() {
 
   config = edge_store::loadConfig(prefs, config_from_nvs);
 
+  phase(PHASE_SETUP);
   pmu_ok = edge_board::beginPower();
-  if (cold_boot) edge_board::setGpsPower(false);  // a known state; locate() turns it on
+  // GPS first, and never switched off by a reboot: a crash or a reset must not
+  // throw away its orbit data, and it needs every second it can get for a fix
+  // (SCRUM-42). EDGE_GPS_REFRESH_S may switch it off later, in locate().
+  if (EDGE_GPS) {
+    bool was_on = rtc.gps_on;
+    edge_board::setGpsPower(true);  // (re)asserts the rail and enable pin; harmless if on
+    rtc.gps_on = true;
+    if (!was_on) rtc.gps_on_mono = monoMs();  // first-fix time counts from here
+    edge_gps::begin();
+    if (!was_on) edge_gps::configure();
+  }
+  if (EDGE_ALL_SENSORS) edge_board::setSensorRails(true);  // demo: the IMU's supply (SCRUM-41)
   tag_filter = anyTag();
   bool filter_ok = setUuidFilter(tag_filter, EDGE_TAG_UUID) && setNamespaceFilter(tag_filter, EDGE_TAG_NAMESPACE);
   radio_ok = startRadio();
@@ -828,7 +912,8 @@ void setup() {
         "{\"event\":\"boot\",\"role\":\"edge\",\"fw\":\"%u.%u.%u\",\"device_id\":\"%08lx\","
         "\"epoch\":%u,\"reset_reason\":%d,\"pmu\":%s,\"radio\":%s,\"freq_mhz\":%.3f,\"usb\":%s,"
         "\"gps\":%s,\"gps_refresh_s\":%u,\"ble_scan_ms\":%u,\"tag_filter\":%s,\"max_tags_per_frame\":%u,"
-        "\"all_sensors\":%s,\"interval_s\":%lu}\n",
+        "\"all_sensors\":%s,\"interval_s\":%lu,\"max_sensors_per_frame\":%u,\"crash_in\":%s%s%s,"
+        "\"crash_wake\":%lu}\n",
         kFwMajor, kFwMinor, kFwPatch, (unsigned long)device_id, rtc.epoch, (int)esp_reset_reason(),
         pmu_ok ? "true" : "false", radio_ok ? "true" : "false", (double)LORA_FREQ,
         edge_board::usbPowered() ? "true" : "false", EDGE_GPS ? "true" : "false",
@@ -836,7 +921,9 @@ void setup() {
         filter_ok ? ((tag_filter.match_uuid || tag_filter.match_namespace) ? "\"on\"" : "\"any\"")
                   : "\"invalid, any\"",
         (unsigned)SOLARIS_MAX_TAGS_PER_FRAME, EDGE_ALL_SENSORS ? "true" : "false",
-        (unsigned long)(EDGE_INTERVAL_S > 0 ? EDGE_INTERVAL_S : config.report_interval_s));
+        (unsigned long)(EDGE_INTERVAL_S > 0 ? EDGE_INTERVAL_S : config.report_interval_s),
+        (unsigned)EDGE_MAX_SENSORS_PER_FRAME, crash_in ? "\"" : "", crash_in ? crash_in : "null",
+        crash_in ? "\"" : "", (unsigned long)(crash_in ? crash_wake : 0));
     printConfig("config");
   }
 
@@ -848,6 +935,7 @@ void setup() {
 // Only reached in bench mode (USB plugged in): the radio stays on, so the mesh
 // keeps running between wake-ups and downlinks are handled as they come.
 void loop() {
+  phase(PHASE_BENCH);
   uint32_t until = millis() + kBenchIntervalMs;
   while ((int32_t)(millis() - until) < 0) {
     if (comm != NULL) comm->loop();

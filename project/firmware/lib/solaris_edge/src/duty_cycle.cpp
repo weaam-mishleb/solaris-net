@@ -47,7 +47,11 @@ MeshConfig edgeMeshConfig(const NodeConfig& cfg) {
 }
 
 SendResult sendWake(MeshCommBase& comm, const WakePlan& plan, const SensorReport& report,
-                    const BatteryReading& battery, bool low_battery, const DeviceInfo& device) {
+                    const BatteryReading& battery, bool low_battery, const DeviceInfo& device,
+                    uint8_t max_sensor_records) {
+  if (max_sensor_records < 1 || max_sensor_records > proto::kMaxSensorRecords) {
+    max_sensor_records = proto::kMaxSensorRecords;
+  }
   SendResult res = {0, 0};
   uint8_t status = report.status;
   if (low_battery) status |= proto::kStatusLowBattery;
@@ -56,9 +60,17 @@ SendResult sendWake(MeshCommBase& comm, const WakePlan& plan, const SensorReport
 
   proto::Frame f;
   if (plan.sensor_data) {
-    proto::initFrame(f, proto::MSG_SENSOR_DATA);
-    f.body.sensor = report.data;
-    (comm.send(f, plan.alert ? SendOptions::alert() : SendOptions()) >= 0) ? res.sent++ : res.refused++;
+    // In order, each reading once; an alert goes out with every part.
+    uint8_t start = 0;
+    do {
+      proto::initFrame(f, proto::MSG_SENSOR_DATA);
+      uint8_t n = (uint8_t)(report.data.count - start);
+      if (n > max_sensor_records) n = max_sensor_records;
+      f.body.sensor.count = n;
+      for (uint8_t i = 0; i < n; i++) f.body.sensor.records[i] = report.data.records[start + i];
+      (comm.send(f, plan.alert ? SendOptions::alert() : SendOptions()) >= 0) ? res.sent++ : res.refused++;
+      start = (uint8_t)(start + n);
+    } while (start < report.data.count);
   }
   if (plan.device_status) {
     proto::initFrame(f, proto::MSG_DEVICE_STATUS);
@@ -66,7 +78,7 @@ SendResult sendWake(MeshCommBase& comm, const WakePlan& plan, const SensorReport
     f.body.device.uptime_s = device.uptime_s;
     f.body.device.free_heap = device.free_heap;
     f.body.device.state = 0;  // 1 = onboarding, which comes with onboarding (research R4)
-    (comm.send(f) >= 0) ? res.sent++ : res.refused++;
+    (comm.send(f, SendOptions::reliable()) >= 0) ? res.sent++ : res.refused++;
   }
   if (plan.battery_status) {
     proto::initFrame(f, proto::MSG_BATTERY_STATUS);

@@ -28,7 +28,7 @@ brew install platformio
 cd project/firmware && pio test -e native
 ```
 
-Expect `127 test cases: 127 succeeded`.
+Expect `139 test cases: 139 succeeded`.
 
 On Windows, the `native` tests need a host `gcc`/`g++`, and long include paths can break the board
 builds (`CreateProcess: No such file or directory`). Running the same commands in WSL (Ubuntu 24.04,
@@ -178,6 +178,29 @@ The test node also sends a LOCATION every `SOLARIS_LOCATION_S` (120 s) and a TAG
 position is fixed (`SOLARIS_TEST_LAT_E7` / `SOLARIS_TEST_LON_E7`) and each one is logged with `"test":true`.
 Serial commands `loc` and `tags [n]` send one now (`tags 22` is a full frame). The sink prints both types as
 JSON. Results: [2026-11-25 bench test](../docs/validation/2026-11-25-bench-location-tags.md).
+
+## Polling demo (SCRUM-62/63/64, MQTT contract v0.2)
+
+The Gateway asks every node at once; each node answers after its own delay with the RSSI and SNR it
+measured on the question and its battery. Frames `0x0C POLL` and `0x0D POLL_RESPONSE`
+(binary-protocol.md OQ-13).
+
+- **Gateway board** (`mesh_test_sink`): `poll <id>` sends a POLL to every node and prints
+  `{"event":"poll_sent","poll_id":<id>,…}`. Each answer is a normal `rx` line (`POLL_RESPONSE`, with the
+  board's `rssi`, `snr` and `rx_unix`). The Gateway software picks `poll_id` and the interval (20 s).
+- **Node** (`mesh_poll_node`): listens all the time, sends nothing but answers, and shows name (or id),
+  the last poll's number, RSSI, SNR, battery % and its delay on the OLED. Set once per board over USB,
+  kept in flash:
+
+```bash
+pio run -e mesh_poll_node -t upload
+pio device monitor -e mesh_poll_node
+delay 2000        # node 1: 2000, node 2: 10000, node 3: 15000
+name Node A       # as in HQ's names file; "name -" clears it
+id                # prints the id and the saved name and delay
+```
+
+Without a name the screen shows the device id. `battery_pct` 255 on the wire means no battery reading.
 
 ## 917–920 MHz (desk tests only)
 

@@ -1,0 +1,1 @@
+{"description": "v0.2 DRAFT (SCRUM-55). Poll 42 from gw-01, interval 20 s.", "topic": "solaris/gateway/gw-01/poll", "retain": true, "payload": {"device_id": "gw-01", "type": "poll", "timestamp": "2026-12-10T10:00:00.000Z", "poll_id": 42, "sent_ts": "2026-12-10T10:00:00.000Z", "interval_s": 20}}

@@ -1,0 +1,57 @@
+﻿time_local,time_utc,stage,event,lat,lon,note
+16:37:06,14:37:06,1,test day start: HQ setup,,,provisional columns until Yair's events.csv template arrives
+16:38:41,14:38:41,1,Gateway position received; HA home set,32.1035840,35.2091529,site Ariel
+16:40:35,14:40:35,2,T_START (clean_for_field --apply),,,
+16:40:45,14:40:45,2,stage 2 start (Ron); board B plugged in; nodes A/2/3 on the table powered,,,board B not detected on USB
+16:44:20,14:44:20,2,Gateway connected (board B on COM11 after cable swap; publish.py started),,,board appeared 16:44:03
+16:45:50,14:45:50,2,stage 2 boxes checked: 3 nodes at HQ within 35 s; battery + sensors from each; publish.py 0 errors,,,no GPS fix yet
+16:48:29,14:48:29,3,stage 3 start (Ron): nodes going outside to open sky,,,
+16:49:57,14:49:57,3,node labels (Ron): A = e0c2a74b; 2 = c8f12a14; 3 = 631fb25d,,,
+16:50:01,14:50:01,3,GPS first fix node 2 (c8f12a14) from usb.jsonl LOCATION,32.1025050,35.2087950,fix_age 0 s
+16:51:26,14:51:26,3,GPS first fix node A (e0c2a74b) from usb.jsonl LOCATION,32.1040840,35.2091680,fix_age 0 s
+16:51:36,14:51:36,3,WARN node 3 (631fb25d) rebooted (epoch 39 -> 40) between 16:51:26 and 16:51:36; ERROR code 33 detail 4 at 16:51:36 and detail 2 at 16:51:50,,,same pattern as 2026-11-29; no GPS fix yet on node 3
+16:55:42,14:55:42,3,GPS first fix node 3 (631fb25d) from usb.jsonl LOCATION,32.1042580,35.2094630,fix_age 0 s; all 3 nodes fixed
+16:56:06,14:56:06,3,screenshot stage3-map.png (3 pins),,,
+16:58:15,14:58:15,3,WARN node A (e0c2a74b) unexpectedly silent since 16:55:30 (last LOCATION + TAG_REPORT); Offline at HQ after 90 s (~16:57:00),,,no reboot or ERROR frame before it; nodes 2 and 3 still reporting
+16:58:26,14:58:26,3,node A (e0c2a74b) back Online (first frame LOCATION ep20 seq83); silent 16:55:30 to 16:58:26,,,no reboot (same epoch); unexplained gap
+17:02:12,15:02:12,3,WARN node 3 (631fb25d) unexpectedly silent after 17:02:12 (last LOCATION ep40 seq62); Offline at HQ ~17:03:42,,,no reboot or ERROR frame before it; nodes A and 2 reporting
+17:09:45,15:09:45,4,stage 4 start (Ron): 4 phone tags transmitting (major 0; minor 1 Yair / 2 Weaam / 3 Oshri / 4 Ron),,,
+17:09:45,15:09:45,4,placement: tag 1 (00000001) next to node A (e0c2a74b),,,
+17:09:45,15:09:45,4,placement: tag 2 (00000002) next to node 2 (c8f12a14),,,
+17:09:45,15:09:45,4,placement: tag 3 (00000003) next to node 3 (631fb25d),,,
+17:09:45,15:09:45,4,placement: tag 4 (00000004 Ron's phone) between node 2 and node 3,,,
+17:10:05,15:10:05,4,usb.jsonl cut-off line: node A LOCATION ep20 seq147 split over 2 lines (193/194),,,same issue as 2026-11-29 (Yair); see MQTT check
+17:11:15,15:11:15,4,tag 2 (00000002) heard by node 2 (c8f12a14) -80 dBm,,,as placed
+17:14:48,15:14:48,4,tag 4 (00000004 Ron's phone) heard by node 2 (c8f12a14) -57 dBm,,,node 3 Offline so only node 2 can hear it
+17:15:39,15:15:39,4,tag 3 (00000003 Oshri) heard by node A (e0c2a74b) -47 dBm,,,placed next to node 3 (Offline) but heard by A at close range: tag likely moved near A
+17:18:21,15:18:21,4,screenshots stage4-tags.png (3 of 4 tags: 2/3/4; tag 1 not heard) + stage4-tag4-path.png (tag 4 detail with route),,,taken on Ron's request with 3 tags
+17:20:00,15:20:00,4,stage 4 closed (Ron): DB checks run,,,tags stored: 2 (13 by node 2) / 3 (7 by node A) / 4 (6 by node 2); one row per tag at HQ (newest sighting); tag 1 never stored
+17:20:00,15:20:00,4,tag 1 (00000001) not heard: only seen at 16:48:20 (node A -53 dBm) and 16:48:24 (node 3 -51 dBm) before any GPS fix (fix_age 65535 -> not published by design); never heard after,,,
+17:20:00,15:20:00,4,node 3 (631fb25d) Offline since 17:02:12 (last frame LOCATION ep40 seq62),,,still Offline at stage 4 close
+17:20:00,15:20:00,4,SENSOR_DATA stopped arriving outdoors: last node 2 16:56:04 / node 3 16:55:39 / node A 17:10:39 (every 30 s indoors until ~16:49),,,needs Oshri/Weaam: long frames lost at weak link? or edge_demo stops sending
+17:20:00,15:20:00,5,stage 5 start (Ron),,,
+17:05:03,15:05:03,5,stage 5: node A (e0c2a74b) at ~150 m; arrived ~17:04 (first frame there 17:05:03; previous at 116 m 17:03:01),32.104858,35.209532,146 m from Gateway by GPS; RSSI -95..-111 dBm SNR -11..+3.5 dB
+17:28:34,15:28:34,5,Ron: stage 4 over; stage 5 (distance points) starts now,,,node A stayed at ~150 m since ~17:04 (61-67% LOCATION delivery); node 3 still Offline
+17:30:54,15:30:54,5,node 3 (631fb25d) back Online after 28.7 min silent (17:02:12-17:30:54); first frame TAG_REPORT epoch 42 seq 52,,,epoch 40 -> 42: rebooted at least twice while silent; seq 52 = ~52 frames sent since its last boot
+17:34:11,15:34:11,5,node A (e0c2a74b) back (last frame 17:33:52 -104 dBm at ~130 m) after silence 17:27:15-~17:33; node 3 (631fb25d) Offline again (last frame ~17:31:24),,,node A seq advanced 47 frames in the gap with ~4 received
+17:35:52,15:35:52,5,tag 1 (00000001 Yair) heard by node A (e0c2a74b) -80 dBm with GPS fix: first time stored today,,,all 4 tags now heard (after stage 4 closed)
+17:38:27,15:38:27,5,node 3 (631fb25d) back Online (first frame LOCATION epoch 42 seq 102),,,
+17:46:25,15:46:25,5,node A (e0c2a74b) left the ~150 m spot (last fix there 17:46:25 at 125-147 m); back near the Gateway at 17:48:26 (38 m) / 17:49:59 (30 m),32.1038550,35.2091040,~150 m spot 17:05:03-17:46:25 (41 min): LOCATION 55/82 (67%) / all frames 103/251 (41%) delivered; RSSI -94..-111 dBm
+17:53:22,15:53:22,5,WARN node A (e0c2a74b) rebooted (epoch 20 -> 21) ~17:53; ERROR code 33 detail 2 at 17:53:22,,,first reboot of node A today; same ERROR 33 pattern as node 3; node A near the Gateway (~30 m)
+17:56:15,15:56:15,5,node A (e0c2a74b) Offline: silent since ~17:53:48 (after its reboot); node 3 (631fb25d) last frame 71 s ago,,,being moved to a point?
+17:58:16,15:58:16,5,node 3 (631fb25d) Offline: silent since ~17:55:04; node A still Offline (since ~17:53:48); only node 2 reporting,,,
+18:02:03,16:02:03,8,Ron: end of test (stage 8); stages 6 (relay) and 7 (broker outage / node-off / USB pull) not run,,,
+18:02:52,16:02:52,8,T_END: publish.py stopped (Ctrl+C; 628 frames / 666 published / 0 bad / 0 contract); MQTT recorder stopped,,,
+17:36:00,15:36:00,5,Weaam (node + tag 1) point 1: 20 m from Oshri,,,reported in field (via Oshri); ~1 min; reception reported. Data: the node walked was node 3 (631fb25d) not node 2; node 3 silent at HQ 17:31:24-17:38:27
+17:38:00,15:38:00,5,Weaam (node 3 + tag 1) point 2: 40 m from Oshri,,,reported in field; GPS: node 3 24-44 m from Oshri ref (node A spot) / 101-117 m from Gateway
+17:38:00,15:38:00,5,Yair (tag 4) point: 50 m from node 2 (c8f12a14),,,reported in field (distance from node 2 per Yair); data: not heard by any node 17:31-17:44
+17:40:00,15:40:00,5,Weaam (node 3 + tag 1) point 3: 60 m from Oshri,,,reported in field; GPS 52-84 m from Oshri ref / 60-96 m from Gateway
+17:41:00,15:41:00,5,Yair (tag 4) point: 100 m from node 2 (c8f12a14),,,reported in field; data: not heard (beyond BLE range)
+17:43:00,15:43:00,5,Weaam (node 3 + tag 1) point 4: 100 m from Oshri,,,reported in field; GPS 105-138 m from Oshri ref / 33-42 m from Gateway
+17:44:00,15:44:00,5,Yair (tag 4) back to 50 m from node 2 (c8f12a14),,,reported in field; data: heard by node 2 at 17:44:07 / 17:44:35 / 17:45:36 at -92 / -79 / -90 dBm
+17:46:00,15:46:00,5,Weaam (node 3 + tag 1) point 5: 150 m from Oshri,,,reported in field; GPS 148-159 m from Oshri ref / 38-42 m from Gateway
+17:47:00,15:47:00,5,Yair (tag 4) point: 80 m from node 2 (c8f12a14),,,reported in field; data: not heard by node 2 17:45:36-17:56:43; heard 17:52 by node A (90-95 m from node 2) -82/-83 and node 3 (105 m from node 2) -82
+17:55:04,15:55:04,6,node 3 (631fb25d) last frame (at 53-60 m from Gateway); taken for relay flashing (Ron),,,no relay frames received before T_END
+17:30:00,15:30:00,5,carriers (Ron): Weaam = tag 1 (+ the walking node); Oshri = tag 3 (stood at node A spot ~136 m N of Gateway per data); Yair = tag 4,,,tag 1 heard by node A -80..-90 dBm 17:35-17:39 then by node 3 -47..-60 dBm 17:38-17:46
+18:45:35,16:45:35,6,Yair: stages 6 (relay) and 7 (resilience) not performed in the field (time),,,answer to HQ question
+18:47:39,16:47:39,8,Ron: publish.py was stopped when Ron said the test was over (HQ Ctrl+C 18:02:03; last frame 18:01:46),,,answer to HQ question

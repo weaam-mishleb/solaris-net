@@ -52,8 +52,13 @@ def sink_to_frame_lines(raw: Iterable[str], log: Callable[[str], None] = print,
         if kind == "time":
             log(f"board clock set: unix {event.get('unix')} (its ACKs now give the nodes this time)")
             continue
-        if kind in ERROR_EVENTS:
+        if kind in ERROR_EVENTS or kind == "poll_error":
             log(f"board: {text}")
+            continue
+        if kind == "poll_sent":
+            # The board transmitted a poll (SCRUM-63). Passed on as a comment line so the
+            # publishing loop wakes up and sends the poll message even if no node answers.
+            yield f"# poll_sent {event.get('poll_id')}"
             continue
         if kind != "rx" or "frame" not in event:
             continue
@@ -79,9 +84,12 @@ def set_board_time(link, now: Callable[[], float] = time.time) -> None:
 
 def serial_lines(port: str, baud: int = BAUD, set_time: bool = True, opener=None,
                  sleep: Callable[[float], None] = time.sleep, log: Callable[[str], None] = print,
-                 retry_s: float = 2.0) -> Iterator[str]:
+                 retry_s: float = 2.0, on_tick: Callable[[object], None] | None = None
+                 ) -> Iterator[str]:
     """Lines from a serial port, until Ctrl+C. Needs pyserial (gateway/requirements.txt).
     set_time: give the board the PC's time each time the port opens (set_board_time).
+    on_tick: called with the open port after every read, at least once a second (the read
+    times out after 1 s), so it can write commands to the board, e.g. the poll (polling.py).
 
     If the board disappears (USB cable pulled, board reset), the generator keeps the caller
     running: it says so, retries every retry_s seconds, and carries on from the same loop, so
@@ -115,6 +123,8 @@ def serial_lines(port: str, baud: int = BAUD, set_time: bool = True, opener=None
                     # its "\n" comes (SCRUM-47: on 29.11 and 30.11, 6 frames were lost because
                     # each half was taken for a whole line and failed to parse).
                     raw = link.readline()
+                    if on_tick is not None:
+                        on_tick(link)         # every read, timeouts too: the poll keeps time
                     if not raw:
                         continue
                     if not raw.endswith(b"\n"):

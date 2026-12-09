@@ -163,6 +163,7 @@ static void test_routine_wake_reaches_the_gateway() {
     } else if (f.header.msg_type == proto::MSG_DEVICE_STATUS) {
       saw_device = true;
       TEST_ASSERT_EQUAL_UINT32(150000, f.body.device.free_heap);
+      TEST_ASSERT_TRUE(f.header.ack_req);  // carries the reset reason: must arrive (SCRUM-40)
     }
   }
   TEST_ASSERT_TRUE(saw_sensor && saw_battery && saw_device);
@@ -217,6 +218,42 @@ static void test_heartbeat_when_nothing_to_report() {
   TEST_ASSERT_EQUAL_UINT8(proto::MSG_HEARTBEAT, rx.frames[0].header.msg_type);
 }
 
+// SCRUM-37: the demo's 20 readings in frames of 10 (917-920 MHz dwell limit),
+// in order, each once.
+static void test_sensor_data_split_into_frames() {
+  MockMeshBus bus;
+  MockMeshComm edge(bus, kEdgeId, edgeMeshConfig(defaultNodeConfig()));
+  MockMeshComm gw(bus, kGatewayId, gatewayConfig());
+  Received rx;
+  gw.onReceive([&](const proto::Frame& f, const RxInfo&) { rx.frames.push_back(f); });
+
+  SensorReport r;
+  memset(&r, 0, sizeof(r));
+  r.data.count = 20;
+  for (uint8_t i = 0; i < 20; i++) {
+    r.data.records[i].sensor_id = (uint8_t)(i + 1);
+    r.data.records[i].sensor_type = proto::SENSOR_TEMPERATURE;
+    r.data.records[i].value = 100 * i;
+  }
+  WakePlan plan = planWake(defaultNodeConfig(), r, wake(2));
+  BatteryReading b = {true, false, 4000, 90};
+  DeviceInfo dev = {0, 0, 0};
+  SendResult res = sendWake(edge, plan, r, b, false, dev, 10);
+  bus.advance(10000);
+
+  TEST_ASSERT_EQUAL_UINT8(2, res.sent);
+  TEST_ASSERT_EQUAL(2, (int)rx.frames.size());
+  TEST_ASSERT_EQUAL_UINT8(10, rx.frames[0].body.sensor.count);
+  TEST_ASSERT_EQUAL_UINT8(10, rx.frames[1].body.sensor.count);
+  TEST_ASSERT_EQUAL_UINT8(1, rx.frames[0].body.sensor.records[0].sensor_id);
+  TEST_ASSERT_EQUAL_UINT8(11, rx.frames[1].body.sensor.records[0].sensor_id);
+  TEST_ASSERT_EQUAL_INT32(1900, rx.frames[1].body.sensor.records[9].value);
+
+  // Default: one frame, as before.
+  rx.frames.clear();
+  TEST_ASSERT_EQUAL_UINT8(1, sendWake(edge, plan, r, b, false, dev).sent);
+}
+
 static void test_edge_mesh_config_follows_node_config() {
   NodeConfig c = defaultNodeConfig();
   c.retry_limit = 5;
@@ -229,6 +266,7 @@ static void test_edge_mesh_config_follows_node_config() {
 }
 
 void run_duty_cycle_tests() {
+  RUN_TEST(test_sensor_data_split_into_frames);
   RUN_TEST(test_edge_mesh_config_follows_node_config);
   RUN_TEST(test_first_wake_after_cold_boot_sends_status);
   RUN_TEST(test_battery_status_every_n_wakes);

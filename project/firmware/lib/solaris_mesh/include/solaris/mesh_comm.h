@@ -67,12 +67,12 @@ struct MeshConfig {
   uint32_t ack_timeout_ms;  // wait before retry 1; doubles per retry, capped at 4x
   uint32_t max_jitter_ms;   // random spread for priority 2-3 sends and every retry
   // Node only. LoRa is half-duplex: while the Gateway transmits an ACK it hears
-  // nothing. Frames already leave in the order they were queued (scheduleDelay), so
-  // after a frame that asks for an ACK the next frames wait this long after its
-  // scheduled start (its own
-  // airtime, the queue ahead of it, the Gateway's turnaround and the ACK's airtime).
-  // 0 = off. Bench test 25-27.11: without it the frame right after BATTERY_STATUS
-  // was lost every time.
+  // nothing. Frames leave one after another in the order they were queued
+  // (scheduleDelay), so after a frame that asks for an ACK the next frames wait this
+  // long after that frame has left the radio (its estimated end on air: the frames
+  // queued ahead of it and its own airtime, see airtimeMs). The hold covers the
+  // Gateway's turnaround and the ACK's airtime. 0 = off. Bench tests 25-27.11:
+  // without it the frame right after BATTERY_STATUS was lost every time.
   uint32_t ack_hold_ms;
   MeshConfig()
       : role(ROLE_NODE),
@@ -134,6 +134,12 @@ class MeshCommBase : public MeshComm {
   virtual uint32_t millisNow() = 0;
   virtual uint32_t randomUpTo(uint32_t max_inclusive) = 0;
   virtual uint32_t unixTimeNow() { return 0; }
+  // Time on air of a frame of `len` bytes (the Solaris frame, before the transport
+  // wraps it), in ms. 0 = unknown: frames are then scheduled by start time only.
+  virtual uint32_t airtimeMs(size_t len) {
+    (void)len;
+    return 0;
+  }
 
   // ---- security hooks (Gateway & Security layer, T018/T076) ----
   // Fill the 8-byte tag over bytes [0, len). Default: no key, auth frames can't be sent.
@@ -186,7 +192,7 @@ class MeshCommBase : public MeshComm {
   void deliver(const proto::Frame& f, float rssi_dbm, float snr_db, uint8_t hops);
   void deliverEmbedded(const uint8_t* data, size_t len, float rssi_dbm, float snr_db, uint8_t hops);
   uint32_t retryDelay(uint8_t attempt);
-  uint32_t scheduleDelay(uint32_t delay, bool asks_ack);
+  uint32_t scheduleDelay(uint32_t delay, bool asks_ack, size_t len);
   uint16_t takeSeq();
 
   uint32_t device_id_;
@@ -205,9 +211,10 @@ class MeshCommBase : public MeshComm {
   uint8_t status_;
   uint16_t battery_mv_;
   uint8_t fw_ver_[3];
-  // scheduleDelay() bookkeeping: the latest scheduled start, and until when to hold.
+  // scheduleDelay() bookkeeping: when the last queued frame is off the air, and
+  // until when to hold.
   bool sched_set_;
-  uint32_t last_sched_ms_;
+  uint32_t busy_until_ms_;
   bool hold_set_;
   uint32_t hold_until_ms_;
 };
