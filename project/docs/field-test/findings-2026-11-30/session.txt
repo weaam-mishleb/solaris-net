@@ -1,0 +1,6 @@
+﻿Full system test 2026-11-30, site: Ariel
+Gateway position (= HA home): 32.1035840, 35.2091529
+antenna height: ___
+T_START: 2026-11-30T14:40:35Z (16:40:35 local, UTC+2), clean_for_field --apply
+T_END: 2026-11-30T16:02:52Z (18:02:52 local); publish.py stopped by Ctrl+C (HQ, on Ron's "end") at 18:02:03, last frame 18:01:46; recorder stopped after it
+Node labels: A = e0c2a74b, 2 = c8f12a14, 3 = 631fb25d

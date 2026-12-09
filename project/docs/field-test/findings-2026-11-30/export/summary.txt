@@ -1,0 +1,7 @@
+Solaris FT-01 Evidence Export (2026-11-30T14:40:35Z .. 2026-11-30T16:02:52Z)
+Files: positions.csv=243, tag_sightings.csv=297, sensor_readings.csv=1100, battery.csv=71, heartbeat.csv=0, rejected.csv=0, audit.csv=343
+Unique tags: 13 | Rejected messages: 0
+
+631fb25d: unique=96 by_type={'sensors': 23, 'battery': 12, 'location': 35, 'tag_frames': 26, 'tag_sightings': 36} channels=20/20 seq_gaps(INFO)=38 offline_periods=7 window=2026-11-30T14:44:23.682808Z..2026-11-30T15:55:05.054616Z
+c8f12a14: unique=317 by_type={'sensors': 20, 'battery': 35, 'location': 133, 'tag_frames': 129, 'tag_sightings': 213} channels=20/20 seq_gaps(INFO)=163 offline_periods=0 window=2026-11-30T14:44:27.572623Z..2026-11-30T16:01:46.730849Z
+e0c2a74b: unique=149 by_type={'sensors': 12, 'battery': 24, 'location': 75, 'tag_frames': 38, 'tag_sightings': 48} channels=20/20 seq_gaps(INFO)=107 offline_periods=6 window=2026-11-30T14:44:48.419487Z..2026-11-30T15:53:49.397279Z
