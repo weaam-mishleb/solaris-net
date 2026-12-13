@@ -1,0 +1,1 @@
+{"description": "v0.2 DRAFT (SCRUM-56). poll_id is 0 .. 2^32-1.", "expect_error": "poll_id", "topic": "solaris/gateway/gw-01/poll", "retain": true, "payload": {"device_id": "gw-01", "type": "poll", "timestamp": "2026-12-10T10:00:00.000Z", "poll_id": -1, "sent_ts": "2026-12-10T10:00:00.000Z", "interval_s": 20}}

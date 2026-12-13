@@ -35,6 +35,8 @@ from ingestor.storage.base import (
     IngestResult,
     MissingDataEvent,
     NodeState,
+    Poll,
+    PollResponse,
     ReplayKey,
     SensorReading,
     Severity,
@@ -54,8 +56,10 @@ from validate_examples import (  # noqa: E402
     RESERVED_TOPIC_RES,
     TAG_TOPIC_RE,
     TOPIC_RE,
+    is_v02_topic,
     load_schema,
     validate_message,
+    validate_v02_message,
 )
 
 log = logging.getLogger("ingestor")
@@ -140,6 +144,8 @@ class Handler:
     def process(self, topic: str, body: bytes, received_at: datetime) -> IngestResult | None:
         if ONLINE_TOPIC_RE.match(topic):
             return self.handle_online(topic, body, received_at)
+        if is_v02_topic(topic):
+            return self.handle_v02(topic, body, received_at)
         if any(r.match(topic) for r in RESERVED_TOPIC_RES):
             log.debug("ignoring reserved topic %s", topic)
             return None
@@ -296,6 +302,66 @@ class Handler:
         self.repo.save(result)
         return result
 
+    # --- v0.2 DRAFT poll topics (contracts/mqtt-v0.2.md, PR #53) ------------------------------
+    def handle_v02(self, topic: str, body: bytes, received_at: datetime) -> IngestResult | None:
+        """poll / poll_response, stored in their own tables (SCRUM-57). They are not v0.1
+        telemetry, so they never onboard a node or touch its state (the Gateway's poll would
+        otherwise make `gw-01` a node). Invalid ones are rejected like any other message."""
+        if not body:
+            log.debug("retained v0.2 message cleared: %s", topic)
+            return None
+        try:
+            payload = _decode(body)
+            errors = validate_v02_message(topic, payload, retain=True)
+            if errors:
+                raise Rejected(errors)
+            limits = _v02_limits(payload)    # what storage can hold; the draft schema has no maximum
+            if limits:
+                raise Rejected(limits)
+        except Rejected as exc:
+            return self._reject(topic, body, received_at, exc.errors)
+        if payload["type"] == "poll":
+            return self._poll(payload, received_at)
+        return self._poll_response(payload, received_at)
+
+    def _poll(self, payload: dict, received_at: datetime) -> IngestResult | None:
+        poll = Poll(gateway_id=payload["device_id"], poll_id=int(payload["poll_id"]),
+                    sent_ts=_utc_time(payload["sent_ts"]), interval_s=float(payload["interval_s"]),
+                    received_at=received_at, timestamp_source=payload.get("timestamp_source"),
+                    extra_data={k: v for k, v in payload.items() if k not in POLL_FIELDS})
+        if self.repo.is_poll_replay(poll.key):   # the retained poll, re-delivered after a restart
+            return None
+        result = IngestResult(poll=poll)
+        self.repo.save(result)
+        return result
+
+    def _poll_response(self, payload: dict, received_at: datetime) -> IngestResult | None:
+        """Matched to the latest stored poll with its poll_id whose window holds gw_received_at
+        (``TelemetryRepository.match_poll``). An answer with no such poll is kept, with
+        poll_ref None and an INFO ``poll_unmatched`` audit: never rejected, it is valid."""
+        answer = PollResponse(
+            device_id=payload["device_id"], poll_id=int(payload["poll_id"]),
+            timestamp=_utc_time(payload["timestamp"]), received_at=received_at,
+            gw_received_at=_utc_time(payload["gw_received_at"]),
+            response_delay_ms=int(payload["response_delay_ms"]), rssi=int(payload["rssi"]),
+            snr=float(payload["snr"]), node_rssi=payload.get("node_rssi"),
+            node_snr=None if payload.get("node_snr") is None else float(payload["node_snr"]),
+            percentage=None if payload.get("percentage") is None else float(payload["percentage"]),
+            name=payload.get("name"), timestamp_source=payload.get("timestamp_source"),
+            seq_num=payload.get("seq_num"),
+            extra_data={k: v for k, v in payload.items() if k not in POLL_RESPONSE_FIELDS})
+        if self.repo.is_poll_response_replay(answer.key):
+            return None
+        poll = self.repo.match_poll(answer.poll_id, answer.gw_received_at)
+        audits = []
+        if poll is None:
+            audits.append(AuditEntry(AuditEvent.POLL_UNMATCHED, answer.device_id, received_at, Severity.INFO,
+                                     {"poll_id": answer.poll_id, "gw_received_at": payload["gw_received_at"]}))
+            log.info("poll_response of %s to poll %s: no stored poll matches", answer.device_id, answer.poll_id)
+        result = IngestResult(poll_response=replace(answer, poll_ref=poll.id if poll else None), audits=audits)
+        self.repo.save(result)
+        return result
+
     def _reject(self, topic, body, received_at, errors) -> IngestResult:
         m = TOPIC_RE.match(topic) or ONLINE_TOPIC_RE.match(topic)
         device_id = m.group("device_id") if m else None
@@ -337,6 +403,24 @@ class Handler:
         self.repo.save(result)
         log.info("node %s: %s -> %s", device_id, previous, new)
         return result
+
+
+POLL_FIELDS = {"device_id", "type", "timestamp", "poll_id", "sent_ts", "interval_s", "timestamp_source"}
+POLL_RESPONSE_FIELDS = {"device_id", "type", "timestamp", "poll_id", "gw_received_at", "response_delay_ms",
+                        "rssi", "snr", "node_rssi", "node_snr", "percentage", "name", "timestamp_source",
+                        "seq_num"}
+
+
+MAX_INTERVAL_S = 86_400          # one day: longer is no poll loop (and overflows the match window)
+MAX_RESPONSE_DELAY_MS = 2**31 - 1
+
+
+def _v02_limits(payload: dict) -> list[tuple[str, str]]:
+    if payload["type"] == "poll" and payload["interval_s"] > MAX_INTERVAL_S:
+        return [("interval_s", f"above {MAX_INTERVAL_S} s, not accepted by the ingestor")]
+    if payload["type"] == "poll_response" and payload["response_delay_ms"] > MAX_RESPONSE_DELAY_MS:
+        return [("response_delay_ms", f"above {MAX_RESPONSE_DELAY_MS}, not accepted by the ingestor")]
+    return []
 
 
 def _decode(body: bytes):
@@ -499,7 +583,7 @@ def main() -> int:
             log.error("broker refused connection: %s", reason_code)
             return
         c.subscribe([(config.TELEMETRY_SUBSCRIPTION, 1), (config.TAG_SUBSCRIPTION, 1),
-                     (config.ONLINE_SUBSCRIPTION, 1)])
+                     (config.ONLINE_SUBSCRIPTION, 1), (config.POLL_SUBSCRIPTION, 1)])
         worker.mqtt_connected.set()
         log.info("connected to %s:%d as %s", settings.mqtt_host, settings.mqtt_port, settings.mqtt_user)
 

@@ -1,16 +1,15 @@
 # Solaris Net MQTT Contract v0.2 — DRAFT (polling demo)
 
-**Status**: **PROPOSAL, not agreed.** Nothing may publish these topics until every reviewer
-approves (the open questions were closed on 05.12, see Decisions below). Until then
-`mqtt-v0.1.md` is the only normative contract.
+**Status**: **APPROVED.** Open questions decided on 05.12 (see Decisions below); PR #53 merged
+on 09.12. Normative together with `mqtt-v0.1.md`.
 **Change type**: additive minor version (v0.1 §5.3). **Every v0.1 topic, field and rule stays
 exactly as it is.** v0.2 = v0.1 + the two topics below.
 **Ticket**: SCRUM-55 · implementation follows in SCRUM-56–59 (ingestor, HA, console), after
 this draft is agreed.
 **Author**: Ron Perelman (Data & HA) · **Reviewers**: Yair Cohen (Gateway & Security), Weaam
 Mishleb (Mesh), Oshri Zalman (Edge Node)
-**Examples**: `contracts/examples/v0.2/valid/` (not checked by `validate_examples.py` yet; the
-v0.2 schema and validator support come with SCRUM-56, once the fields are agreed)
+**Examples**: `contracts/examples/v0.2/valid/` and `invalid/`, checked with the schema
+`schemas/mqtt-v0.2.schema.json` by `validate_examples.py` (its own summary line; SCRUM-56)
 
 ## Decisions (closed 05.12, Yair's review)
 
@@ -125,8 +124,9 @@ time, v0.1 §5.5) and no battery reading.
 | `homeassistant` | – | `solaris/gateway/+/poll` (`solaris/nodes/#` already covers responses) |
 | `observer` | – | none (`solaris/#` already covers both) |
 
-`solaris/gateway/…` is a reserved topic in v0.1 §5.6 and the broker ACL blocks it today; the
-ACL change is part of SCRUM-56, not this draft. `solaris/gateway/<gateway_id>/status` stays
+`solaris/gateway/…` is a reserved topic in v0.1 §5.6 and the default broker ACL blocks it. The
+lines above are in the dev-only `docker/mosquitto/config/acl.proposed` (SCRUM-56) and move to
+the default `acl` once this contract is approved. `solaris/gateway/<gateway_id>/status` stays
 reserved.
 
 ## 6. Sign-off

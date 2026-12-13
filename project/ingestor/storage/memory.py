@@ -10,7 +10,7 @@ import copy
 import re
 import threading
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from ingestor.storage.base import (
@@ -21,6 +21,10 @@ from ingestor.storage.base import (
     IngestResult,
     MissingDataEvent,
     NodeState,
+    Poll,
+    PollKey,
+    PollResponse,
+    PollResponseKey,
     SensorReading,
     ReplayKey,
     Severity,
@@ -100,6 +104,46 @@ def _check_reading(r: SensorReading) -> None:
         _aware(getattr(r, name), name)
 
 
+DEVICE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")   # the migrations' device_id CHECK
+
+
+def _check_poll(p: Poll) -> None:
+    if not DEVICE_ID_RE.match(p.gateway_id or ""):
+        raise StorageError(f"bad gateway_id {p.gateway_id!r}")
+    _seq_ok(p.poll_id, "poll_id")
+    if p.poll_id is None or not p.interval_s or p.interval_s <= 0:
+        raise StorageError("poll_id is required and interval_s must be > 0")
+    if p.timestamp_source not in TIME_SOURCES:
+        raise StorageError(f"bad timestamp_source {p.timestamp_source!r}")
+    for name in ("sent_ts", "received_at"):
+        _aware(getattr(p, name), name)
+    if not isinstance(p.extra_data, dict):
+        raise StorageError("extra_data must be a dict")
+
+
+def _check_poll_response(r: PollResponse) -> None:
+    if not DEVICE_ID_RE.match(r.device_id or ""):
+        raise StorageError(f"bad device_id {r.device_id!r}")
+    _seq_ok(r.poll_id, "poll_id")
+    _seq_ok(r.seq_num, "seq_num")
+    if r.poll_id is None or r.gw_received_at is None or r.response_delay_ms is None or r.response_delay_ms < 0:
+        raise StorageError("poll_id and gw_received_at are required, response_delay_ms >= 0")
+    if r.timestamp_source not in TIME_SOURCES:
+        raise StorageError(f"bad timestamp_source {r.timestamp_source!r}")
+    if r.node_rssi is not None and not -200 <= r.node_rssi <= 0:
+        raise StorageError(f"node_rssi {r.node_rssi} outside -200..0")
+    if r.node_snr is not None and not -50 <= r.node_snr <= 50:
+        raise StorageError(f"node_snr {r.node_snr} outside -50..50")
+    if r.percentage is not None and not 0 <= r.percentage <= 100:
+        raise StorageError(f"percentage {r.percentage} outside 0..100")
+    if r.name is not None and not 1 <= len(r.name) <= 32:
+        raise StorageError("name must be 1..32 characters")
+    for name in ("timestamp", "received_at", "gw_received_at"):
+        _aware(getattr(r, name), name)
+    if not isinstance(r.extra_data, dict):
+        raise StorageError("extra_data must be a dict")
+
+
 def _check_state(s: NodeState) -> None:
     _seq_ok(s.last_seq, "last_seq")
     if s.last_time_source not in TIME_SOURCES:
@@ -135,6 +179,8 @@ class InMemoryTelemetryRepository(TelemetryRepository):
         self._tags: list[TagSighting] = []
         self._tag_keys: set[TagReplayKey] = set()
         self._readings: list[SensorReading] = []
+        self._polls: list[Poll] = []
+        self._poll_responses: list[PollResponse] = []
 
     # --- write ---------------------------------------------------------------------------------
     def save(self, result: IngestResult) -> None:
@@ -147,6 +193,13 @@ class InMemoryTelemetryRepository(TelemetryRepository):
             _check_state(result.state)
         for r in result.readings:
             _check_reading(r)
+        if result.poll is not None:
+            _check_poll(result.poll)
+        if result.poll_response is not None:
+            _check_poll_response(result.poll_response)
+            ref = result.poll_response.poll_ref
+            if ref is not None and not 1 <= ref <= len(self._polls):   # the foreign key
+                raise StorageError(f"poll_ref {ref} is not a stored poll")
         if result.readings and result.record is None:
             raise StorageError("readings need their message record in the same result")
         for a in result.audits:
@@ -185,6 +238,15 @@ class InMemoryTelemetryRepository(TelemetryRepository):
                 if tag.replay_key not in self._tag_keys:
                     self._tag_keys.add(tag.replay_key)
                     self._tags.append(replace(tag, via=tuple(tag.via), extra_data=copy.deepcopy(tag.extra_data)))
+            if result.poll is not None:
+                p = _utc(result.poll, "sent_ts", "received_at")
+                if not any(x.key == p.key for x in self._polls):
+                    self._polls.append(replace(p, extra_data=copy.deepcopy(p.extra_data), id=len(self._polls) + 1))
+            if result.poll_response is not None:
+                r = _utc(result.poll_response, "timestamp", "received_at", "gw_received_at")
+                if not any(x.key == r.key for x in self._poll_responses):
+                    self._poll_responses.append(replace(r, extra_data=copy.deepcopy(r.extra_data),
+                                                        id=len(self._poll_responses) + 1))
             if result.state is not None:
                 self._states[result.state.device_id] = _utc(result.state, "updated_at", "first_seen",
                                                             "last_seq_at")
@@ -226,6 +288,33 @@ class InMemoryTelemetryRepository(TelemetryRepository):
             if k not in newest or (r.timestamp, r.received_at) >= (newest[k].timestamp, newest[k].received_at):
                 newest[k] = r
         return [newest[k] for k in sorted(newest)]
+
+    # --- v0.2 DRAFT polls -------------------------------------------------------------------------
+    def is_poll_replay(self, key: PollKey) -> bool:
+        with self._lock:
+            return any(p.key == key for p in self._polls)
+
+    def is_poll_response_replay(self, key: PollResponseKey) -> bool:
+        with self._lock:
+            return any(r.key == key for r in self._poll_responses)
+
+    def match_poll(self, poll_id: int, at: datetime) -> Poll | None:
+        with self._lock:
+            hits = [p for p in self._polls if p.poll_id == poll_id
+                    and p.sent_ts <= at < p.sent_ts + timedelta(seconds=2 * p.interval_s)]
+        return copy.deepcopy(max(hits, key=lambda p: (p.sent_ts, p.id))) if hits else None
+
+    def polls(self, since=None, until=None, gateway_id=None) -> list[Poll]:
+        with self._lock:
+            rows = [copy.deepcopy(p) for p in self._polls
+                    if (gateway_id is None or p.gateway_id == gateway_id) and _in(since, until, p.received_at)]
+        return sorted(rows, key=lambda p: (p.received_at, p.id))
+
+    def poll_responses(self, since=None, until=None, device_id=None) -> list[PollResponse]:
+        with self._lock:
+            rows = [copy.deepcopy(r) for r in self._poll_responses
+                    if (device_id is None or r.device_id == device_id) and _in(since, until, r.received_at)]
+        return sorted(rows, key=lambda r: (r.received_at, r.id))
 
     def get_node_state(self, device_id: str) -> NodeState | None:
         with self._lock:

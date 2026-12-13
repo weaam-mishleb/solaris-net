@@ -6,7 +6,8 @@ Run inside the stack:
 Commands: delivery (reporting rate at HQ: LOCATION cycles received / expected; NOT the radio PDR,
 which comes from tools/kpi/link_report.py on the Gateway USB log), latency (p50/p95), stats
 (rolling window), audit,
-tags (tag sightings for the field-test KPIs, spec 005 FR-045), sensors (node sensor readings, US11).
+tags (tag sightings for the field-test KPIs, spec 005 FR-045), sensors (node sensor readings, US11),
+polls (per node: polls answered / missed, delay and RSSI/SNR medians; contract v0.2 DRAFT, SCRUM-57).
 Exit codes: 0 success, 2 bad arguments, 3 database unreachable.
 """
 
@@ -22,6 +23,7 @@ from pathlib import Path
 
 from ingestor import config
 from ingestor.analytics.cycles import location_cycles, totals
+from ingestor.analytics.polls import SUMMARY_COLUMNS as POLL_SUMMARY_COLUMNS, poll_summary
 from ingestor.analytics.stats import METRICS, percentiles, summarize, window_stats
 from ingestor.storage.base import AuditEvent, StorageError, StorageUnavailable, TelemetryRepository
 
@@ -77,6 +79,9 @@ def build_parser() -> _Parser:
     common(p)
     p.add_argument("--tag", default=None, help="one tag_id (8 hex digits)")
     p.add_argument("--latest", action="store_true", help="only the newest sighting of each tag")
+    p = sub.add_parser("polls", help="v0.2 DRAFT: per node polls answered / missed, delay and RSSI/SNR medians")
+    common(p)
+    p.add_argument("--answers", action="store_true", help="every stored answer instead of the per-node summary")
     p = sub.add_parser("export", help="export FT-01 §8 evidence CSVs and per-node summary to a folder")
     p.add_argument("--since", type=parse_time, required=True)
     p.add_argument("--until", type=parse_time, default=None, help="default: now")
@@ -193,6 +198,52 @@ def cmd_sensors(repo: TelemetryRepository, a) -> str:
     return render(SENSOR_HEADER, rows, a.format, numeric_from=99)
 
 
+POLL_HEADER = ["received_at", "gateway_id", "poll_id", "sent_ts", "interval_s", "timestamp_source", "extra_data"]
+POLL_RESPONSE_HEADER = ["received_at", "device_id", "name", "poll_id", "poll_sent_ts", "gateway_id", "response_delay_ms",
+                        "rssi", "snr", "node_rssi", "node_snr", "percentage", "gw_received_at", "timestamp",
+                        "timestamp_source", "seq_num", "poll_ref", "extra_data"]
+POLLS_NOTE = ("Contract v0.2 is a DRAFT (PR #53). A node is counted per Gateway from the first poll of it that it "
+              "answered, against the polls whose match window (2 x interval_s) closed before --until; unmatched "
+              "answers (no stored poll) are not counted as answered.")
+
+
+def _json(d: dict | None) -> str:
+    return json.dumps(d or {}, separators=(",", ":"), sort_keys=True)
+
+
+def _poll_rows(polls) -> list[list]:
+    return [[iso(p.received_at), p.gateway_id, p.poll_id, iso(p.sent_ts), f"{p.interval_s:g}", p.timestamp_source,
+             _json(p.extra_data)] for p in polls]
+
+
+def _poll_response_rows(answers, polls_by_id: dict) -> list[list]:
+    rows = []
+    for r in answers:
+        p = polls_by_id.get(r.poll_ref)
+        rows.append([iso(r.received_at), r.device_id, r.name, r.poll_id, iso(p.sent_ts) if p else None,
+                     p.gateway_id if p else None, r.response_delay_ms, r.rssi, f"{r.snr:g}", r.node_rssi,
+                     None if r.node_snr is None else f"{r.node_snr:g}",
+                     None if r.percentage is None else f"{r.percentage:g}", iso(r.gw_received_at), iso(r.timestamp),
+                     r.timestamp_source, r.seq_num, r.poll_ref, _json(r.extra_data)])
+    return rows
+
+
+def cmd_polls(repo: TelemetryRepository, a) -> str:
+    """Contract v0.2 DRAFT (SCRUM-57): --device filters on the answering node."""
+    polls = repo.polls(a.since, a.until)
+    answers = repo.poll_responses(a.since, a.until, device_id=a.device)
+    if a.answers:
+        return render(POLL_RESPONSE_HEADER, _poll_response_rows(answers, {p.id: p for p in polls}), a.format,
+                      numeric_from=99)
+    summary = poll_summary(polls, answers, a.until)
+    rows = [[dev, *(s[c] for c in POLL_SUMMARY_COLUMNS)] for dev, s in summary.items()]
+    out = render(["device_id", *POLL_SUMMARY_COLUMNS], rows, a.format, numeric_from=2)
+    if a.format == "csv":
+        print(POLLS_NOTE, file=sys.stderr)
+        return out
+    return out + f"\n{len(polls)} poll(s) in the window. " + POLLS_NOTE + "\n"
+
+
 # Expected edge_demo sensor_ids (edge/docs/field-demo.md, FT-01 F03): 20 channels per node.
 EDGE_DEMO_SENSOR_IDS = (1, 2, 3, 4, 10, 11, 12, 13, 20, 21, 22, 23, 24, 25, 26, 27, 30, 31, 32, 33)
 
@@ -215,6 +266,8 @@ def cmd_export(repo: TelemetryRepository, a) -> str:
     sensors = repo.sensor_readings(a.since, a.until, device_id=a.device, latest=False)
     audits = repo.audit_entries(device_id=a.device, since=a.since, until=a.until)
     rejected = [e for e in audits if e.event_type == AuditEvent.MESSAGE_REJECTED]
+    polls = repo.polls(a.since, a.until)
+    answers = repo.poll_responses(a.since, a.until, device_id=a.device)
 
     def _extra_json(d: dict | None) -> str:
         return json.dumps(d or {}, separators=(",", ":"), sort_keys=True)
@@ -263,6 +316,9 @@ def cmd_export(repo: TelemetryRepository, a) -> str:
             [[iso(e.occurred_at), e.event_type.value, e.severity.value, e.device_id,
               _extra_json(e.details)] for e in rejected],
         ),
+        "polls.csv": _write_csv(out_dir / "polls.csv", POLL_HEADER, _poll_rows(polls)),
+        "poll_responses.csv": _write_csv(out_dir / "poll_responses.csv", POLL_RESPONSE_HEADER,
+                                         _poll_response_rows(answers, {p.id: p for p in polls})),
         "audit.csv": _write_csv(
             out_dir / "audit.csv",
             ["occurred_at", "event_type", "severity", "device_id", "details"],
@@ -341,6 +397,12 @@ def cmd_export(repo: TelemetryRepository, a) -> str:
         "rejected_count": len(rejected),
         "unique_tags": sorted({t.tag_id for t in tags}),
         "nodes": nodes_summary,
+        "polling": {   # contract v0.2 DRAFT (SCRUM-57); empty when no Gateway polled
+            "draft": "contract v0.2, PR #53",
+            "polls": len(polls),
+            "gateways": sorted({p.gateway_id for p in polls}),
+            "nodes": poll_summary(polls, answers, a.until),
+        },
     }
     (out_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
 
@@ -350,6 +412,9 @@ def cmd_export(repo: TelemetryRepository, a) -> str:
         f"Unique tags: {len(summary['unique_tags'])} | Rejected messages: {len(rejected)}",
         "",
     ]
+    if polls or answers:
+        lines.insert(3, f"Polls (v0.2 DRAFT): {len(polls)} | " + " ".join(
+            f"{dev}={s['answered']}/{s['polls']}" for dev, s in summary["polling"]["nodes"].items()))
     for dev, info in nodes_summary.items():
         lines.append(
             f"{dev}: unique={info['unique_messages']} by_type={info['messages_by_type']} "
@@ -363,7 +428,7 @@ def cmd_export(repo: TelemetryRepository, a) -> str:
 
 
 COMMANDS = {"delivery": cmd_delivery, "latency": cmd_latency, "stats": cmd_stats, "audit": cmd_audit,
-            "tags": cmd_tags, "sensors": cmd_sensors, "export": cmd_export}
+            "tags": cmd_tags, "sensors": cmd_sensors, "polls": cmd_polls, "export": cmd_export}
 
 
 def main(argv: list[str] | None = None, repo: TelemetryRepository | None = None) -> int:
