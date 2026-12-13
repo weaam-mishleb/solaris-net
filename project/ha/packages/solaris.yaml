@@ -1263,7 +1263,7 @@ panel_custom:
     sidebar_title: "Field Console"
     sidebar_icon: mdi:access-point-network
     url_path: field-console
-    module_url: /local/solaris/field-console.js?v=14
+    module_url: /local/solaris/field-console.js?v=18
     require_admin: false
     config:
       source: ha
