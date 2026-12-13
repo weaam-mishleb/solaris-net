@@ -159,6 +159,54 @@ def test_a_pulled_cable_reconnects_and_the_lines_continue():
     assert first.written.startswith(b"time ") and second.written.startswith(b"time ")
 
 
+class RawPort(ScriptedPort):
+    """Gives raw reads exactly as given: a read without b"\\n" is what pyserial's readline()
+    returns when its 1 s timeout runs out mid-line."""
+
+    def __init__(self, reads):
+        super().__init__([])
+        self.lines = list(reads)
+
+
+# SCRUM-47: on 30.11 node e0c2a74b's LOCATION (epoch 20, seq 147) reached the PC in two reads,
+# cut after "lat_e7":321048650, — both halves were dropped as bad JSON and the frame was lost.
+# (Coordinates here are made up; the cut is at the same place.)
+CUT_HEAD = ('{"event":"rx","rssi":-102.0,"snr":-7.50,"hops":0,"rx_ms":1563960,'
+            '"rx_unix":1796051405,"frame":{"type":"LOCATION","device_id":"e0c2a74b",'
+            '"msg_id":54830,"epoch":20,"seq":147,"timestamp":1796051404,"ack_req":false,'
+            '"auth":false,"priority":2,"status":0,"battery_mv":4116,"fw_ver":"0.6.0",'
+            '"body":{"lat_e7":321000000,')
+CUT_TAIL = '"lon_e7":351000000,"alt_m":666,"satellites":17,"fix_age_s":0}}}'
+
+
+def test_a_line_cut_by_the_read_timeout_is_joined_not_lost():
+    port = RawPort([b"", CUT_HEAD.encode(), b"", CUT_TAIL.encode() + b"\n", b"next\n"])
+    lines = serial_lines("COM7", set_time=False, opener=lambda: port, sleep=lambda _s: None)
+    first = next(lines)
+    assert first == CUT_HEAD + CUT_TAIL + "\n"
+    assert next(lines) == "next\n"
+    frames = list(sink_to_frame_lines([first], log=lambda _m: None))
+    assert len(frames) == 1 and decode(bytes.fromhex(frames[0].split()[0]))["seq"] == 147
+
+
+def test_a_half_line_is_dropped_when_the_cable_is_pulled_mid_line():
+    first, second = RawPort([b'{"event":"rx","rssi":']), RawPort([b"three\n"])
+    attempts = [first, second]
+    seen = []
+    lines = serial_lines("COM7", set_time=False, opener=lambda: attempts.pop(0),
+                         sleep=lambda _s: None, log=seen.append)
+    assert next(lines) == "three\n"            # the half from before the reset is not glued on
+    assert any("half line is dropped" in m for m in seen)
+
+
+def test_endless_bytes_with_no_end_of_line_are_dropped():
+    port = RawPort([b"x" * 9000, b"y" * 9000, b"ok\n"])
+    seen = []
+    lines = serial_lines("COM7", set_time=False, opener=lambda: port, sleep=lambda _s: None,
+                         log=seen.append)
+    assert next(lines) == "ok\n" and any("no end of line" in m for m in seen)
+
+
 def test_a_port_that_cannot_open_at_the_start_is_an_error():
     def opener():
         raise OSError("no such port")

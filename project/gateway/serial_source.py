@@ -30,6 +30,7 @@ from typing import Callable, Iterable, Iterator, TextIO
 from solaris_proto import ProtocolError, encode
 
 BAUD = 115200
+MAX_LINE_BYTES = 16384      # the longest line seen is a SENSOR_DATA of about 1.9 KB (29.11)
 ERROR_EVENTS = {"rx_error", "tx_error", "fatal"}
 
 
@@ -110,20 +111,34 @@ def serial_lines(port: str, baud: int = BAUD, set_time: bool = True, opener=None
                          "Is the board plugged in, and is no other program (e.g. a serial "
                          "monitor) using the port?")
     while True:
+        partial = b""
         try:
             with link:
                 if set_time:
                     sleep(2)      # opening the port can restart the board: let it boot first
                     set_board_time(link)
                 while True:
-                    raw = link.readline()     # b"" after the 1 s timeout: just read again
+                    # readline() gives up after the 1 s timeout and returns what it has so far:
+                    # b"", or HALF a line when the board pauses mid-line. Keep the half until
+                    # its "\n" comes (SCRUM-47: on 29.11 and 30.11, 6 frames were lost because
+                    # each half was taken for a whole line and failed to parse).
+                    raw = link.readline()
                     if on_tick is not None:
-                        on_tick(link)
-                    if raw:
-                        yield raw.decode("utf-8", errors="replace")
+                        on_tick(link)         # every read, timeouts too: the poll keeps time
+                    if not raw:
+                        continue
+                    if not raw.endswith(b"\n"):
+                        partial += raw
+                        if len(partial) > MAX_LINE_BYTES:
+                            log(f"board sent {len(partial)} bytes with no end of line; dropped")
+                            partial = b""
+                        continue
+                    line, partial = partial + raw, b""
+                    yield line.decode("utf-8", errors="replace")
         except errors as exc:
+            cut = f" (a {len(partial)}-byte half line is dropped)" if partial else ""
             log(f"board on {port} lost ({exc}); reconnecting every {retry_s:g} s, "
-                "frames already received are kept")
+                f"frames already received are kept{cut}")
         while True:
             sleep(retry_s)
             try:
