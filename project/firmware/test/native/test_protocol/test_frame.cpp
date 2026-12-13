@@ -104,7 +104,7 @@ static void test_valid_vectors_decode_and_reencode_identically() {
     TEST_ASSERT_EQUAL_STRING_MESSAGE(vs[i].hex.c_str(), hexOf(out, (size_t)len).c_str(), vs[i].name.c_str());
     checked++;
   }
-  TEST_ASSERT_EQUAL_INT(21, checked);  // every valid vector in frames.json
+  TEST_ASSERT_EQUAL_INT(24, checked);  // every valid vector in frames.json
 }
 
 static void test_invalid_vectors_fail_for_the_recorded_reason() {
@@ -118,7 +118,7 @@ static void test_invalid_vectors_fail_for_the_recorded_reason() {
                                      vs[i].name.c_str());
     checked++;
   }
-  TEST_ASSERT_EQUAL_INT(19, checked);  // every invalid vector in frames.json
+  TEST_ASSERT_EQUAL_INT(21, checked);  // every invalid vector in frames.json
 }
 
 static void test_hand_checked_heartbeat_from_structs() {

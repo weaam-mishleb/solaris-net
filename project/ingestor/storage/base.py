@@ -29,6 +29,7 @@ class AuditEvent(str, enum.Enum):
     MESSAGE_REJECTED = "message_rejected"
     ANOMALY = "anomaly"
     STORAGE_OUTAGE = "storage_outage"
+    POLL_UNMATCHED = "poll_unmatched"   # INFO: a poll_response with no stored poll to match (v0.2 DRAFT)
 
 
 class Severity(str, enum.Enum):
@@ -170,6 +171,71 @@ class SensorReading:
 
 
 @dataclass(frozen=True)
+class Poll:
+    """One `poll` from a Gateway (contract v0.2 DRAFT, PR #53), one row of ``polls``.
+    ``poll_id`` is unique within one Gateway run only, so the key also has ``sent_ts``."""
+
+    gateway_id: str
+    poll_id: int
+    sent_ts: datetime
+    interval_s: float
+    received_at: datetime
+    timestamp_source: str | None = None
+    extra_data: dict = field(default_factory=dict)
+    id: int | None = None
+    """Set by the repository on read; ignored on save."""
+
+    @property
+    def key(self) -> "PollKey":
+        return PollKey(self.gateway_id, self.poll_id, self.sent_ts)
+
+
+@dataclass(frozen=True)
+class PollKey:
+    gateway_id: str
+    poll_id: int
+    sent_ts: datetime
+
+
+@dataclass(frozen=True)
+class PollResponse:
+    """One `poll_response` of a node (contract v0.2 DRAFT), one row of ``poll_responses``.
+
+    ``poll_ref`` is the id of the matched ``polls`` row, None when no stored poll matched
+    (the answer is kept all the same, with a ``poll_unmatched`` INFO audit)."""
+
+    device_id: str
+    poll_id: int
+    timestamp: datetime
+    received_at: datetime
+    gw_received_at: datetime
+    response_delay_ms: int
+    rssi: int
+    snr: float
+    node_rssi: int | None = None
+    node_snr: float | None = None
+    percentage: float | None = None
+    name: str | None = None
+    timestamp_source: str | None = None
+    seq_num: int | None = None
+    poll_ref: int | None = None
+    extra_data: dict = field(default_factory=dict)
+    id: int | None = None
+    """Set by the repository on read; ignored on save."""
+
+    @property
+    def key(self) -> "PollResponseKey":
+        return PollResponseKey(self.device_id, self.poll_id, self.gw_received_at)
+
+
+@dataclass(frozen=True)
+class PollResponseKey:
+    device_id: str
+    poll_id: int
+    gw_received_at: datetime
+
+
+@dataclass(frozen=True)
 class NodeState:
     device_id: str
     updated_at: datetime
@@ -199,7 +265,11 @@ class IngestResult:
     tag: TagSighting | None = None
     readings: list[SensorReading] = field(default_factory=list)
     """Readings of a `sensors` message; saved only when ``record`` is new (a replay stores nothing)."""
-    """A tag message (skipped if its replay key exists). ``record`` and ``tag`` are never both set."""
+    poll: Poll | None = None
+    """A v0.2 `poll` (skipped if its key exists)."""
+    poll_response: PollResponse | None = None
+    """A v0.2 `poll_response` (skipped if its key exists). At most one of record, tag, poll and
+    poll_response is set."""
 
 
 @dataclass(frozen=True)
@@ -252,6 +322,30 @@ class TelemetryRepository(ABC):
         """Window ``[since, until)`` on ``received_at``, ordered by ``received_at`` then ``sensor_id``.
         ``latest``: only the newest reading (by ``timestamp``, then ``received_at``) per (node,
         ``sensor_id``), ordered by node and ``sensor_id``."""
+
+    # --- v0.2 DRAFT polls (contracts/mqtt-v0.2.md, SCRUM-57) ---------------------------------
+    @abstractmethod
+    def is_poll_replay(self, key: PollKey) -> bool: ...
+
+    @abstractmethod
+    def is_poll_response_replay(self, key: PollResponseKey) -> bool: ...
+
+    @abstractmethod
+    def match_poll(self, poll_id: int, at: datetime) -> Poll | None:
+        """The poll an answer with this ``poll_id``, received by the Gateway at ``at``, answers:
+        the latest stored poll with that ``poll_id`` and ``sent_ts <= at < sent_ts + 2 * interval_s``
+        (by ``sent_ts``, then id). None if there is none. Polls of every Gateway are searched:
+        a poll_response names no Gateway."""
+
+    @abstractmethod
+    def polls(self, since: datetime | None = None, until: datetime | None = None,
+              gateway_id: str | None = None) -> list[Poll]:
+        """Window ``[since, until)`` on ``received_at``, ordered by ``received_at``, then id."""
+
+    @abstractmethod
+    def poll_responses(self, since: datetime | None = None, until: datetime | None = None,
+                       device_id: str | None = None) -> list[PollResponse]:
+        """Window ``[since, until)`` on ``received_at``, ordered by ``received_at``, then id."""
 
     @abstractmethod
     def get_node_state(self, device_id: str) -> NodeState | None: ...

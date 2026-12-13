@@ -12,7 +12,9 @@ keeps every node message as permanent history in PostgreSQL. It also:
 - computes **mesh latency** (`gw_received_at − timestamp` on `battery` and `heartbeat` when
   `timestamp_source` is `"node"`, contract v0.1 §5.5; `location_age_sec` on `location`) and flags
   sudden voltage and latency changes with a z-score on a sliding window;
-- answers KPI questions with a small report CLI (`delivery`, `latency`, `stats`, `audit`, `tags`, `sensors`).
+- stores **polls and poll answers** (contract v0.2, #53);
+- answers KPI questions with a small report CLI (`delivery`, `latency`, `stats`, `audit`, `tags`, `sensors`,
+  `polls`).
 
 `data-ingestor` itself never publishes anything; the companion service `data-kpi` (`kpi.py`)
 publishes the live network KPI snapshot as `datapublisher` (see below).
@@ -24,12 +26,13 @@ publishes the live network KPI snapshot as `datapublisher` (see below).
 | `models/telemetry.py` | Pydantic v2 message models (`battery`, `heartbeat`, `location`, `sensors`). Declared fields become columns; everything else goes to `extra_data` |
 | `analytics/stats.py` | NumPy statistics: window stats, p50/p95, min-max scaling, z-score anomaly rule |
 | `analytics/cycles.py` | Per-node LOCATION report-cycle slots (`location_cycles`) for `report delivery` and `data-kpi` |
+| `analytics/polls.py` | Per-node poll results (answered, missed, delay and RSSI/SNR medians) for `report polls` and `export` |
 | `storage/base.py` | The `TelemetryRepository` interface and the dataclasses that cross it |
 | `storage/memory.py` | In-memory implementation (tests, decoupling proof) |
 | `storage/postgres.py` | PostgreSQL implementation (SQLAlchemy 2.0 Core, psycopg 3) |
-| `migrations/` | Alembic (`0001_initial` through `0005_tag_timestamp_source`): tables and immutability triggers |
+| `migrations/` | Alembic (`0001_initial` through `0006_polls`): tables and immutability triggers |
 | `worker.py` | MQTT subscriber, message pipeline (`Handler`), sequence/clock/online logic, processing thread |
-| `report.py` | `python -m ingestor.report`: delivery, latency, stats, audit, tags, sensors |
+| `report.py` | `python -m ingestor.report`: delivery, latency, stats, audit, tags, sensors, polls, export |
 | `kpi.py` | `python -m ingestor.kpi` (`data-kpi`): periodic network KPI publisher on `solaris/data/network/stats` |
 | `config.py` | Settings and thresholds, and the only place that picks a storage back end |
 
@@ -195,6 +198,43 @@ python -m ingestor.report sensors --since 2026-11-29T00:00Z --latest --device ma
 
 `--latest` gives the newest reading of each node and `sensor_id`. Tests: `ingestor/tests/test_sensors.py`
 (the pipeline cases skip until the contract with `sensors` is in `contracts/`).
+
+## Polls and answers (contract v0.2, #53, SCRUM-57)
+
+Contract v0.2 was approved (#53, 09.12): the default `acl` lets `publisher` write both topics. The
+dev feed `simulator/tools/poll_feed.py` (fake nodes) still publishes to a local broker only. The ingestor subscribes to `solaris/gateway/+/poll` (the `observer` reads `solaris/#` under
+both ACLs); `poll_response` arrives under `solaris/nodes/+/+`.
+
+Migration `0006_polls` adds two append-only tables:
+- `polls`: one row per `poll` (`gateway_id`, `poll_id`, `sent_ts`, `interval_s`, `received_at`). Key
+  (`gateway_id`, `poll_id`, `sent_ts`), because `poll_id` restarts with every Gateway run.
+- `poll_responses`: one row per answer (`response_delay_ms`, Gateway `rssi`/`snr`, optional
+  `node_rssi`/`node_snr`, `percentage`, `name`, …) plus `poll_ref`, the `polls` row it answers. Key
+  (`device_id`, `poll_id`, `gw_received_at`).
+
+A retained poll or answer re-delivered after a restart is skipped. Neither message onboards a node or
+touches node state, sequence or latency: they are not v0.1 telemetry, and the Gateway is not a node.
+
+**Matching.** A `poll_response` names no Gateway. It is matched to the latest stored poll with its
+`poll_id` whose window holds the answer: `sent_ts <= gw_received_at < sent_ts + 2 × interval_s`. After a
+Gateway restart the new run's poll is the latest, so an answer never matches the old run. An answer with
+no such poll (e.g. the ingestor started after the poll) is stored with `poll_ref` NULL and an INFO
+`poll_unmatched` audit, never rejected.
+
+```bash
+python -m ingestor.report polls --since 2026-12-10T10:00Z [--device f0000001] [--format csv]
+                   # per node: polls, answered, missed, answer_rate, delay median/max (ms),
+                   # Gateway and node RSSI/SNR medians, unmatched answers
+python -m ingestor.report polls --since 2026-12-10T10:00Z --answers --format csv   # every answer
+```
+
+A node is counted per Gateway from the first poll of it that it answered (a poll names no targets; HA's
+SCRUM-58 rule), against the polls whose match window (2 × `interval_s`) closed before `--until`; answers
+with no stored poll, or whose poll is before `--since`, are counted apart. The ingestor rejects
+`interval_s` above one day and `response_delay_ms` above 2³¹−1 (the draft schema sets no maximum). `export` also writes `polls.csv`,
+`poll_responses.csv` and a `polling` section in `summary.json`. The per-distance radio analysis stays
+in the Gateway's `rssi_report.py`. Tests: `ingestor/tests/test_polls.py`. The case that feeds Yair's
+`poll_demo()` through the ingestor needs PR #54 (or `SOLARIS_GATEWAY_POLLING_DIR`).
 
 ## Live KPIs for Home Assistant (`python -m ingestor.kpi`, service `data-kpi`)
 

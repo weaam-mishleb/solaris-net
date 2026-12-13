@@ -10,6 +10,8 @@ Rules (contracts/mqtt-v0.1.md):
   * every file in examples/v0.1/valid/ MUST pass;
   * every file in examples/v0.1/invalid/ MUST fail, and an error MUST name its "expect_error";
   * every ```json payload in section 3 of mqtt-v0.1.md MUST pass.
+v0.2 DRAFT (contracts/mqtt-v0.2.md, PR #53): the same three checks for examples/v0.2/ and
+section 4 of mqtt-v0.2.md, with validate_v02_message(), and a separate summary line.
 Exit code 0 only if everything behaved as expected.
 
 This module is also imported by simulator/publish_fixture.py, so the topic rules below are
@@ -53,6 +55,17 @@ RESERVED_TOPIC_RES = (
     re.compile(r"^solaris/gateway/[^/]+/status$"),      # gateway status (v0.2+)
     re.compile(r"^solaris/v\d+(/.*)?$"),                # future major versions
 )
+# --- v0.2 DRAFT (contracts/mqtt-v0.2.md, PR #53): the poll topics --------------------------
+# Kept apart from the v0.1 rules: validate_message() stays v0.1-only, because the Gateway
+# translator and the simulators rely on it. Use validate_v02_message() for these topics.
+SCHEMA_V02_PATH = CONTRACT_DIR / "schemas" / "mqtt-v0.2.schema.json"
+EXAMPLES_V02_DIR = CONTRACT_DIR / "examples" / "v0.2"
+CONTRACT_DOC_V02 = CONTRACT_DIR / "mqtt-v0.2.md"
+GATEWAY_TOPIC_RE = re.compile(r"^solaris/gateway/(?P<gateway_id>[^/]+)/(?P<type>[^/]+)$")
+GATEWAY_TOPIC_TEMPLATE = "solaris/gateway/{gateway_id}/{type}"
+V02_GATEWAY_TYPES = ("poll",)            # on solaris/gateway/<gateway_id>/<type>
+V02_NODE_TYPES = ("poll_response",)      # on solaris/nodes/<device_id>/<type>
+V02_TYPES = V02_GATEWAY_TYPES + V02_NODE_TYPES
 # --------------------------------------------------------------------------------------------
 
 _REQUIRED_RE = re.compile(r"'([^']+)' is a required property")
@@ -171,6 +184,93 @@ def _sensor_rules(payload: dict) -> list[tuple[str, str]]:
     return errors
 
 
+# --- v0.2 DRAFT ----------------------------------------------------------------------------
+
+def is_v02_topic(topic: str | None) -> bool:
+    """A v0.2 topic: solaris/gateway/<gateway_id>/<type> (not the reserved status), or a node
+    topic whose type is a v0.2 node type. Consumers route these to validate_v02_message()."""
+    t = topic or ""
+    if any(r.match(t) for r in RESERVED_TOPIC_RES):
+        return False
+    if GATEWAY_TOPIC_RE.match(t):
+        return True
+    m = TOPIC_RE.match(t)
+    return bool(m and m.group("type") in V02_NODE_TYPES)
+
+
+def v02_topic(payload: dict) -> str:
+    """The topic a v0.2 payload is published on (decided by its type)."""
+    if payload.get("type") in V02_GATEWAY_TYPES:
+        return GATEWAY_TOPIC_TEMPLATE.format(gateway_id=payload.get("device_id"), type=payload.get("type"))
+    return TOPIC_TEMPLATE.format(device_id=payload.get("device_id"), type=payload.get("type"))
+
+
+_V02_VALIDATORS: dict | None = None
+
+
+def load_schema_v02() -> dict:
+    with SCHEMA_V02_PATH.open(encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def _v02_validators() -> dict:
+    """One validator per v0.2 type. The v0.2 schema refers to the v0.1 base by URI, so the
+    common fields have one definition (mqtt-v0.1.schema.json)."""
+    global _V02_VALIDATORS
+    if _V02_VALIDATORS is None:
+        from referencing import Registry, Resource   # ships with jsonschema
+        v01, v02 = load_schema(), load_schema_v02()
+        registry = Registry().with_resource(v01["$id"], Resource.from_contents(v01))
+        _V02_VALIDATORS = {t: Draft202012Validator(_type_schema(v02, t), registry=registry) for t in V02_TYPES}
+    return _V02_VALIDATORS
+
+
+def validate_v02_message(topic: str, payload, retain: bool = True) -> list[tuple[str, str]]:
+    """v0.2 DRAFT: return a list of (field, message) errors; empty list means valid."""
+    errors: list[tuple[str, str]] = []
+    t = topic or ""
+    gm = GATEWAY_TOPIC_RE.match(t)
+    m, allowed = (gm, V02_GATEWAY_TYPES) if gm else (TOPIC_RE.match(t), V02_NODE_TYPES)
+    if any(r.match(t) for r in RESERVED_TOPIC_RES):
+        errors.append(("topic", f"'{topic}' is reserved and must not be published"))
+        m = None
+    elif not m:
+        errors.append(("topic", f"'{topic}' matches neither {GATEWAY_TOPIC_TEMPLATE} nor {TOPIC_TEMPLATE}"))
+    elif m.group("type") not in allowed:
+        errors.append(("topic", f"topic type '{m.group('type')}' is not a v0.2 type of this topic family {allowed}"))
+
+    if retain is not True:
+        errors.append(("retain", "v0.2 messages must be published with retain=true"))
+    if not isinstance(payload, dict):
+        errors.append(("(root)", "payload must be a JSON object"))
+        return errors
+
+    msg_type = payload.get("type")
+    if msg_type not in V02_TYPES:
+        errors.append(("type", f"type {msg_type!r} must be one of {V02_TYPES}"))
+    else:
+        validator = _v02_validators()[msg_type]
+        errors += [(_error_field(e), e.message)
+                   for e in sorted(validator.iter_errors(payload), key=lambda e: list(e.absolute_path))]
+    if msg_type == "poll" and payload.get("timestamp") != payload.get("sent_ts"):
+        errors.append(("timestamp", "a poll's timestamp must equal its sent_ts (v0.2 section 2)"))
+    if m:
+        topic_id = m.group(1)
+        if payload.get("device_id") != topic_id:
+            errors.append(("device_id", f"payload device_id {payload.get('device_id')!r} != topic id {topic_id!r}"))
+        if msg_type in V02_TYPES and msg_type != m.group("type"):
+            errors.append(("type", f"payload type {msg_type!r} != topic type {m.group('type')!r}"))
+    return errors
+
+
+def unknown_fields_v02(payload: dict) -> list[str]:
+    known = set(load_schema()["$defs"]["base"]["properties"])
+    t = payload.get("type")
+    if t in V02_TYPES:
+        known |= set(load_schema_v02()["$defs"][t].get("properties", {}))
+    return sorted(k for k in payload if k not in known)
+
+
 def unknown_fields(payload: dict, root: dict) -> list[str]:
     """Fields not defined by the schema (allowed by the tolerant-reader rule; --strict warns)."""
     if "tag_id" in payload:
@@ -182,14 +282,75 @@ def unknown_fields(payload: dict, root: dict) -> list[str]:
     return sorted(k for k in payload if k not in known)
 
 
-def _doc_payloads() -> list[tuple[str, dict]]:
-    """Every ```json block in section 3 of the contract document."""
-    text = CONTRACT_DOC.read_text(encoding="utf-8")
-    start = text.find("## 3.")
-    end = text.find("## 4.", start)
+def _doc_payloads(doc: Path = CONTRACT_DOC, section_no: int = 3) -> list[tuple[str, dict]]:
+    """Every ```json block in one section of a contract document."""
+    text = doc.read_text(encoding="utf-8")
+    start = text.find(f"## {section_no}.")
+    end = text.find(f"## {section_no + 1}.", start)
     section = text[start:end] if start != -1 else ""
     blocks = re.findall(r"```json\s*\n(.*?)```", section, flags=re.S)
-    return [(f"mqtt-v0.1.md section 3 example {i + 1}", json.loads(b)) for i, b in enumerate(blocks)]
+    return [(f"{doc.name} section {section_no} example {i + 1}", json.loads(b)) for i, b in enumerate(blocks)]
+
+
+def _run_examples(examples_dir: Path, validate, prefix: str, version: str, strict: bool,
+                  unknown) -> tuple[bool, dict]:
+    """Check examples_dir/valid (MUST pass) and examples_dir/invalid (MUST fail on expect_error)."""
+    ok = True
+    counts = {"valid": 0, "invalid": 0}
+    for kind in ("valid", "invalid"):
+        for path in sorted((examples_dir / kind).glob("*.json")):
+            counts[kind] += 1
+            name = f"{prefix}{kind}/{path.name}"
+            try:
+                fx = json.loads(path.read_text(encoding="utf-8"))
+            except json.JSONDecodeError as exc:
+                print(f"UNEXPECTED {name}: not valid JSON ({exc})")
+                ok = False
+                continue
+            errs = validate(fx.get("topic"), fx.get("payload"), fx.get("retain"))
+            if kind == "valid":
+                if errs:
+                    ok = False
+                    print(f"UNEXPECTED {name}: " + "; ".join(f"{f}: {m}" for f, m in errs))
+                else:
+                    print(f"PASS {name}")
+                if strict and isinstance(fx.get("payload"), dict):
+                    for f in unknown(fx["payload"]):
+                        print(f"  WARN {name}: field '{f}' is not defined in {version} (ignored by consumers)")
+            else:
+                expect = fx.get("expect_error")
+                fields = [f for f, _ in errs]
+                if not expect:
+                    ok = False
+                    print(f"UNEXPECTED {name}: missing 'expect_error'")
+                elif not errs:
+                    ok = False
+                    print(f"UNEXPECTED {name}: passed, but must fail on '{expect}'")
+                elif expect not in fields:
+                    ok = False
+                    print(f"UNEXPECTED {name}: failed on {fields}, expected '{expect}'")
+                else:
+                    msg = next(m for f, m in errs if f == expect)
+                    print(f"FAIL (expected) {name}: {expect}: {msg}")
+    return ok, counts
+
+
+def _run_doc(payloads, topic_of, validate) -> tuple[bool, int]:
+    ok = True
+    for label, payload in payloads:
+        errs = validate(topic_of(payload), payload, True)
+        if errs:
+            ok = False
+            print(f"UNEXPECTED {label}: " + "; ".join(f"{f}: {m}" for f, m in errs))
+        else:
+            print(f"PASS {label}")
+    return ok, len(payloads)
+
+
+def _v01_doc_topic(payload: dict) -> str:
+    if "tag_id" in payload:
+        return TAG_TOPIC_TEMPLATE.format(tag_id=payload.get("tag_id"), type=payload.get("type"))
+    return TOPIC_TEMPLATE.format(device_id=payload.get("device_id"), type=payload.get("type"))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -199,60 +360,23 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     root = load_schema()
-    ok = True
-    counts = {"valid": 0, "invalid": 0, "doc": 0}
-
-    for kind in ("valid", "invalid"):
-        for path in sorted((EXAMPLES_DIR / kind).glob("*.json")):
-            counts[kind] += 1
-            try:
-                fx = json.loads(path.read_text(encoding="utf-8"))
-            except json.JSONDecodeError as exc:
-                print(f"UNEXPECTED {kind}/{path.name}: not valid JSON ({exc})")
-                ok = False
-                continue
-            errs = validate_message(fx.get("topic"), fx.get("payload"), fx.get("retain"), root)
-            if kind == "valid":
-                if errs:
-                    ok = False
-                    print(f"UNEXPECTED valid/{path.name}: " + "; ".join(f"{f}: {m}" for f, m in errs))
-                else:
-                    print(f"PASS valid/{path.name}")
-                if args.strict and isinstance(fx.get("payload"), dict):
-                    for f in unknown_fields(fx["payload"], root):
-                        print(f"  WARN valid/{path.name}: field '{f}' is not defined in v0.1 (ignored by consumers)")
-            else:
-                expect = fx.get("expect_error")
-                fields = [f for f, _ in errs]
-                if not expect:
-                    ok = False
-                    print(f"UNEXPECTED invalid/{path.name}: missing 'expect_error'")
-                elif not errs:
-                    ok = False
-                    print(f"UNEXPECTED invalid/{path.name}: passed, but must fail on '{expect}'")
-                elif expect not in fields:
-                    ok = False
-                    print(f"UNEXPECTED invalid/{path.name}: failed on {fields}, expected '{expect}'")
-                else:
-                    msg = next(m for f, m in errs if f == expect)
-                    print(f"FAIL (expected) invalid/{path.name}: {expect}: {msg}")
-
-    for label, payload in _doc_payloads():
-        counts["doc"] += 1
-        if "tag_id" in payload:
-            topic = TAG_TOPIC_TEMPLATE.format(tag_id=payload.get("tag_id"), type=payload.get("type"))
-        else:
-            topic = TOPIC_TEMPLATE.format(device_id=payload.get("device_id"), type=payload.get("type"))
-        errs = validate_message(topic, payload, True, root)
-        if errs:
-            ok = False
-            print(f"UNEXPECTED {label}: " + "; ".join(f"{f}: {m}" for f, m in errs))
-        else:
-            print(f"PASS {label}")
-
+    v01 = lambda t, p, r: validate_message(t, p, r, root)  # noqa: E731
+    ok, counts = _run_examples(EXAMPLES_DIR, v01, "", "v0.1", args.strict, lambda p: unknown_fields(p, root))
+    doc_ok, counts["doc"] = _run_doc(_doc_payloads(), _v01_doc_topic, v01)
+    ok = ok and doc_ok
     print(f"\n{counts['valid']} valid, {counts['invalid']} invalid, {counts['doc']} doc examples -> "
           + ("OK" if ok else "FAILED"))
-    return 0 if ok else 1
+
+    # v0.2 DRAFT (PR #53): its own examples and its own summary line, so the v0.1 line above
+    # keeps its meaning.
+    print()
+    ok2, c2 = _run_examples(EXAMPLES_V02_DIR, validate_v02_message, "v0.2/", "v0.2", args.strict,
+                            unknown_fields_v02)
+    doc2_ok, c2["doc"] = _run_doc(_doc_payloads(CONTRACT_DOC_V02, 4), v02_topic, validate_v02_message)
+    ok2 = ok2 and doc2_ok
+    print(f"\nv0.2 DRAFT: {c2['valid']} valid, {c2['invalid']} invalid, {c2['doc']} doc examples -> "
+          + ("OK" if ok2 else "FAILED"))
+    return 0 if ok and ok2 else 1
 
 
 if __name__ == "__main__":

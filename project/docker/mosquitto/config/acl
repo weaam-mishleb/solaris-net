@@ -1,21 +1,27 @@
 # Solaris Net - broker ACL (contracts/mqtt-v0.1.md section 6, incl. tags section 3.5 [#24],
-# sensors section 3.6 [#37], and KPI topic specs/005 contracts/kpi-topic.md). No secrets here.
+# sensors section 3.6 [#37], KPI topic specs/005 contracts/kpi-topic.md, and the poll topics of
+# contracts/mqtt-v0.2.md section 5 [#53]). No secrets here.
 # Anything not granted is denied. Reserved topics (solaris/nodes/+/cmd,
-# solaris/gateway/+/status, solaris/v<N>/#) are therefore unwritable in v0.1.
+# solaris/gateway/+/status, solaris/v<N>/#) are therefore unwritable.
 
-# Publishers: Gateway, fixture publisher, developers. Write-only, v0.1 uplink types only.
+# Publishers: Gateway, fixture publisher, developers. Write-only, uplink types only.
 user publisher
 topic write solaris/nodes/+/battery
 topic write solaris/nodes/+/heartbeat
 topic write solaris/nodes/+/location
 topic write solaris/nodes/+/sensors
 topic write solaris/tags/+/location
+# v0.2 (contracts/mqtt-v0.2.md section 5, #53)
+topic write solaris/gateway/+/poll
+topic write solaris/nodes/+/poll_response
 
 # Home Assistant: reads node traffic, owns discovery and solaris/ha/#.
 user homeassistant
 topic read solaris/nodes/#
 topic read solaris/tags/#
 topic read solaris/data/#
+# v0.2 (#53); poll_response is already covered by solaris/nodes/#
+topic read solaris/gateway/+/poll
 topic readwrite solaris/ha/#
 topic readwrite homeassistant/#
 

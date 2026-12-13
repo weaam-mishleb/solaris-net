@@ -1,0 +1,1 @@
+{"description": "v0.2 DRAFT (SCRUM-56). sent_ts is required.", "expect_error": "sent_ts", "topic": "solaris/gateway/gw-01/poll", "retain": true, "payload": {"device_id": "gw-01", "type": "poll", "timestamp": "2026-12-10T10:00:00.000Z", "poll_id": 42, "interval_s": 20}}

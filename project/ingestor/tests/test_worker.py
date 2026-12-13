@@ -439,3 +439,40 @@ def test_burst_after_an_outage_and_a_lost_hold_is_only_info(memory_repo, device_
     assert gap.severity is Severity.INFO and gap.details["skipped_count"] == 3
     assert len(memory_repo.records(device_id=device_id)) == 5
 
+
+# --- v0.2 DRAFT poll topics (SCRUM-56/57): stored in their own tables (more in test_polls.py) -----
+
+def poll(gateway_id, poll_id=1, sec=0.0) -> dict:
+    return {"device_id": gateway_id, "type": "poll", "timestamp": ts(sec), "poll_id": poll_id,
+            "sent_ts": ts(sec), "interval_s": 20}
+
+
+def poll_response(device_id, poll_id=1, sec=2.0, **extra) -> dict:
+    p = {"device_id": device_id, "type": "poll_response", "timestamp": ts(sec), "poll_id": poll_id,
+         "gw_received_at": ts(sec), "response_delay_ms": int(sec * 1000), "rssi": -98, "snr": 4.25}
+    p.update(extra)
+    return p
+
+
+def test_v02_poll_and_answer_are_stored_but_neither_is_a_node(handler, memory_repo, device_id):
+    gateway_id = f"gw-{device_id}"[:32]
+    p = poll(gateway_id)
+    assert send(handler, p, t=f"solaris/gateway/{gateway_id}/poll").poll.poll_id == 1
+    assert send(handler, poll_response(device_id)).poll_response.poll_ref == memory_repo.polls()[0].id
+    for d in (gateway_id, device_id):
+        assert memory_repo.records(device_id=d) == []
+        assert memory_repo.get_node_state(d) is None      # the Gateway's poll never onboards gw-...
+        assert memory_repo.audit_entries(device_id=d) == []
+
+
+def test_invalid_v02_answer_is_rejected_with_its_field(handler, memory_repo, device_id):
+    send(handler, poll_response(device_id, response_delay_ms=-1))
+    (rej,) = audits(memory_repo, device_id, AuditEvent.MESSAGE_REJECTED)
+    assert [e["field"] for e in rej.details["errors"]] == ["response_delay_ms"]
+    assert memory_repo.get_node_state(device_id) is None
+
+
+def test_reserved_gateway_status_is_still_ignored(handler, memory_repo):
+    assert handler.process("solaris/gateway/gw-01/status", b'{"x": 1}', at(1)) is None
+    assert memory_repo.audit_entries() == []
+

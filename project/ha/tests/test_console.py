@@ -25,7 +25,7 @@ WWW = PROJECT / "ha" / "www" / "solaris"
 VENDOR = WWW / "vendor"
 SIMULATOR_HTML = PROJECT / "docs" / "design" / "mesh-field-console.html"
 SIMULATOR_SHA256 = "efefa1ec761f05fb8aec5058be5dc43d9d3e7ea123bdd325f9347db24a5c4e25"   # as received 2026-11-24
-MODULES = ("field-console.js", "network-design.js", "console/util.js", "console/fit.js", "console/ha-source.js",
+MODULES = ("field-console.js", "network-design.js", "poll-demo.js", "console/util.js", "console/fit.js", "console/ha-source.js",
            "console/sim-source.js", "console/osm-area.js", "console/area-store.js")
 AREAS = WWW / "areas"
 AREA_FILES = sorted(p for p in AREAS.glob("*.json") if p.name != "index.json")
@@ -294,6 +294,32 @@ def test_ft01_map_rings_online_probe_prepare_site_and_my_location():
     assert "this.$('my-loc').addEventListener('click', () => this._myLocation())" in text
 
 
+def _css_rules(text: str) -> dict[str, str]:
+    """selector -> declarations, for the one-line rules of the console's <style> block."""
+    return {m[1].strip(): m[2] for m in re.finditer(r"^([^\s{}/][^{}\n]*?)\s*\{([^{}\n]*)\}", text, re.M)}
+
+
+def test_hidden_attribute_hides_every_element_whose_class_sets_display():
+    """SCRUM-66: `.prep-bar { display: flex }` beat the `hidden` attribute, so "Prepare map for
+    site" never hid. Every element that starts `hidden` and whose class sets `display` needs a
+    `.<class>[hidden] { display: none }` rule."""
+    text = (WWW / "field-console.js").read_text(encoding="utf-8")
+    rules = _css_rules(text)
+    assert re.search(r"display:\s*none", rules.get(".prep-bar[hidden]", "")), \
+        "missing .prep-bar[hidden] { display: none; }"
+    for cls in re.findall(r'<\w+ class="([\w-]+)"[^>]*\shidden[\s>]', text):
+        if re.search(r"display:\s*(?!none)", rules.get(f".{cls}", "")):
+            assert re.search(r"display:\s*none", rules.get(f".{cls}[hidden]", "")), \
+                f".{cls} sets display, so .{cls}[hidden] must set display: none"
+
+
+def test_console_module_url_is_bumped_past_14():
+    """SCRUM-66: the fix ships with a new ?v= (HA serves /local/ with a 31-day cache)."""
+    pkg = (PROJECT / "ha" / "packages" / "solaris.yaml").read_text(encoding="utf-8")
+    v = re.search(r"field-console\.js\?v=(\d+)", pkg)
+    assert v and int(v[1]) >= 15
+
+
 def test_ft01_offline_seconds_link_metrics_and_four_sensor_states():
     """Part 2.1-2.4: report interval in seconds, 10 s offline sweep, link diagnostic sensors,
     20-channel 4-state sensors, and exact lat/lon with fix_age_s/satellites."""
@@ -347,4 +373,5 @@ def test_scrum50_rename_ignore_and_reset_through_the_ha_session_only():
     # names in the map labels, the lists, the details and the routes
     assert "const label = n.name || n.label" in view and "(by[x] && by[x].name) || x" in view
     assert "const title = d.name ||" in view and "d.name ? `<td><span dir=\"auto\">" in view
-    assert "field-console.js?v=17" in (PROJECT / "ha" / "packages" / "solaris.yaml").read_text(encoding="utf-8")
+    v = re.search(r"field-console\.js\?v=(\d+)", (PROJECT / "ha" / "packages" / "solaris.yaml").read_text(encoding="utf-8"))
+    assert v and int(v[1]) >= 17   # SCRUM-50 shipped with v=17; later merges raise it

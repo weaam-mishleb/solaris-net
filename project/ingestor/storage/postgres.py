@@ -20,6 +20,10 @@ from ingestor.storage.base import (
     IngestResult,
     MissingDataEvent,
     NodeState,
+    Poll,
+    PollKey,
+    PollResponse,
+    PollResponseKey,
     SensorReading,
     ReplayKey,
     Severity,
@@ -122,8 +126,43 @@ tag_sightings = sa.Table(
     sa.Column("extra_data", JSONB, nullable=False),
 )
 
+polls = sa.Table(   # contract v0.2 DRAFT, migration 0006
+    "polls", metadata,
+    sa.Column("id", sa.BigInteger, primary_key=True),
+    sa.Column("gateway_id", sa.Text, nullable=False),
+    sa.Column("poll_id", sa.BigInteger, nullable=False),
+    sa.Column("sent_ts", TZ, nullable=False),
+    sa.Column("interval_s", sa.Double, nullable=False),
+    sa.Column("received_at", TZ, nullable=False),
+    sa.Column("timestamp_source", sa.Text),
+    sa.Column("extra_data", JSONB, nullable=False),
+)
+
+poll_responses = sa.Table(
+    "poll_responses", metadata,
+    sa.Column("id", sa.BigInteger, primary_key=True),
+    sa.Column("device_id", sa.Text, nullable=False),
+    sa.Column("poll_id", sa.BigInteger, nullable=False),
+    sa.Column("timestamp", TZ, nullable=False),
+    sa.Column("received_at", TZ, nullable=False),
+    sa.Column("gw_received_at", TZ, nullable=False),
+    sa.Column("timestamp_source", sa.Text),
+    sa.Column("seq_num", sa.BigInteger),
+    sa.Column("response_delay_ms", sa.BigInteger, nullable=False),
+    sa.Column("rssi", sa.Integer, nullable=False),
+    sa.Column("snr", sa.Double, nullable=False),
+    sa.Column("node_rssi", sa.Integer),
+    sa.Column("node_snr", sa.Double),
+    sa.Column("percentage", sa.Double),
+    sa.Column("name", sa.Text),
+    sa.Column("poll_ref", sa.BigInteger),
+    sa.Column("extra_data", JSONB, nullable=False),
+)
+
 RECORD_COLUMNS = [c.name for c in telemetry_records.columns if c.name != "id"]
 TAG_COLUMNS = [c.name for c in tag_sightings.columns if c.name != "id"]
+POLL_COLUMNS = [c.name for c in polls.columns if c.name != "id"]
+POLL_RESPONSE_COLUMNS = [c.name for c in poll_responses.columns if c.name != "id"]
 STATE_COLUMNS = [c.name for c in node_state.columns]
 DUPLICATE_MARKER = {"_ingest": {"duplicate": True}}
 METRIC_COLUMNS = {"voltage": telemetry_records.c.voltage, "latency": telemetry_records.c.latency_sec}
@@ -162,6 +201,22 @@ def _row_to_tag(m) -> TagSighting:
         via=tuple(m["via"] or ()), seq_num=m["seq_num"], hops=m["hops"],
         gw_received_at=_utc(m["gw_received_at"]), timestamp_source=m["timestamp_source"],
         frame_repeat=m["frame_repeat"], extra_data=m["extra_data"] or {})
+
+
+def _row_to_poll(m) -> Poll:
+    return Poll(gateway_id=m["gateway_id"], poll_id=m["poll_id"], sent_ts=_utc(m["sent_ts"]),
+                interval_s=m["interval_s"], received_at=_utc(m["received_at"]),
+                timestamp_source=m["timestamp_source"], extra_data=m["extra_data"] or {}, id=m["id"])
+
+
+def _row_to_poll_response(m) -> PollResponse:
+    return PollResponse(
+        device_id=m["device_id"], poll_id=m["poll_id"], timestamp=_utc(m["timestamp"]),
+        received_at=_utc(m["received_at"]), gw_received_at=_utc(m["gw_received_at"]),
+        response_delay_ms=m["response_delay_ms"], rssi=m["rssi"], snr=m["snr"], node_rssi=m["node_rssi"],
+        node_snr=m["node_snr"], percentage=m["percentage"], name=m["name"],
+        timestamp_source=m["timestamp_source"], seq_num=m["seq_num"], poll_ref=m["poll_ref"],
+        extra_data=m["extra_data"] or {}, id=m["id"])
 
 
 def _row_to_audit(m) -> AuditEntry:
@@ -222,6 +277,12 @@ class PostgresTelemetryRepository(TelemetryRepository):
         for r in result.readings:
             for name in ("timestamp", "received_at", "gw_received_at"):
                 _aware(getattr(r, name), name)
+        if result.poll is not None:
+            for name in ("sent_ts", "received_at"):
+                _aware(getattr(result.poll, name), name)
+        if result.poll_response is not None:
+            for name in ("timestamp", "received_at", "gw_received_at"):
+                _aware(getattr(result.poll_response, name), name)
         if result.state is not None:
             for name in ("updated_at", "first_seen", "last_seq_at"):
                 _aware(getattr(result.state, name), name)
@@ -267,6 +328,12 @@ class PostgresTelemetryRepository(TelemetryRepository):
                 values = {c: getattr(tag, c) for c in TAG_COLUMNS}
                 values["via"] = list(tag.via)
                 conn.execute(pg_insert(tag_sightings).values(values).on_conflict_do_nothing())
+            if result.poll is not None:   # a retained poll re-delivered after a restart: skipped
+                values = {c: getattr(result.poll, c) for c in POLL_COLUMNS}
+                conn.execute(pg_insert(polls).values(values).on_conflict_do_nothing())
+            if result.poll_response is not None:
+                values = {c: getattr(result.poll_response, c) for c in POLL_RESPONSE_COLUMNS}
+                conn.execute(pg_insert(poll_responses).values(values).on_conflict_do_nothing())
             if result.state is not None:
                 values = {c: getattr(result.state, c) for c in STATE_COLUMNS}
                 stmt = pg_insert(node_state).values(values)
@@ -323,6 +390,44 @@ class PostgresTelemetryRepository(TelemetryRepository):
         else:
             q = q.order_by(t.c.received_at, t.c.id)
         return [_row_to_tag(m) for m in self._run(lambda c: c.execute(q).mappings().all())]
+
+    # --- v0.2 DRAFT polls -------------------------------------------------------------------------
+    def is_poll_replay(self, key: PollKey) -> bool:
+        p = polls
+        q = sa.select(sa.literal(1)).where(p.c.gateway_id == key.gateway_id, p.c.poll_id == key.poll_id,
+                                           p.c.sent_ts == key.sent_ts).limit(1)
+        return self._run(lambda c: c.execute(q).first() is not None)
+
+    def is_poll_response_replay(self, key: PollResponseKey) -> bool:
+        r = poll_responses
+        q = sa.select(sa.literal(1)).where(r.c.device_id == key.device_id, r.c.poll_id == key.poll_id,
+                                           r.c.gw_received_at == key.gw_received_at).limit(1)
+        return self._run(lambda c: c.execute(q).first() is not None)
+
+    def match_poll(self, poll_id: int, at: datetime) -> Poll | None:
+        p = polls
+        q = (sa.select(p).where(
+                p.c.poll_id == poll_id, p.c.sent_ts <= at,
+                p.c.sent_ts + sa.func.make_interval(0, 0, 0, 0, 0, 0, p.c.interval_s * 2) > at)
+             .order_by(p.c.sent_ts.desc(), p.c.id.desc()).limit(1))
+        m = self._run(lambda c: c.execute(q).mappings().first())
+        return _row_to_poll(m) if m else None
+
+    def polls(self, since=None, until=None, gateway_id=None) -> list[Poll]:
+        p = polls
+        q = sa.select(p)
+        if gateway_id is not None:
+            q = q.where(p.c.gateway_id == gateway_id)
+        q = _window(q, p.c.received_at, since, until).order_by(p.c.received_at, p.c.id)
+        return [_row_to_poll(m) for m in self._run(lambda c: c.execute(q).mappings().all())]
+
+    def poll_responses(self, since=None, until=None, device_id=None) -> list[PollResponse]:
+        r = poll_responses
+        q = sa.select(r)
+        if device_id is not None:
+            q = q.where(r.c.device_id == device_id)
+        q = _window(q, r.c.received_at, since, until).order_by(r.c.received_at, r.c.id)
+        return [_row_to_poll_response(m) for m in self._run(lambda c: c.execute(q).mappings().all())]
 
     def get_node_state(self, device_id: str) -> NodeState | None:
         q = sa.select(node_state).where(node_state.c.device_id == device_id)

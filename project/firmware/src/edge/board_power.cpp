@@ -26,6 +26,13 @@ bool beginPower() {
   pmu.enableVbusVoltageMeasure();
   pmu.enableTemperatureMeasure();
 
+  // Backup supply for the GPS (and RTC): the AXP2101 charges the board's button
+  // cell. With it the receiver keeps its orbit data through a power cut and gets
+  // a fix in seconds instead of a cold start. MeshCore's TBeamBoard switches it
+  // off, and the PMU keeps that setting while it has power (SCRUM-42).
+  pmu.setButtonBatteryChargeVoltage(3100);
+  pmu.enableButtonBatteryCharge();
+
   // Unused on an Edge node. Each one left on adds to the sleep current, which
   // decides battery life (edge/docs/energy-budget.md).
   pmu.disableALDO2();  // magnetometer
@@ -99,6 +106,18 @@ void setMotionRail(bool on) {
   }
 }
 
+void setSensorRails(bool on) {
+  setSensorRail(on);
+  setMotionRail(on);
+  if (!pmu_ok) return;
+  if (on) {
+    pmu.setBLDO2Voltage(kRailMv);
+    pmu.enableBLDO2();
+  } else {
+    pmu.disableBLDO2();
+  }
+}
+
 BoardSensors readBoardSensors() {
   BoardSensors s = {pmu_ok, 0, 0, NAN};
   if (!pmu_ok) return s;
@@ -119,7 +138,7 @@ void setIdentifyLed(bool on) {
 
 void deepSleep(uint64_t sleep_us) {
   setIdentifyLed(false);  // the PMU stays powered in deep sleep, so would its LED
-  setSensorRail(false);
+  setSensorRails(false);
   setRadioRail(false);
   Serial.flush();
   esp_sleep_enable_timer_wakeup(sleep_us);

@@ -74,8 +74,15 @@ struct SendResult {
 
 // Sets the header state every frame carries (status bits, battery_mv), then
 // sends the planned frames, the alert first.
+//   SENSOR_DATA      in frames of at most max_sensor_records readings (SCRUM-37:
+//                    10 keeps a frame under the 400 ms dwell limit at 917-920 MHz,
+//                    SF8/125). Default: all in one frame.
+//   DEVICE_STATUS    with an ACK: it carries the reset reason after a cold boot,
+//                    the one frame that says why a node restarted (SCRUM-40).
+//   BATTERY_STATUS   with an ACK, whose gw_time sets the clock.
 SendResult sendWake(MeshCommBase& comm, const WakePlan& plan, const SensorReport& report,
-                    const BatteryReading& battery, bool low_battery, const DeviceInfo& device);
+                    const BatteryReading& battery, bool low_battery, const DeviceInfo& device,
+                    uint8_t max_sensor_records = proto::kMaxSensorRecords);
 
 }  // namespace edge
 }  // namespace solaris

@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://solaris-net.local/contracts/mqtt-v0.2.schema.json",
+  "title": "Solaris Net MQTT contract v0.2 DRAFT - poll topics",
+  "description": "DRAFT, not agreed (PR #53). The two topics v0.2 adds to v0.1: solaris/gateway/<gateway_id>/poll ($defs/poll) and solaris/nodes/<device_id>/poll_response ($defs/poll_response). Common fields come from the v0.1 base, unchanged. Human-readable contract: contracts/mqtt-v0.2.md. Tolerant reader: unknown fields are allowed (additionalProperties true). Rules JSON Schema cannot express (topic levels, timestamp == sent_ts) are checked by validate_examples.py.",
+  "type": "object",
+  "required": ["type"],
+  "properties": {
+    "type": { "enum": ["poll", "poll_response"] }
+  },
+  "oneOf": [
+    { "$ref": "#/$defs/poll" },
+    { "$ref": "#/$defs/poll_response" }
+  ],
+  "$defs": {
+    "timestamp": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,3})?Z$"
+    },
+    "poll_id": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4294967295
+    },
+    "poll": {
+      "allOf": [{ "$ref": "mqtt-v0.1.schema.json#/$defs/base" }],
+      "required": ["poll_id", "sent_ts", "interval_s"],
+      "properties": {
+        "type": { "const": "poll" },
+        "device_id": { "description": "The Gateway's id, v0.1 device_id format; must equal the <gateway_id> topic level." },
+        "timestamp": { "description": "Equal to sent_ts (checked by validate_examples.py)." },
+        "poll_id": { "$ref": "#/$defs/poll_id", "description": "Set by the Gateway, +1 per poll, wraps to 0. Unique within one Gateway run only." },
+        "sent_ts": { "$ref": "#/$defs/timestamp", "description": "When the Gateway issued the poll (the HQ PC writes `poll <id>` to the board), not the radio TX time. Synced clock only." },
+        "interval_s": { "type": "number", "exclusiveMinimum": 0, "description": "The poll interval in use, seconds." }
+      }
+    },
+    "poll_response": {
+      "allOf": [{ "$ref": "mqtt-v0.1.schema.json#/$defs/base" }],
+      "required": ["poll_id", "gw_received_at", "response_delay_ms", "rssi", "snr"],
+      "properties": {
+        "type": { "const": "poll_response" },
+        "poll_id": { "$ref": "#/$defs/poll_id", "description": "The poll_id of the poll this answers (the node echoes it)." },
+        "gw_received_at": { "description": "v0.1 section 5.5 meaning. Required here: response_delay_ms is computed from it." },
+        "response_delay_ms": { "type": "integer", "minimum": 0, "description": "gw_received_at - the poll's sent_ts, ms, computed by the Gateway." },
+        "rssi": { "description": "v0.1 section 5.5: last-hop RSSI measured by the Gateway on this answer, dBm (range from the v0.1 base)." },
+        "snr": { "description": "v0.1 section 5.5: last-hop SNR measured by the Gateway on this answer, dB (range from the v0.1 base)." },
+        "node_rssi": { "type": "integer", "minimum": -200, "maximum": 0, "description": "Optional. RSSI measured by the node on the poll it received, dBm." },
+        "node_snr": { "type": "number", "minimum": -50, "maximum": 50, "description": "Optional. SNR measured by the node on the poll it received, dB." },
+        "percentage": { "type": "number", "minimum": 0, "maximum": 100, "description": "Optional. Battery %, as v0.1 battery.percentage. Does not replace the battery message." },
+        "name": { "type": "string", "minLength": 1, "maxLength": 32, "description": "Optional. The node's display name, as on its screen (one names file, SCRUM-50)." }
+      }
+    }
+  }
+}
