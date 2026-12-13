@@ -1,10 +1,11 @@
-"""Polling demo on the Gateway side (gateway/polling.py, SCRUM-65; contract v0.2 DRAFT, PR #53).
+"""Polling demo on the Gateway side (gateway/polling.py, SCRUM-65; contract v0.2, #53).
 
     cd project && python gateway/tests/test_polling.py      # or: python -m pytest gateway/tests
 
 No board and no broker: a ManualClock moves time, and a list collects what would be sent.
 """
 
+import json
 import pathlib
 import random
 import sys
@@ -194,9 +195,9 @@ def test_fake_rssi_falls_with_distance_and_far_nodes_go_quiet():
     assert all(far.answer(0, rng) is None for _ in range(50))
 
 
-def test_publish_refuses_polling_without_dry_run_while_v02_is_a_draft():
-    for argv, why in ((["--serial", "COM7", "--poll-interval", "20"], "draft"),
-                      (["--vectors", "--poll-interval", "20", "--dry-run"], "--serial")):
+def test_publish_refuses_polling_without_a_board():
+    for argv, why in ((["--vectors", "--poll-interval", "20", "--dry-run"], "--serial"),
+                      (["--poll-interval", "20"], "--serial")):
         try:
             publish.main(argv)
         except SystemExit as exc:
@@ -206,8 +207,8 @@ def test_publish_refuses_polling_without_dry_run_while_v02_is_a_draft():
 
 
 # ---- wired into publish.run (POLL_RESPONSE frames from the board, SCRUM-62/63) ----------
-# main's codec does not know 0x0C/0x0D yet (they come with Weaam's feature/mesh-polling), so
-# these tests stand in a decoder that returns what that codec returns for them.
+# Written before the codec knew 0x0C/0x0D, these tests use a stand-in decoder; the golden
+# vector test below runs the real codec (#60) end to end.
 
 RESPONSE_HEX = "0d01"                  # stand-in bytes; only the stand-in decoder reads them
 POLL_HEX = "0c01"
@@ -285,6 +286,22 @@ def test_the_board_s_poll_sent_wakes_the_loop_and_poll_error_is_logged():
                                    log=seen.append))
     assert out == ["# poll_sent 42"] and publish.parse_line(out[0]) is None
     assert any("poll_error" in m for m in seen)
+
+
+def test_the_real_golden_vector_publishes_the_contract_example():
+    vectors = json.loads((GATEWAY.parent / "firmware/test/vectors/frames.json").read_text())
+    hexes = {v["name"]: v["hex"] for v in vectors["vectors"]}
+    poller, clock = synced_poller(first_id=42, names={"631fb25d": "Node A"})
+    poller.issue_and_queue(lambda _c: None)
+    clock.advance(2.143)
+    sent = []
+    publish.run([f"{hexes['poll_response_node_a']} -98.0 4.25", f"{hexes['poll_broadcast_42']} -60 9"],
+                sent.append, clock=clock, log=lambda _m: None, poller=poller)
+    assert [m.topic for m in sent] == ["solaris/gateway/gw-01/poll",
+                                       "solaris/nodes/631fb25d/poll_response"]
+    p = sent[1].payload
+    assert (p["poll_id"], p["node_rssi"], p["node_snr"], p["percentage"], p["name"],
+            p["response_delay_ms"]) == (42, -96, 5.5, 99, "Node A", 2143)
 
 
 if __name__ == "__main__":
