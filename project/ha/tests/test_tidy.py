@@ -60,3 +60,15 @@ def test_solaris_ids_reads_device_identifiers():
     devices = [{"identifiers": [["mqtt", "solaris_sm-1"]]}, {"identifiers": [["mqtt", "solaris_tag:0000a1b2"]]}, {"identifiers": [["met", "home"]]}]
     nodes, tags = tidy.solaris_ids(devices)
     assert set(nodes) == {"sm-1"} and set(tags) == {"0000a1b2"}
+
+
+def test_tag_heard_by_follows_the_device_not_the_entity_id_or_name():
+    # SCRUM-50: a renamed tag ("Weaam phone") and one with a customised entity id are still found
+    tags = {"0000a1b2": {"id": "dev-1"}, "0000a1b3": {"id": "dev-2"}}
+    entities = [{"entity_id": "device_tracker.tag_0000a1b2", "device_id": "dev-1"},
+                {"entity_id": "device_tracker.weaam", "device_id": "dev-2"},
+                {"entity_id": "device_tracker.tag_0000a1b9", "device_id": "dev-9"}]
+    states = {"device_tracker.tag_0000a1b2": {"attributes": {"friendly_name": "Weaam phone", "heard_by": "sm-1"}},
+              "device_tracker.weaam": {"attributes": {"friendly_name": "Tag 2", "heard_by": "sm-2"}},
+              "device_tracker.tag_0000a1b9": {"attributes": {"heard_by": "sm-9"}}}
+    assert tidy.tag_heard_by(tags, entities, states) == {"0000a1b2": "sm-1", "0000a1b3": "sm-2"}

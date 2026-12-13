@@ -17,6 +17,7 @@ import argparse
 import csv
 import io
 import json
+import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -25,6 +26,7 @@ from ingestor import config
 from ingestor.analytics.cycles import location_cycles, totals
 from ingestor.analytics.polls import SUMMARY_COLUMNS as POLL_SUMMARY_COLUMNS, poll_summary
 from ingestor.analytics.stats import METRICS, percentiles, summarize, window_stats
+from ingestor.names import Names
 from ingestor.storage.base import AuditEvent, StorageError, StorageUnavailable, TelemetryRepository
 
 
@@ -87,6 +89,8 @@ def build_parser() -> _Parser:
     p.add_argument("--until", type=parse_time, default=None, help="default: now")
     p.add_argument("--device", default=None)
     p.add_argument("--out", type=Path, required=True, help="output directory for CSVs and summary")
+    p.add_argument("--names", type=Path, default=None,
+                   help="names file of tags and nodes (SCRUM-50); default: $SOLARIS_NAMES_FILE, else no names")
     return ap
 
 
@@ -188,6 +192,9 @@ def cmd_tags(repo: TelemetryRepository, a) -> str:
 
 
 SENSOR_HEADER = ["received_at", "timestamp", "device_id", "sensor_id", "name", "value", "unit", "seq_num"]
+# export only (SCRUM-50): the display name next to each id; the tags/sensors commands keep their columns
+EXPORT_TAG_HEADER = ["received_at", "timestamp", "tag_id", "tag_name", "heard_by", "heard_by_name", *TAG_HEADER[4:]]
+EXPORT_SENSOR_HEADER = ["received_at", "timestamp", "device_id", "device_name", *SENSOR_HEADER[3:]]
 
 
 def cmd_sensors(repo: TelemetryRepository, a) -> str:
@@ -257,6 +264,12 @@ def cmd_export(repo: TelemetryRepository, a) -> str:
     """FT-01 §8 evidence export: CSV per telemetry/audit kind + per-node summary."""
     out_dir: Path = a.out
     out_dir.mkdir(parents=True, exist_ok=True)
+    # display names next to the ids (SCRUM-50): the name valid at the row's received_at
+    names_path = a.names or (Path(os.environ["SOLARIS_NAMES_FILE"]) if os.environ.get("SOLARIS_NAMES_FILE") else None)
+    names = Names.load(names_path)
+
+    def node_name(dev: str | None, when: datetime | None) -> str | None:
+        return names.at("node", dev, when)
 
     all_recs = [r for r in repo.records(since=a.since, until=a.until, device_id=a.device)]
     locs = [r for r in all_recs if r.msg_type == "location"]
@@ -275,55 +288,58 @@ def cmd_export(repo: TelemetryRepository, a) -> str:
     counts = {
         "positions.csv": _write_csv(
             out_dir / "positions.csv",
-            ["received_at", "timestamp", "device_id", "lat", "lon", "location_age_sec",
+            ["received_at", "timestamp", "device_id", "device_name", "lat", "lon", "location_age_sec",
              "seq_num", "gw_received_at", "timestamp_source", "extra_data"],
-            [[iso(r.received_at), iso(r.timestamp), r.device_id, r.lat, r.lon, r.location_age_sec,
+            [[iso(r.received_at), iso(r.timestamp), r.device_id, node_name(r.device_id, r.received_at), r.lat, r.lon,
+              r.location_age_sec,
               r.seq_num, iso(r.gw_received_at) if r.gw_received_at else None, r.timestamp_source,
               _extra_json(r.extra_data)] for r in locs],
         ),
         "tag_sightings.csv": _write_csv(
             out_dir / "tag_sightings.csv",
-            TAG_HEADER,
-            [[iso(t.received_at), iso(t.timestamp), t.tag_id, t.heard_by, t.lat, t.lon, t.accuracy_m,
+            EXPORT_TAG_HEADER,
+            [[iso(t.received_at), iso(t.timestamp), t.tag_id, names.at("tag", t.tag_id, t.received_at),
+              t.heard_by, node_name(t.heard_by, t.received_at), t.lat, t.lon, t.accuracy_m,
               t.rssi, t.hops, t.path, t.seq_num, iso(t.gw_received_at) if t.gw_received_at else None,
               "true" if t.frame_repeat else "false", t.timestamp_source] for t in tags],
         ),
         "sensor_readings.csv": _write_csv(
             out_dir / "sensor_readings.csv",
-            SENSOR_HEADER,
-            [[iso(r.received_at), iso(r.timestamp), r.device_id, r.sensor_id, r.name,
+            EXPORT_SENSOR_HEADER,
+            [[iso(r.received_at), iso(r.timestamp), r.device_id, node_name(r.device_id, r.received_at),
+              r.sensor_id, r.name,
               None if r.value is None else f"{r.value:g}", r.unit, r.seq_num] for r in sensors],
         ),
         "battery.csv": _write_csv(
             out_dir / "battery.csv",
-            ["received_at", "timestamp", "device_id", "voltage", "percentage", "seq_num",
+            ["received_at", "timestamp", "device_id", "device_name", "voltage", "percentage", "seq_num",
              "latency_sec", "gw_received_at", "timestamp_source", "extra_data"],
-            [[iso(r.received_at), iso(r.timestamp), r.device_id, r.voltage, r.percentage, r.seq_num,
+            [[iso(r.received_at), iso(r.timestamp), r.device_id, node_name(r.device_id, r.received_at), r.voltage, r.percentage, r.seq_num,
               r.latency_sec, iso(r.gw_received_at) if r.gw_received_at else None, r.timestamp_source,
               _extra_json(r.extra_data)] for r in bats],
         ),
         "heartbeat.csv": _write_csv(
             out_dir / "heartbeat.csv",
-            ["received_at", "timestamp", "device_id", "seq_num", "latency_sec",
+            ["received_at", "timestamp", "device_id", "device_name", "seq_num", "latency_sec",
              "gw_received_at", "timestamp_source", "extra_data"],
-            [[iso(r.received_at), iso(r.timestamp), r.device_id, r.seq_num, r.latency_sec,
+            [[iso(r.received_at), iso(r.timestamp), r.device_id, node_name(r.device_id, r.received_at), r.seq_num, r.latency_sec,
               iso(r.gw_received_at) if r.gw_received_at else None, r.timestamp_source,
               _extra_json(r.extra_data)] for r in hbs],
         ),
         "rejected.csv": _write_csv(
             out_dir / "rejected.csv",
-            ["occurred_at", "event_type", "severity", "device_id", "details"],
+            ["occurred_at", "event_type", "severity", "device_id", "device_name", "details"],
             [[iso(e.occurred_at), e.event_type.value, e.severity.value, e.device_id,
-              _extra_json(e.details)] for e in rejected],
+              node_name(e.device_id, e.occurred_at), _extra_json(e.details)] for e in rejected],
         ),
         "polls.csv": _write_csv(out_dir / "polls.csv", POLL_HEADER, _poll_rows(polls)),
         "poll_responses.csv": _write_csv(out_dir / "poll_responses.csv", POLL_RESPONSE_HEADER,
                                          _poll_response_rows(answers, {p.id: p for p in polls})),
         "audit.csv": _write_csv(
             out_dir / "audit.csv",
-            ["occurred_at", "event_type", "severity", "device_id", "details"],
+            ["occurred_at", "event_type", "severity", "device_id", "device_name", "details"],
             [[iso(e.occurred_at), e.event_type.value, e.severity.value, e.device_id,
-              _extra_json(e.details)] for e in audits],
+              node_name(e.device_id, e.occurred_at), _extra_json(e.details)] for e in audits],
         ),
     }
 
@@ -379,6 +395,7 @@ def cmd_export(repo: TelemetryRepository, a) -> str:
 
         seq_gaps = [e for e in d_auds if e.event_type == AuditEvent.SEQ_GAP]
         nodes_summary[dev] = {
+            "name": names.current("node", dev),
             "messages_by_type": by_type,
             "unique_messages": len(unique_keys),
             "first_seen": iso(min(times)) if times else None,
@@ -396,6 +413,10 @@ def cmd_export(repo: TelemetryRepository, a) -> str:
         "files": counts,
         "rejected_count": len(rejected),
         "unique_tags": sorted({t.tag_id for t in tags}),
+        # current names; ignored ids are hidden in the console only, the export keeps their rows
+        "tag_names": {tid: names.current("tag", tid) for tid in sorted({t.tag_id for t in tags})},
+        "ignored": {"tags": names.ignored("tag"), "nodes": names.ignored("node")},
+        "names_file": str(names_path) if names_path and names.entries else None,
         "nodes": nodes_summary,
         "polling": {   # contract v0.2 DRAFT (SCRUM-57); empty when no Gateway polled
             "draft": "contract v0.2, PR #53",
@@ -417,7 +438,7 @@ def cmd_export(repo: TelemetryRepository, a) -> str:
             f"{dev}={s['answered']}/{s['polls']}" for dev, s in summary["polling"]["nodes"].items()))
     for dev, info in nodes_summary.items():
         lines.append(
-            f"{dev}: unique={info['unique_messages']} by_type={info['messages_by_type']} "
+            f"{dev}{' (' + info['name'] + ')' if info['name'] else ''}: unique={info['unique_messages']} by_type={info['messages_by_type']} "
             f"channels={info['channels']} seq_gaps(INFO)={info['seq_gap_info_events']} "
             f"offline_periods={len(info['offline_periods'])} "
             f"window={info['first_seen']}..{info['last_seen']}"

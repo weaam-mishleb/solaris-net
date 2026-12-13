@@ -28,24 +28,37 @@ def tracker(eid, lat, lon, **attrs):
 
 STATES = [
     tracker("device_tracker.solaris_map_01_location", ARIEL[0], ARIEL[1]),
-    tracker("device_tracker.solaris_map_02_location", ARIEL[0] + 0.004, ARIEL[1]),
+    # a node registered before SCRUM-50: HA put the area into its entity id
+    tracker("device_tracker.solaris_kind_unknown_solaris_map_02_location", ARIEL[0] + 0.004, ARIEL[1]),
     tracker("device_tracker.solaris_map_03_location", ARIEL[0], ARIEL[1] + 0.004),
     tracker("device_tracker.solaris_far_location", 31.27, 34.52),                   # ~100 km away
     tracker("device_tracker.solaris_nofix_location", 0, 0),
-    tracker("device_tracker.tag_a1b20001", ARIEL[0], ARIEL[1]),                     # tags: not solaris_
+    tracker("device_tracker.tag_a1b20001", ARIEL[0], ARIEL[1]),                     # a tag, not a node
     tracker("device_tracker.phone", 40.0, -74.0),
+    tracker("device_tracker.solaris_lookalike", ARIEL[0], ARIEL[1]),               # not a Solaris device
     {"entity_id": "device_tracker.solaris_nopos_location", "state": "unknown", "attributes": {}},
 ]
+# what node_trackers() returns: the trackers of devices with identifier solaris_<id> (both patterns)
+TRACKERS = {"device_tracker.solaris_map_01_location", "device_tracker.solaris_kind_unknown_solaris_map_02_location",
+            "device_tracker.solaris_map_03_location", "device_tracker.solaris_far_location",
+            "device_tracker.solaris_nofix_location", "device_tracker.solaris_nopos_location"}
 
 
-def test_positions_are_the_solaris_trackers_with_a_fix():
-    ids = [p[0] for p in fa.device_positions(STATES)]
-    assert ids == ["device_tracker.solaris_map_01_location", "device_tracker.solaris_map_02_location",
+def test_positions_are_the_node_trackers_with_a_fix_whatever_their_entity_id():
+    ids = [p[0] for p in fa.device_positions(STATES, TRACKERS)]
+    assert ids == ["device_tracker.solaris_map_01_location", "device_tracker.solaris_kind_unknown_solaris_map_02_location",
                    "device_tracker.solaris_map_03_location", "device_tracker.solaris_far_location"]
 
 
+def test_node_trackers_come_from_device_identifiers_not_entity_ids():
+    t = fa.NODE_TRACKERS_TEMPLATE
+    assert "device_attr(device_id(e), 'identifiers')" in t
+    assert "startswith('solaris_')" in t and "not pair[1].startswith('solaris_tag:')" in t
+    assert "e.startswith('device_tracker.solaris" not in t
+
+
 def test_site_is_the_median_and_the_extent_plus_a_margin():
-    site = fa.site_from_positions(fa.device_positions(STATES))
+    site = fa.site_from_positions(fa.device_positions(STATES, TRACKERS))
     assert [p[0] for p in site["left_out"]] == ["device_tracker.solaris_far_location"]
     assert abs(site["lat"] - ARIEL[0]) < 0.003 and abs(site["lon"] - ARIEL[1]) < 0.003
     assert site["radius_m"] == 2000          # extent ~450 m + 1 km, at least 2 km
@@ -73,6 +86,7 @@ def test_from_ha_writes_the_area_and_the_index(tmp_path, monkeypatch, capsys):
     (tmp_path / "western-negev.json").write_bytes((AREAS / "western-negev.json").read_bytes())
     monkeypatch.setattr(fa, "ha_token", lambda: "token")
     monkeypatch.setattr(fa, "ha_states", lambda url, tok: STATES)
+    monkeypatch.setattr(fa, "node_trackers", lambda url, tok: TRACKERS)
     lat, lon = ARIEL
     els = [
         {"type": "way", "tags": {"landuse": "farmland"}, "geometry": [
