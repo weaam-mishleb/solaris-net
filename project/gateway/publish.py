@@ -391,7 +391,7 @@ def main(argv: list[str] | None = None) -> int:
                     help="with --serial: also append every raw line from the board to FILE")
     ap.add_argument("--poll-interval", type=float, metavar="S",
                     help="with --serial: polling demo, send the board `poll <id>` every S s "
-                         "(contract v0.2 DRAFT, PR #53: only with --dry-run until approved)")
+                         "(contract v0.2, approved in #53)")
     ap.add_argument("--names", metavar="FILE",
                     help="with --poll-interval: JSON {device_id: name} for poll_response `name`")
     ap.add_argument("--gateway-id", default="gw-01",
@@ -405,9 +405,6 @@ def main(argv: list[str] | None = None) -> int:
     if args.poll_interval is not None:
         if not args.serial:
             ap.error("--poll-interval needs --serial (the board sends the polls)")
-        if not args.dry_run:
-            ap.error("--poll-interval: contract v0.2 is a draft (PR #53), so polls and answers "
-                     "may not be published yet. Add --dry-run.")
 
     poller = None
     if args.vectors:
@@ -430,7 +427,7 @@ def main(argv: list[str] | None = None) -> int:
                                            "interval_s": poller.interval_s}) + "\n")
                     keep.flush()
             print(f"polling every {args.poll_interval:g} s as {args.gateway_id} "
-                  "(v0.2 draft, dry run)")
+                  f"(contract v0.2{', dry run' if args.dry_run else ''})")
         lines = sink_to_frame_lines(serial_lines(args.serial, set_time=not args.no_set_time,
                                                  on_tick=on_tick), keep=keep)
         print(f"reading the Gateway board on {args.serial}. Ctrl+C to stop.")

@@ -145,7 +145,7 @@ def frame_lines(nodes: list[FakeNode], rounds: int, interval: float, battery_eve
         round_no += 1
 
 
-# ---- polling demo (SCRUM-65, contract v0.2 DRAFT) -------------------------------------
+# ---- polling demo (SCRUM-65, contract v0.2) -------------------------------------------
 # The Gateway polls, and each node answers after its own delay. Until the POLL_RESPONSE
 # frame exists (SCRUM-62) these nodes give the answer as a plain dict, which is what
 # polling.Poller.response_message() takes.
@@ -267,7 +267,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--password", default=os.getenv("SOLARIS_MQTT_PASSWORD"))
     ap.add_argument("--poll-demo", action="store_true",
                     help="polling demo instead: 3 nodes answer each poll after 2/10/15 s; "
-                         "prints the v0.2 DRAFT messages (never published, PR #53)")
+                         "prints the v0.2 messages (print only)")
     ap.add_argument("--poll-interval", type=float, default=POLL_INTERVAL_S, metavar="S",
                     help="with --poll-demo: seconds between polls (20)")
     ap.add_argument("--distance", type=float, default=20.0, metavar="M",
@@ -280,7 +280,7 @@ def main(argv: list[str] | None = None) -> int:
         poller = Poller("gw-01", SystemClock(), interval_s=args.poll_interval,
                         names={n.device_id: n.name for n in nodes})
         print(f"polling demo: 3 nodes at {args.distance:g} m, a poll every "
-              f"{args.poll_interval:g} s (v0.2 draft, print only). Ctrl+C to stop.")
+              f"{args.poll_interval:g} s (v0.2, print only). Ctrl+C to stop.")
         try:
             counts = poll_demo(nodes, poller, args.count, time.sleep, publish.print_sender, rng)
         except KeyboardInterrupt:
