@@ -17,3 +17,6 @@ homeassistant/config/notify_members/*
 # Extra root certificates for builds behind HTTPS-scanning antivirus/proxies (local only)
 certs/*
 !certs/none.pem
+# The server's example env file is committed; its filled-in copy (docker/.env, .env.server) stays
+# ignored by project/.gitignore (.env, .env.*).
+!.env.server.example
