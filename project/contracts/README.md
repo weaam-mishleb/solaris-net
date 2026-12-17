@@ -9,10 +9,11 @@ reviewers named in each contract (constitution I).
 |---|---|
 | [`mqtt-v0.1.md`](mqtt-v0.1.md) | **The v0.1 MQTT contract.** Topics, the 4 node payloads (incl. sensor readings `solaris/nodes/<device_id>/sensors`, §3.6), tag locations (`solaris/tags/<tag_id>/location`, §3.5), Home Assistant discovery, extensibility rules, broker users and sign-off. Start here |
 | [`mqtt-v0.2.md`](mqtt-v0.2.md) | **DRAFT, not agreed** (SCRUM-55): additive poll topics for the polling demo, `solaris/gateway/<gateway_id>/poll` and `solaris/nodes/<device_id>/poll_response`; open questions closed 05.12 (Yair's review). Schema `schemas/mqtt-v0.2.schema.json`, examples in `examples/v0.2/` (checked by the validator, separate summary line). Only a local dev broker on `acl.proposed` carries these topics until it is approved |
+| [`mqtt-v0.3.md`](mqtt-v0.3.md) | **DRAFT, not agreed** (continues SCRUM-48): text messages over the mesh with their route, `solaris/nodes/<device_id>/text` (not retained), and each device's MeshCore public key, `solaris/nodes/<device_id>/node_info`, so HQ can map path hashes to devices (§4: an unmatched or ambiguous hash is an unknown hop, never guessed). Open questions for Weaam and Yair at the top. Schema `schemas/mqtt-v0.3.schema.json`, examples in `examples/v0.3/` (own summary line). Only a local dev broker on `acl.proposed` carries these topics until it is approved |
 | `schemas/mqtt-v0.1.schema.json` | Machine-readable payload rules (JSON Schema 2020-12). It follows the document, and any difference is a bug |
 | `examples/v0.1/valid/*.json` | Example messages that MUST pass. These also serve as the Gateway mock (published by `simulator/publish_fixture.py`) |
 | `examples/v0.1/invalid/*.json` | Messages that MUST fail. Each breaks exactly one rule, named in `expect_error` |
-| `validate_examples.py` | Checks all examples and the JSON examples inside `mqtt-v0.1.md` (and, for the v0.2 draft, `examples/v0.2/` and `mqtt-v0.2.md` §4). `validate_message()` is v0.1 only; v0.2 topics use `validate_v02_message()` |
+| `validate_examples.py` | Checks all examples and the JSON examples inside `mqtt-v0.1.md` (and, for the v0.2 draft, `examples/v0.2/` and `mqtt-v0.2.md` §4). `validate_message()` is v0.1 only; v0.2 topics use `validate_v02_message()`, v0.3 topics `validate_v03_message()` |
 | `requirements.txt` | Pinned Python dependency (`jsonschema`) |
 
 ## Validate

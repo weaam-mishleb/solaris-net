@@ -1,0 +1,1 @@
+{"description": "v0.3 DRAFT. mesh_pubkey is the full 32-byte key.", "expect_error": "mesh_pubkey", "topic": "solaris/nodes/631fb25d/node_info", "retain": true, "payload": {"device_id": "631fb25d", "type": "node_info", "timestamp": "2026-12-16T08:00:00.000Z", "mesh_pubkey": "5c41d2e0a97b3f6c"}}

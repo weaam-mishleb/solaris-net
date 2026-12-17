@@ -12,6 +12,8 @@ Rules (contracts/mqtt-v0.1.md):
   * every ```json payload in section 3 of mqtt-v0.1.md MUST pass.
 v0.2 DRAFT (contracts/mqtt-v0.2.md, PR #53): the same three checks for examples/v0.2/ and
 section 4 of mqtt-v0.2.md, with validate_v02_message(), and a separate summary line.
+v0.3 DRAFT (contracts/mqtt-v0.3.md): the same for examples/v0.3/ and section 5 of mqtt-v0.3.md,
+with validate_v03_message(), and its own summary line.
 Exit code 0 only if everything behaved as expected.
 
 This module is also imported by simulator/publish_fixture.py, so the topic rules below are
@@ -66,6 +68,14 @@ GATEWAY_TOPIC_TEMPLATE = "solaris/gateway/{gateway_id}/{type}"
 V02_GATEWAY_TYPES = ("poll",)            # on solaris/gateway/<gateway_id>/<type>
 V02_NODE_TYPES = ("poll_response",)      # on solaris/nodes/<device_id>/<type>
 V02_TYPES = V02_GATEWAY_TYPES + V02_NODE_TYPES
+# --- v0.3 DRAFT (contracts/mqtt-v0.3.md): text messages and node_info --------------------------
+SCHEMA_V03_PATH = CONTRACT_DIR / "schemas" / "mqtt-v0.3.schema.json"
+EXAMPLES_V03_DIR = CONTRACT_DIR / "examples" / "v0.3"
+CONTRACT_DOC_V03 = CONTRACT_DIR / "mqtt-v0.3.md"
+V03_TYPES = ("text", "node_info")         # on solaris/nodes/<device_id>/<type>
+V03_RETAIN = {"text": False, "node_info": True}
+MAX_TEXT_BYTES = 160                      # W3
+MAX_PATH_BYTES = 64                       # MeshCore MAX_PATH_SIZE
 # --------------------------------------------------------------------------------------------
 
 _REQUIRED_RE = re.compile(r"'([^']+)' is a required property")
@@ -263,6 +273,94 @@ def validate_v02_message(topic: str, payload, retain: bool = True) -> list[tuple
     return errors
 
 
+# --- v0.3 DRAFT ----------------------------------------------------------------------------
+
+def is_v03_topic(topic: str | None) -> bool:
+    """A v0.3 topic: a node topic whose type is text or node_info. Consumers route these to
+    validate_v03_message()."""
+    m = TOPIC_RE.match(topic or "")
+    return bool(m and m.group("type") in V03_TYPES)
+
+
+def v03_topic(payload: dict) -> str:
+    return TOPIC_TEMPLATE.format(device_id=payload.get("device_id"), type=payload.get("type"))
+
+
+_V03_VALIDATORS: dict | None = None
+
+
+def load_schema_v03() -> dict:
+    with SCHEMA_V03_PATH.open(encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def _v03_validators() -> dict:
+    global _V03_VALIDATORS
+    if _V03_VALIDATORS is None:
+        from referencing import Registry, Resource   # ships with jsonschema
+        v01, v03 = load_schema(), load_schema_v03()
+        registry = Registry().with_resource(v01["$id"], Resource.from_contents(v01))
+        _V03_VALIDATORS = {t: Draft202012Validator(_type_schema(v03, t), registry=registry) for t in V03_TYPES}
+    return _V03_VALIDATORS
+
+
+def _text_rules(payload: dict) -> list[tuple[str, str]]:
+    """What JSON Schema cannot say about a text (contracts/mqtt-v0.3.md section 2)."""
+    errors = []
+    text = payload.get("text")
+    if isinstance(text, str) and len(text.encode("utf-8")) > MAX_TEXT_BYTES:
+        errors.append(("text", f"{len(text.encode('utf-8'))} UTF-8 bytes, at most {MAX_TEXT_BYTES} (W3)"))
+    path = payload.get("path")
+    if isinstance(path, list) and all(isinstance(h, str) for h in path):
+        if len({len(h) for h in path}) > 1:
+            errors.append(("path", "every hop hash in one path has the same size"))
+        if sum(len(h) for h in path) // 2 > MAX_PATH_BYTES:
+            errors.append(("path", f"more than {MAX_PATH_BYTES} path bytes (MeshCore MAX_PATH_SIZE)"))
+        hops = payload.get("hops")
+        if isinstance(hops, int) and not isinstance(hops, bool) and hops != len(path):
+            errors.append(("hops", f"hops {hops} != {len(path)} entries in path"))
+    return errors
+
+
+def validate_v03_message(topic: str, payload, retain: bool | None = None) -> list[tuple[str, str]]:
+    """v0.3 DRAFT: return a list of (field, message) errors; empty list means valid. retain None =
+    not known (e.g. the receiver cannot tell); otherwise text must be retain=false, node_info true."""
+    errors: list[tuple[str, str]] = []
+    m = TOPIC_RE.match(topic or "")
+    if not m:
+        errors.append(("topic", f"'{topic}' does not match {TOPIC_TEMPLATE}"))
+    elif m.group("type") not in V03_TYPES:
+        errors.append(("topic", f"topic type '{m.group('type')}' is not a v0.3 type {V03_TYPES}"))
+    if not isinstance(payload, dict):
+        errors.append(("(root)", "payload must be a JSON object"))
+        return errors
+    msg_type = payload.get("type")
+    if msg_type not in V03_TYPES:
+        errors.append(("type", f"type {msg_type!r} must be one of {V03_TYPES}"))
+    else:
+        if retain is not None and retain is not V03_RETAIN[msg_type]:
+            errors.append(("retain", f"{msg_type} must be published with retain={str(V03_RETAIN[msg_type]).lower()}"))
+        validator = _v03_validators()[msg_type]
+        errors += [(_error_field(e), e.message)
+                   for e in sorted(validator.iter_errors(payload), key=lambda e: list(e.absolute_path))]
+        if msg_type == "text":
+            errors += _text_rules(payload)
+    if m:
+        if payload.get("device_id") != m.group("device_id"):
+            errors.append(("device_id", f"payload device_id {payload.get('device_id')!r} != topic id {m.group('device_id')!r}"))
+        if msg_type in V03_TYPES and msg_type != m.group("type"):
+            errors.append(("type", f"payload type {msg_type!r} != topic type {m.group('type')!r}"))
+    return errors
+
+
+def unknown_fields_v03(payload: dict) -> list[str]:
+    known = set(load_schema()["$defs"]["base"]["properties"])
+    t = payload.get("type")
+    if t in V03_TYPES:
+        known |= set(load_schema_v03()["$defs"][t].get("properties", {}))
+    return sorted(k for k in payload if k not in known)
+
+
 def unknown_fields_v02(payload: dict) -> list[str]:
     known = set(load_schema()["$defs"]["base"]["properties"])
     t = payload.get("type")
@@ -376,7 +474,18 @@ def main(argv: list[str] | None = None) -> int:
     ok2 = ok2 and doc2_ok
     print(f"\nv0.2 DRAFT: {c2['valid']} valid, {c2['invalid']} invalid, {c2['doc']} doc examples -> "
           + ("OK" if ok2 else "FAILED"))
-    return 0 if ok and ok2 else 1
+
+    # v0.3 DRAFT: its own examples and summary line.
+    print()
+    ok3, c3 = _run_examples(EXAMPLES_V03_DIR, validate_v03_message, "v0.3/", "v0.3", args.strict,
+                            unknown_fields_v03)
+    doc3 = _doc_payloads(CONTRACT_DOC_V03, 5)
+    doc3_ok, c3["doc"] = _run_doc(doc3, v03_topic,
+                                  lambda t, pl, r: validate_v03_message(t, pl, retain=None))
+    ok3 = ok3 and doc3_ok
+    print(f"\nv0.3 DRAFT: {c3['valid']} valid, {c3['invalid']} invalid, {c3['doc']} doc examples -> "
+          + ("OK" if ok3 else "FAILED"))
+    return 0 if ok and ok2 and ok3 else 1
 
 
 if __name__ == "__main__":
