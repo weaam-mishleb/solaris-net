@@ -19,6 +19,11 @@ MAX_BODY_SIZE = MAX_FRAME_SIZE - HEADER_SIZE
 MAX_SENSOR_RECORDS = (MAX_BODY_SIZE - 1) // 6  # 23
 TAG_REPORT_FIXED_SIZE = 11  # lat_e7, lon_e7, fix_age_s, count
 MAX_TAG_RECORDS = (MAX_BODY_SIZE - TAG_REPORT_FIXED_SIZE) // 6  # 22
+# SENSOR_BATCH (0x0E): sample_count:u8, then per sample age_s:varint, count:u8 and
+# count x (sensor_id:u8, sensor_type:u8, value:zigzag varint). See the contract.
+MAX_BATCH_SAMPLES = 16
+MAX_BATCH_RECORDS = (MAX_BODY_SIZE - 3) // 3  # 46
+MAX_BATCH_AGE_S = 0xFFFF
 MAX_LAT_E7 = 900_000_000  # degrees x 10^7
 MAX_LON_E7 = 1_800_000_000
 FIX_AGE_STALE = 0xFFFF  # fix_age_s: this old or older
@@ -42,6 +47,7 @@ MSG_TYPES = {
     0x0B: "TAG_REPORT",
     0x0C: "POLL",           # polling demo (SCRUM-62): Gateway -> every node
     0x0D: "POLL_RESPONSE",  # polling demo (SCRUM-62): node -> Gateway
+    0x0E: "SENSOR_BATCH",   # SCRUM-37/81: compact SENSOR_DATA, several samples per frame
 }
 BROADCAST_DEVICE_ID = "ffffffff"  # header device_id of a POLL
 BATTERY_PCT_UNKNOWN = 255         # POLL_RESPONSE with no battery reading
@@ -113,6 +119,96 @@ def _check_fields(name: str, b: dict) -> None:
             raise ProtocolError("field_range")
         if any(not -127 <= t["rssi"] <= 0 for t in b["tags"]):
             raise ProtocolError("field_range")
+
+
+def _zigzag(v: int) -> int:
+    return ((v << 1) ^ (v >> 31)) & 0xFFFFFFFF
+
+
+def _unzigzag(z: int) -> int:
+    return (z >> 1) ^ -(z & 1)
+
+
+def _varint(v: int) -> bytes:
+    out = bytearray()
+    while v >= 0x80:
+        out.append((v & 0x7F) | 0x80)
+        v >>= 7
+    out.append(v)
+    return bytes(out)
+
+
+def _read_varint(body: bytes, pos: int) -> tuple[int, int]:
+    """Shortest-form unsigned LEB128, at most 5 bytes / 32 bits, as the C++ Reader::varint()."""
+    v = 0
+    for i in range(5):
+        if pos >= len(body):
+            raise ProtocolError("bad_length")
+        b = body[pos]
+        pos += 1
+        if i == 4 and b & 0xF0:
+            raise ProtocolError("bad_length")
+        v |= (b & 0x7F) << (7 * i)
+        if not b & 0x80:
+            if i > 0 and b == 0:
+                raise ProtocolError("bad_length")  # not the shortest form
+            return v, pos
+    raise ProtocolError("bad_length")
+
+
+def _record(sid: int, stype: int, raw: int) -> dict:
+    info = SENSOR_TYPES.get(stype)
+    return {"sensor_id": sid, "sensor_type": stype, "name": info[0] if info else "custom",
+            "raw": raw, "value": _sensor_value(stype, raw)}
+
+
+def _decode_batch(body: bytes) -> dict:
+    if len(body) < 1:
+        raise ProtocolError("bad_length")
+    sample_count, pos, total = body[0], 1, 0
+    if not 1 <= sample_count <= MAX_BATCH_SAMPLES:
+        raise ProtocolError("field_range")
+    samples = []
+    for _ in range(sample_count):
+        age, pos = _read_varint(body, pos)
+        if pos >= len(body):
+            raise ProtocolError("bad_length")
+        if age > MAX_BATCH_AGE_S:
+            raise ProtocolError("field_range")
+        count = body[pos]
+        pos += 1
+        if count < 1 or total + count > MAX_BATCH_RECORDS:
+            raise ProtocolError("field_range")
+        total += count
+        records = []
+        for _ in range(count):
+            if len(body) - pos < 3:
+                raise ProtocolError("bad_length")
+            sid, stype = body[pos], body[pos + 1]
+            z, pos = _read_varint(body, pos + 2)
+            records.append(_record(sid, stype, _unzigzag(z)))
+        samples.append({"age_s": age, "records": records})
+    if pos != len(body):
+        raise ProtocolError("bad_length")
+    return {"samples": samples}
+
+
+def _encode_batch(b: dict) -> bytes:
+    samples = b["samples"]
+    if not 1 <= len(samples) <= MAX_BATCH_SAMPLES:
+        raise ProtocolError("field_range")
+    if sum(len(s["records"]) for s in samples) > MAX_BATCH_RECORDS:
+        raise ProtocolError("field_range")
+    out = bytearray([len(samples)])
+    for s in samples:
+        if not s["records"] or not 0 <= s["age_s"] <= MAX_BATCH_AGE_S:
+            raise ProtocolError("field_range")
+        out += _varint(s["age_s"]) + bytes([len(s["records"])])
+        for r in s["records"]:
+            if not -(2**31) <= r["raw"] < 2**31:
+                raise ProtocolError("field_range")
+            out += bytes([r["sensor_id"], r["sensor_type"]]) + _varint(_zigzag(r["raw"]))
+    return bytes(out)
 
 
 def _sensor_value(sensor_type: int, raw: int):
@@ -188,10 +284,10 @@ def decode(data: bytes) -> dict:
         records = []
         for i in range(count):
             sid, stype, raw = struct.unpack_from("<BBi", body, 1 + 6 * i)
-            info = SENSOR_TYPES.get(stype)
-            records.append({"sensor_id": sid, "sensor_type": stype, "name": info[0] if info else "custom",
-                            "raw": raw, "value": _sensor_value(stype, raw)})
+            records.append(_record(sid, stype, raw))
         b = {"records": records}
+    elif name == "SENSOR_BATCH":
+        b = _decode_batch(body)
     elif name == "CONFIG_UPDATE":
         if len(body) < 2:
             raise ProtocolError("bad_length")
@@ -250,6 +346,8 @@ def encode(frame: dict) -> bytes:
         out.append(len(records))
         for r in records:
             out += struct.pack("<BBi", r["sensor_id"], r["sensor_type"], r["raw"])
+    elif name == "SENSOR_BATCH":
+        out += _encode_batch(b)
     elif name == "CONFIG_UPDATE":
         out += struct.pack("<H", b["config_version"])
         for item in b["items"]:

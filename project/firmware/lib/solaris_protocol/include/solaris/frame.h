@@ -47,8 +47,9 @@ enum MsgType {
   MSG_TAG_REPORT = 0x0B,  // OQ-12, spec 004 FR-004
   MSG_POLL = 0x0C,           // polling demo (SCRUM-62): Gateway -> every node
   MSG_POLL_RESPONSE = 0x0D,  // polling demo (SCRUM-62): node -> Gateway
+  MSG_SENSOR_BATCH = 0x0E,   // SCRUM-37/81: compact SENSOR_DATA, several samples per frame
 };
-const uint8_t kMaxMsgType = 0x0D;
+const uint8_t kMaxMsgType = 0x0E;
 
 // header.device_id of a frame for every node (POLL).
 const uint32_t kBroadcastDeviceId = 0xFFFFFFFF;
@@ -149,6 +150,44 @@ struct SensorData {
   uint8_t count;
   SensorRecord records[kMaxSensorRecords];
 };
+
+// SENSOR_BATCH (0x0E): the same readings as SENSOR_DATA, smaller, and several
+// samples (measurement times) in one frame. On the wire:
+//   sample_count:u8, then per sample:
+//     age_s:varint   seconds from the measurement to header.timestamp (<= 65535)
+//     count:u8       records in this sample, >= 1
+//     count x (sensor_id:u8, sensor_type:u8, value:zigzag varint)
+// varint = unsigned LEB128, shortest form, at most 5 bytes; zigzag maps
+// 0,-1,1,-2.. to 0,1,2,3.. so small values of either sign take 1-2 bytes.
+// Every value is absolute: a sample may leave out readings that did not change
+// since the sample before it in the same frame, and a lost frame loses only its own.
+const uint8_t kMaxBatchSamples = 16;
+const uint8_t kMaxBatchRecords = (kMaxBodySize - 3) / 3;  // 46: one sample of 3-byte records
+const uint16_t kMaxBatchAgeS = 0xFFFF;
+
+struct BatchSample {
+  uint16_t age_s;
+  uint8_t first;  // index of its first record in SensorBatch.records
+  uint8_t count;
+};
+
+struct SensorBatch {
+  uint8_t sample_count;
+  BatchSample samples[kMaxBatchSamples];
+  uint8_t record_count;  // all samples together
+  SensorRecord records[kMaxBatchRecords];
+};
+
+// Appends a sample of n records measured age_s seconds before the frame's
+// timestamp. False (and nothing added) if the batch is full or the body would no
+// longer fit in a frame.
+bool addBatchSample(SensorBatch& batch, uint16_t age_s, const SensorRecord* records, uint8_t n);
+// Body size on the wire (without header or auth tag).
+size_t sensorBatchBodySize(const SensorBatch& batch);
+// Copies to `out` the records of `cur` whose sensor_id is not in `prev` or whose
+// value differs ("only what changed"). Returns how many.
+uint8_t changedRecords(const SensorRecord* prev, uint8_t prev_n, const SensorRecord* cur, uint8_t n,
+                       SensorRecord* out);
 
 struct DeviceStatus {
   uint8_t reset_reason;
@@ -259,6 +298,7 @@ struct Frame {
   Header header;
   union {
     SensorData sensor;
+    SensorBatch batch;
     DeviceStatus device;
     BatteryStatus battery;
     ConfigUpdate config;

@@ -69,6 +69,20 @@ int frameToJson(const Frame& f, char* buf, size_t cap) {
       }
       o.add("]");
       break;
+    case MSG_SENSOR_BATCH: {
+      const SensorBatch& b = f.body.batch;
+      o.add("\"samples\":[");
+      for (uint8_t i = 0; i < b.sample_count && i < kMaxBatchSamples; i++) {
+        const BatchSample& s = b.samples[i];
+        o.add("%s{\"age_s\":%u,\"records\":[", i == 0 ? "" : ",", (unsigned)s.age_s);
+        for (uint8_t j = 0; j < s.count && s.first + j < kMaxBatchRecords; j++) {
+          sensorRecord(o, b.records[s.first + j], j == 0);
+        }
+        o.add("]}");
+      }
+      o.add("]");
+      break;
+    }
     case MSG_DEVICE_STATUS:
       o.add("\"reset_reason\":%u,\"uptime_s\":%lu,\"free_heap\":%lu,\"state\":%u", f.body.device.reset_reason,
             (unsigned long)f.body.device.uptime_s, (unsigned long)f.body.device.free_heap, f.body.device.state);
