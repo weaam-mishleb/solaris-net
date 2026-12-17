@@ -32,4 +32,9 @@ void saveEpoch(Preferences& prefs, uint16_t epoch);
 // encrypted NVS comes with the partition table (T003) and research R4.
 mesh::LocalIdentity loadOrCreateIdentity(Preferences& prefs, mesh::LocalIdentity (*fresh)());
 
+// Advert name: "SOL-<device_id, 8 hex>" and, if given, " <name>", cut to fit
+// MeshCore's 31 characters. HQ reads the device_id back with ^SOL-([0-9a-f]{8}).
+const size_t kAdvertNameMax = 31;
+void advertName(uint32_t device_id, const char* name, char out[kAdvertNameMax + 1]);
+
 }  // namespace solaris

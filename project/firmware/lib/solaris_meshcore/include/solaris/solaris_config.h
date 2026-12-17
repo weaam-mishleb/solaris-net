@@ -89,6 +89,14 @@
 #define SOLARIS_RELAY_LOG_FORWARDS 1
 #endif
 
+// ---- Adverts (SCRUM-81) ------------------------------------------------------
+// Relays and test nodes announce their MeshCore identity by flood at boot (after a
+// short random wait) and then every this many seconds, so HQ can name the hashes in
+// a path. An advert is ~110 bytes, about 0.6 s on air at SF8. 0 = only at boot.
+#ifndef SOLARIS_ADVERT_INTERVAL_S
+#define SOLARIS_ADVERT_INTERVAL_S 43200
+#endif
+
 // A device counts as a neighbour while heard directly within this window. Keep
 // it at least twice the slowest report interval of the nodes around it.
 #ifndef SOLARIS_NEIGHBOR_WINDOW_S

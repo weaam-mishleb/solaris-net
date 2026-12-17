@@ -2,6 +2,7 @@
 
 #include <Arduino.h>
 #include <Utils.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -55,6 +56,20 @@ mesh::LocalIdentity loadOrCreateIdentity(Preferences& prefs, mesh::LocalIdentity
   size_t len = id.writeTo(buf, sizeof(buf));
   prefs.putBytes("mc_identity", buf, len);
   return id;
+}
+
+void advertName(uint32_t device_id, const char* name, char out[kAdvertNameMax + 1]) {
+  int n = snprintf(out, kAdvertNameMax + 1, "SOL-%08lx", (unsigned long)device_id);
+  if (name != NULL && name[0] != 0 && n + 1 < (int)kAdvertNameMax) {
+    size_t room = kAdvertNameMax - (size_t)n - 1;
+    size_t len = strlen(name);
+    if (len > room) len = room;
+    // Do not cut a UTF-8 character in half.
+    while (len > 0 && ((uint8_t)name[len] & 0xC0) == 0x80) len--;
+    out[n] = ' ';
+    memcpy(out + n + 1, name, len);
+    out[n + 1 + len] = 0;
+  }
 }
 
 }  // namespace solaris

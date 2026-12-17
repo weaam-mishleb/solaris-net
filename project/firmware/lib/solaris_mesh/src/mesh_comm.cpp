@@ -246,7 +246,9 @@ void MeshCommBase::handleAck(const Frame& f) {
   // A late or repeated ACK for something already settled: nothing to do.
 }
 
-void MeshCommBase::handleIncoming(const uint8_t* data, size_t len, float rssi_dbm, float snr_db, uint8_t hops) {
+void MeshCommBase::handleIncoming(const uint8_t* data, size_t len, float rssi_dbm, float snr_db, uint8_t hops,
+                                  const RxPath* path) {
+  rx_path_ = path ? *path : RxPath();
   Frame f;
   if (decode(data, len, f) != OK) {
     stats_.rx_malformed++;
@@ -310,6 +312,7 @@ void MeshCommBase::deliver(const Frame& f, float rssi_dbm, float snr_db, uint8_t
   info.hops = hops;
   info.rx_millis = millisNow();
   info.rx_unix = unixTimeNow();
+  info.path = rx_path_;
   rx_handler_(f, info);
 }
 
@@ -339,6 +342,35 @@ void MeshCommBase::deliverEmbedded(const uint8_t* data, size_t len, float rssi_d
   }
   if (h.ack_req) sendAckFor(h);
   deliver(inner, rssi_dbm, snr_db, hops);
+}
+
+void RxPath::set(const uint8_t* path, uint8_t size, uint8_t n) {
+  hash_size = (size >= 1 && size <= 4) ? size : 1;
+  uint8_t fit = (uint8_t)(kMaxBytes / hash_size);
+  count = n < fit ? n : fit;
+  if (count > 0) memcpy(bytes, path, (size_t)count * hash_size);
+}
+
+int pathToJson(const RxPath& path, char* buf, size_t cap) {
+  // "[" + count x ("hh..hh" quoted, comma) + "]" + NUL
+  size_t need = 3 + (size_t)path.count * (path.hash_size * 2 + 3);
+  if (cap < need) return -1;
+  size_t pos = 0;
+  buf[pos++] = '[';
+  static const char kHex[] = "0123456789abcdef";
+  for (uint8_t i = 0; i < path.count; i++) {
+    if (i) buf[pos++] = ',';
+    buf[pos++] = '"';
+    for (uint8_t b = 0; b < path.hash_size; b++) {
+      uint8_t v = path.bytes[i * path.hash_size + b];
+      buf[pos++] = kHex[v >> 4];
+      buf[pos++] = kHex[v & 15];
+    }
+    buf[pos++] = '"';
+  }
+  buf[pos++] = ']';
+  buf[pos] = 0;
+  return (int)pos;
 }
 
 }  // namespace solaris
