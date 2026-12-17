@@ -104,7 +104,7 @@ static void test_valid_vectors_decode_and_reencode_identically() {
     TEST_ASSERT_EQUAL_STRING_MESSAGE(vs[i].hex.c_str(), hexOf(out, (size_t)len).c_str(), vs[i].name.c_str());
     checked++;
   }
-  TEST_ASSERT_EQUAL_INT(24, checked);  // every valid vector in frames.json
+  TEST_ASSERT_EQUAL_INT(29, checked);  // every valid vector in frames.json
 }
 
 static void test_invalid_vectors_fail_for_the_recorded_reason() {
@@ -118,7 +118,7 @@ static void test_invalid_vectors_fail_for_the_recorded_reason() {
                                      vs[i].name.c_str());
     checked++;
   }
-  TEST_ASSERT_EQUAL_INT(21, checked);  // every invalid vector in frames.json
+  TEST_ASSERT_EQUAL_INT(30, checked);  // every invalid vector in frames.json
 }
 
 static void test_hand_checked_heartbeat_from_structs() {
@@ -313,6 +313,128 @@ static void test_location_and_tag_report_json() {
   TEST_ASSERT_EQUAL_INT(3, checked);
 }
 
+// ---- SENSOR_BATCH (SCRUM-37/81) ----
+
+static SensorRecord rec(uint8_t id, uint8_t type, int32_t value) {
+  SensorRecord r;
+  r.sensor_id = id;
+  r.sensor_type = type;
+  r.value = value;
+  return r;
+}
+
+// Three samples a minute apart, the later ones only with what changed: the same
+// bytes as the golden vector, and much smaller than three SENSOR_DATA frames.
+static void test_batch_built_with_helpers_matches_the_vector() {
+  Frame f;
+  initFrame(f, MSG_SENSOR_BATCH);
+  f.header.device_id = 0xA1B2C3D4;
+  f.header.msg_id = 7;
+  f.header.epoch = 3;
+  f.header.seq = 42;
+  f.header.timestamp = 1764000000;
+  f.header.battery_mv = 3987;
+  f.header.fw_ver[1] = 1;
+  SensorRecord t0[] = {rec(1, SENSOR_TEMPERATURE, 2534), rec(2, SENSOR_HUMIDITY, 4520), rec(3, SENSOR_PRESSURE, 101325)};
+  SensorRecord t1[] = {rec(1, SENSOR_TEMPERATURE, 2541), rec(2, SENSOR_HUMIDITY, 4520), rec(3, SENSOR_PRESSURE, 101325)};
+  SensorRecord t2[] = {rec(1, SENSOR_TEMPERATURE, 2550), rec(2, SENSOR_HUMIDITY, 4520), rec(3, SENSOR_PRESSURE, 101318)};
+  SensorRecord changed[3];
+  TEST_ASSERT_TRUE(addBatchSample(f.body.batch, 120, t0, 3));
+  uint8_t n = changedRecords(t0, 3, t1, 3, changed);
+  TEST_ASSERT_EQUAL_UINT8(1, n);
+  TEST_ASSERT_TRUE(addBatchSample(f.body.batch, 60, changed, n));
+  n = changedRecords(t1, 3, t2, 3, changed);
+  TEST_ASSERT_EQUAL_UINT8(2, n);
+  TEST_ASSERT_TRUE(addBatchSample(f.body.batch, 0, changed, n));
+
+  uint8_t out[kMaxFrameSize];
+  int len = encode(f, out, sizeof(out));
+  TEST_ASSERT_EQUAL_INT(55, len);
+  TEST_ASSERT_EQUAL_UINT32(55 - kHeaderSize, sensorBatchBodySize(f.body.batch));
+  std::vector<Vector> vs = loadVectors();
+  bool found = false;
+  for (size_t i = 0; i < vs.size(); i++) {
+    if (vs[i].name != "sensor_batch_three_samples_changed_only") continue;
+    TEST_ASSERT_EQUAL_STRING(vs[i].hex.c_str(), hexOf(out, (size_t)len).c_str());
+    found = true;
+  }
+  TEST_ASSERT_TRUE(found);
+}
+
+static void test_batch_helpers_refuse_what_does_not_fit() {
+  SensorBatch b;
+  memset(&b, 0, sizeof(b));
+  SensorRecord big[kMaxBatchRecords + 1];
+  for (int i = 0; i <= kMaxBatchRecords; i++) big[i] = rec((uint8_t)i, SENSOR_ACCELERATION, 0);
+  TEST_ASSERT_FALSE(addBatchSample(b, 0, big, 0));                     // an empty sample
+  TEST_ASSERT_FALSE(addBatchSample(b, 0, big, kMaxBatchRecords + 1));  // too many records
+  TEST_ASSERT_TRUE(addBatchSample(b, 0, big, kMaxBatchRecords));       // 46 x 3 B fits exactly
+  TEST_ASSERT_FALSE(addBatchSample(b, 0, big, 1));
+  TEST_ASSERT_EQUAL_UINT8(1, b.sample_count);
+
+  // Large values take 5 bytes each, so fewer records fit: the body limit decides.
+  memset(&b, 0, sizeof(b));
+  for (int i = 0; i < 22; i++) big[i] = rec((uint8_t)i, SENSOR_PRESSURE, kSensorReadFailure);
+  TEST_ASSERT_TRUE(addBatchSample(b, 0, big, 20));  // 1 + 2 + 20 x 7 = 143
+  TEST_ASSERT_EQUAL_UINT32(kMaxBodySize, sensorBatchBodySize(b));
+  TEST_ASSERT_FALSE(addBatchSample(b, 1, big, 1));
+
+  // At most 16 samples (small values: 16 x 5 B fits).
+  memset(&b, 0, sizeof(b));
+  big[0] = rec(1, SENSOR_TEMPERATURE, 25);
+  for (int i = 0; i < kMaxBatchSamples; i++) TEST_ASSERT_TRUE(addBatchSample(b, (uint16_t)i, big, 1));
+  TEST_ASSERT_FALSE(addBatchSample(b, 99, big, 1));
+}
+
+static void test_batch_encoder_rejects_inconsistent_samples() {
+  Frame f;
+  initFrame(f, MSG_SENSOR_BATCH);
+  uint8_t out[kMaxFrameSize];
+  TEST_ASSERT_EQUAL_INT(ERR_FIELD_RANGE, encode(f, out, sizeof(out)));  // no samples
+  SensorRecord r = rec(1, SENSOR_TEMPERATURE, 2000);
+  TEST_ASSERT_TRUE(addBatchSample(f.body.batch, 0, &r, 1));
+  TEST_ASSERT_GREATER_THAN(0, encode(f, out, sizeof(out)));
+  f.body.batch.record_count = 2;  // more records than the samples hold
+  TEST_ASSERT_EQUAL_INT(ERR_FIELD_RANGE, encode(f, out, sizeof(out)));
+  f.body.batch.record_count = 1;
+  f.body.batch.samples[0].first = 1;  // samples must follow each other
+  TEST_ASSERT_EQUAL_INT(ERR_FIELD_RANGE, encode(f, out, sizeof(out)));
+}
+
+static void test_batch_json_has_samples_with_age() {
+  std::vector<Vector> vs = loadVectors();
+  char buf[kJsonMaxSize];
+  int checked = 0;
+  for (size_t i = 0; i < vs.size(); i++) {
+    std::vector<uint8_t> in = unhex(vs[i].hex);
+    Frame f;
+    if (vs[i].name == "sensor_batch_three_samples_changed_only") {
+      TEST_ASSERT_EQUAL_INT(OK, decode(in.data(), in.size(), f));
+      TEST_ASSERT_GREATER_THAN(0, frameToJson(f, buf, sizeof(buf)));
+      TEST_ASSERT_NOT_NULL(strstr(buf, "\"type\":\"SENSOR_BATCH\""));
+      TEST_ASSERT_NOT_NULL(strstr(buf, "\"samples\":[{\"age_s\":120,\"records\":[{\"sensor_id\":1,"));
+      TEST_ASSERT_NOT_NULL(strstr(buf, "{\"age_s\":60,\"records\":[{\"sensor_id\":1,\"sensor_type\":1,"
+                                       "\"name\":\"temperature\",\"raw\":2541,\"value\":25.41}]}"));
+      checked++;
+    }
+    if (vs[i].name == "sensor_batch_negative_and_read_failure") {
+      TEST_ASSERT_EQUAL_INT(OK, decode(in.data(), in.size(), f));
+      TEST_ASSERT_EQUAL_INT32(-1012, f.body.batch.records[0].value);
+      TEST_ASSERT_EQUAL_INT32(kSensorReadFailure, f.body.batch.records[2].value);
+      TEST_ASSERT_GREATER_THAN(0, frameToJson(f, buf, sizeof(buf)));
+      TEST_ASSERT_NOT_NULL(strstr(buf, "\"raw\":-2147483648,\"value\":null}"));
+      checked++;
+    }
+    if (vs[i].name == "sensor_batch_max_46_records") {
+      TEST_ASSERT_EQUAL_INT(OK, decode(in.data(), in.size(), f));
+      TEST_ASSERT_EQUAL_UINT8(46, f.body.batch.record_count);
+      TEST_ASSERT_GREATER_THAN(0, frameToJson(f, buf, sizeof(buf)));  // fits kJsonMaxSize
+      checked++;
+    }
+  }
+  TEST_ASSERT_EQUAL_INT(3, checked);
+}
+
 void run_frame_tests() {
   RUN_TEST(test_vectors_file_is_found);
   RUN_TEST(test_valid_vectors_decode_and_reencode_identically);
@@ -326,4 +448,8 @@ void run_frame_tests() {
   RUN_TEST(test_json_has_scaled_values_and_null_for_failures);
   RUN_TEST(test_location_and_tag_report_rules);
   RUN_TEST(test_location_and_tag_report_json);
+  RUN_TEST(test_batch_built_with_helpers_matches_the_vector);
+  RUN_TEST(test_batch_helpers_refuse_what_does_not_fit);
+  RUN_TEST(test_batch_encoder_rejects_inconsistent_samples);
+  RUN_TEST(test_batch_json_has_samples_with_age);
 }
