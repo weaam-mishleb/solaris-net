@@ -2,6 +2,7 @@
 
 #include <Arduino.h>
 #include <Utils.h>
+#include <helpers/AdvertDataHelpers.h>
 #include <string.h>
 
 namespace solaris {
@@ -134,15 +135,71 @@ int MeshCoreComm::searchChannelsByHash(const uint8_t* hash, mesh::GroupChannel c
 
 void MeshCoreComm::onGroupDataRecv(mesh::Packet* packet, uint8_t type, const mesh::GroupChannel&, uint8_t* data,
                                    size_t len) {
+  if (type == PAYLOAD_TYPE_GRP_TXT) {
+    ChannelText msg;
+    if (text_handler_ && parseChannelText(data, len, msg)) text_handler_(msg, rxInfoFor(packet));
+    return;
+  }
   if (type != PAYLOAD_TYPE_GRP_DATA || len < 3) return;
   uint16_t data_type = (uint16_t)data[0] | ((uint16_t)data[1] << 8);
   if (data_type != proto::kMeshCoreDataType) return;  // another app on the same channel
   size_t frame_len = data[2];
   if (frame_len > len - 3) return;  // decrypted data is padded to 16 bytes; never read past it
-  uint8_t hops = packet->isRouteFlood() ? packet->getPathHashCount() : 0;
-  float rssi = radio_.getLastRSSI();
-  neighbors_.note(&data[3], frame_len, hops, rssi, packet->getSNR(), millis());
-  handleIncoming(&data[3], frame_len, rssi, packet->getSNR(), hops);
+  RxInfo info = rxInfoFor(packet);
+  neighbors_.note(&data[3], frame_len, info.hops, info.rssi_dbm, info.snr_db, millis());
+  handleIncoming(&data[3], frame_len, info.rssi_dbm, info.snr_db, info.hops, &info.path);
+}
+
+// RSSI is the radio's last one, so it belongs to this packet only because nothing
+// (but a relay) holds packets before handling them, see calcRxDelay().
+RxInfo MeshCoreComm::rxInfoFor(const mesh::Packet* packet) {
+  RxInfo info;
+  bool flood = packet->isRouteFlood();
+  info.rssi_dbm = radio_.getLastRSSI();
+  info.snr_db = packet->getSNR();
+  info.hops = flood ? packet->getPathHashCount() : 0;
+  info.rx_millis = millis();
+  info.rx_unix = unixTimeNow();
+  if (flood) info.path.set(packet->path, packet->getPathHashSize(), packet->getPathHashCount());
+  return info;
+}
+
+bool MeshCoreComm::sendChannelText(const char* sender, const char* text) {
+  uint8_t buf[5 + ChannelText::kMaxText];
+  uint32_t ts = getRTCClock()->getCurrentTime();
+  size_t len = buildChannelText(ts, sender, text, buf, sizeof(buf));
+  if (len == 0) return false;
+  mesh::Packet* pkt = createGroupDatagram(PAYLOAD_TYPE_GRP_TXT, channel_, buf, len);
+  if (pkt == NULL) return false;
+  sendFlood(pkt);
+  return true;
+}
+
+bool MeshCoreComm::sendAdvert(uint8_t type, const char* name) {
+  uint8_t app_data[MAX_ADVERT_DATA_SIZE];
+  AdvertDataBuilder builder(type, name);
+  uint8_t len = builder.encodeTo(app_data);
+  mesh::Packet* pkt = createAdvert(self_id, app_data, len);
+  if (pkt == NULL) return false;
+  sendFlood(pkt);
+  return true;
+}
+
+void MeshCoreComm::onAdvertRecv(mesh::Packet* packet, const mesh::Identity& id, uint32_t timestamp,
+                                const uint8_t* app_data, size_t app_data_len) {
+  if (!advert_handler_) return;
+  AdvertDataParser parser(app_data, (uint8_t)app_data_len);
+  if (!parser.isValid()) return;
+  AdvertInfo a;
+  memcpy(a.pub_key, id.pub_key, PUB_KEY_SIZE);
+  a.timestamp = timestamp;
+  a.type = parser.getType();
+  memset(a.name, 0, sizeof(a.name));
+  if (parser.hasName()) strncpy(a.name, parser.getName(), sizeof(a.name) - 1);
+  a.has_location = parser.hasLatLon();
+  a.lat = a.has_location ? parser.getLat() : 0;
+  a.lon = a.has_location ? parser.getLon() : 0;
+  advert_handler_(a, rxInfoFor(packet));
 }
 
 }  // namespace solaris
