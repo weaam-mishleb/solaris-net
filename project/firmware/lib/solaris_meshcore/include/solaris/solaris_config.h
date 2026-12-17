@@ -9,10 +9,12 @@
 #if !defined(LORA_FREQ) || !defined(LORA_BW) || !defined(LORA_SF) || !defined(LORA_CR)
 #error "Radio settings come from platformio.ini [tbeam_base] build_flags"
 #endif
-// dBm at the SX1262. 10 dBm until the legal limit is confirmed; the board can
-// do 22. Bench tests with both boards on one desk need far less.
+// dBm at the SX1262 (the board can do 22). 20 dBm since 17.12, Boaz's decision after
+// the 13.12 range test: +10 dB of link budget over the 10 dBm used until then (more
+// than SF10 gives) for ~+100 mA during transmit. Bench tests with both boards on one
+// desk need far less: build with -D SOLARIS_TX_POWER_DBM=2 (the _918 envs do).
 #ifndef SOLARIS_TX_POWER_DBM
-#define SOLARIS_TX_POWER_DBM 10
+#define SOLARIS_TX_POWER_DBM 20
 #endif
 
 // ---- Network key -------------------------------------------------------------

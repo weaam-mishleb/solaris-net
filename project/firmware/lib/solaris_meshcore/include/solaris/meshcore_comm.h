@@ -59,6 +59,11 @@ class MeshCoreComm : public mesh::Mesh, public MeshCommBase {
 
   mesh::DispatcherAction onRecvPacket(mesh::Packet* pkt) override;
   bool allowPacketForward(const mesh::Packet* packet) override;
+  // MeshCore holds every weak flood packet before handling it, (10^(0.85-score)-1) x
+  // its airtime (score 0..1 from SNR), so that relays with a better link forward
+  // first. Up to ~6x airtime at the SNR limit: ~6 s for a 980 ms SENSOR_DATA. Only a
+  // relay forwards, so only a relay keeps it; everyone else handles packets at once.
+  int calcRxDelay(float score, uint32_t air_time) const override;
   int searchChannelsByHash(const uint8_t* hash, mesh::GroupChannel channels[], int max_matches) override;
   void onGroupDataRecv(mesh::Packet* packet, uint8_t type, const mesh::GroupChannel& channel, uint8_t* data,
                        size_t len) override;
