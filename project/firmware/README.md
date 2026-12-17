@@ -202,6 +202,45 @@ id                # prints the id and the saved name and delay
 
 Without a name the screen shows the device id. `battery_pct` 255 on the wire means no battery reading.
 
+### Answer timing (SCRUM-72)
+
+- **About 0.8 s in every answer** is not the node's delay: it is the PC writing `poll <id>` to the
+  Gateway board over USB serial, the POLL's ~0.4 s on the air at SF8, and the POLL_RESPONSE's ~0.4 s on the
+  air back. `response_delay_ms` (contract v0.2) includes it.
+- **Answers 1–5 s late at the edge of range (13.12, all with hops 0)** were neither retries (POLL and
+  POLL_RESPONSE ask for no ACK) nor CAD. MeshCore holds each weak *flood* packet before handling it, so
+  that relays with a better link forward first: (10^(0.85 − score) − 1) × its airtime, score 0..1 from the
+  SNR. For a 37-byte packet at SF8 (386 ms on air) that is 0 at SNR 0, ~0.6 s at −5, ~1.5 s at −8 and
+  ~2.3 s at −10 and below. The node held the POLL, then the Gateway board held the answer: 1.3–4.7 s
+  together. Since 17.12 only a relay keeps that hold (`MeshCoreComm::calcRxDelay`); nodes and the Gateway
+  board handle every packet at once.
+- **Why it mattered beyond the timing:** the Gateway held a weak 959 ms SENSOR_DATA for 3.2 s at SNR −5
+  and 5.8 s at −10 before ACKing it, so the ACK went out after the node's 3 s `ack_hold_ms` had ended and
+  collided with the node's next frame. This loss happened only at long range, where SNR is low.
+
+## Range settings (17.12)
+
+- **20 dBm** (was 10): +10 dB of link budget, Boaz's decision after the 13.12 test. About 100 mA more while
+  transmitting. On one desk use `-D SOLARIS_TX_POWER_DBM=2` (in `platformio.local.ini`).
+- **SF10** (SCRUM-72): envs `mesh_test_sink_sf10`, `mesh_poll_node_sf10`, `relay_sf10` and
+  `edge_demo_sf10`. About 5 dB more sensitivity and frames about 3.3–3.7× longer (37-byte packet 1.28 s,
+  959 ms SENSOR_DATA becomes 3.6 s, so `edge_demo_sf10` sends readings 10 per frame). All boards in one test
+  run the same SF.
+- **Noise floor** (SCRUM-71): on the Gateway board or a test/poll node, `noise [seconds] [dark]` (default
+  10 s, at most 60) samples the instantaneous RSSI while nothing is on the air and prints
+  `{"event":"noise","min":…,"p10":…,"median":…,"p90":…,"max":…,"busy":…,"meshcore_floor":…}`. `dark`
+  turns the OLED off and stops its I2C traffic while sampling. Thermal noise at BW 62.5 kHz is about
+  −120 dBm, so a median near −104 dBm (13.12) is interference. Measure each case for 30 s:
+
+  ```text
+  noise 30           # as in the field
+  noise 30 dark      # screen off: does the board's own screen add noise?
+  ```
+
+  Then, with the same board: on a laptop on battery with a long USB cable, and at a quiet place away from
+  houses. A floor that follows the board (USB, screen) is ours; one that follows the place is the
+  environment. `status` now also reports MeshCore's own estimate, `noise_floor` (clamped at −120).
+
 ## 917–920 MHz (desk tests only)
 
 Envs `mesh_test_node_918` and `mesh_test_sink_918` (section `[radio_il918]`): 918.5 MHz, BW 125 kHz, SF8,
@@ -233,16 +272,16 @@ Three-board test (forwarding): node and sink out of each other's range, the rela
   often copies were heard again (`nbr`, `again`), and its link to the Gateway (`gw`).
 - Its `status` command prints all of it as JSON, plus airtime.
 
-10 dBm carries far indoors, so you may need different floors. Never remove an antenna to shorten the range.
+20 dBm carries far indoors, so you may need different floors. Never remove an antenna to shorten the range.
 
 MeshCore's stock repeater (env `T_Beam_S3_Supreme_SX1262_repeater` at commit `75b04ef`, then
-`set radio 433.875,62.5,8,5` and `set tx 10`) also forwards Solaris frames, but reports nothing.
+`set radio 433.875,62.5,8,5` and `set tx 20`) also forwards Solaris frames, but reports nothing.
 
 ## Settings
 
 `lib/solaris_meshcore/include/solaris/solaris_config.h`. Each value can be overridden in a git-ignored
 `platformio.local.ini`.
-- Radio: 433.875 MHz, BW 62.5 kHz, SF8, CR 4/5, **10 dBm** until the legal limit is confirmed (OQ-9).
+- Radio: 433.875 MHz, BW 62.5 kHz, SF8, CR 4/5, **20 dBm** (17.12, was 10; see Range settings).
 - Channel key: the default is a public bench key. Phase B only, research R4 replaces it.
 - Report intervals: test node heartbeat 30 s, battery 60 s, network status 300 s. Relay: 60 s, 300 s,
   300 s. Each gets +0–10 % random.
