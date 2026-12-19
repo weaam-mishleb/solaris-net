@@ -72,9 +72,12 @@ V02_TYPES = V02_GATEWAY_TYPES + V02_NODE_TYPES
 SCHEMA_V03_PATH = CONTRACT_DIR / "schemas" / "mqtt-v0.3.schema.json"
 EXAMPLES_V03_DIR = CONTRACT_DIR / "examples" / "v0.3"
 CONTRACT_DOC_V03 = CONTRACT_DIR / "mqtt-v0.3.md"
-V03_TYPES = ("text", "node_info")         # on solaris/nodes/<device_id>/<type>
+V03_GATEWAY_TYPES = ("text",)            # on solaris/gateway/<gateway_id>/<type>
+V03_NODE_TYPES = ("node_info",)          # on solaris/nodes/<device_id>/<type>
+V03_TYPES = V03_GATEWAY_TYPES + V03_NODE_TYPES
 V03_RETAIN = {"text": False, "node_info": True}
 MAX_TEXT_BYTES = 160                      # W3
+MAX_FROM_BYTES = 32                       # ChannelText::kMaxSender
 MAX_PATH_BYTES = 64                       # MeshCore MAX_PATH_SIZE
 # --------------------------------------------------------------------------------------------
 
@@ -197,13 +200,13 @@ def _sensor_rules(payload: dict) -> list[tuple[str, str]]:
 # --- v0.2 DRAFT ----------------------------------------------------------------------------
 
 def is_v02_topic(topic: str | None) -> bool:
-    """A v0.2 topic: solaris/gateway/<gateway_id>/<type> (not the reserved status), or a node
-    topic whose type is a v0.2 node type. Consumers route these to validate_v02_message()."""
+    """A v0.2 topic: solaris/gateway/<gateway_id>/<type> (not the reserved status or
+    a v0.3 type), or a node topic whose type is a v0.2 node type. Consumers route these to validate_v02_message()."""
     t = topic or ""
     if any(r.match(t) for r in RESERVED_TOPIC_RES):
         return False
-    if GATEWAY_TOPIC_RE.match(t):
-        return True
+    if m := GATEWAY_TOPIC_RE.match(t):
+        return m.group("type") not in V03_GATEWAY_TYPES
     m = TOPIC_RE.match(t)
     return bool(m and m.group("type") in V02_NODE_TYPES)
 
@@ -275,14 +278,25 @@ def validate_v02_message(topic: str, payload, retain: bool = True) -> list[tuple
 
 # --- v0.3 DRAFT ----------------------------------------------------------------------------
 
-def is_v03_topic(topic: str | None) -> bool:
-    """A v0.3 topic: a node topic whose type is text or node_info. Consumers route these to
-    validate_v03_message()."""
+def _v03_topic_match(topic: str | None) -> re.Match | None:
+    """The topic split as (id, type) when its type belongs to that topic family in v0.3."""
+    m = GATEWAY_TOPIC_RE.match(topic or "")
+    if m:
+        return m if m.group("type") in V03_GATEWAY_TYPES else None
     m = TOPIC_RE.match(topic or "")
-    return bool(m and m.group("type") in V03_TYPES)
+    return m if m and m.group("type") in V03_NODE_TYPES else None
+
+
+def is_v03_topic(topic: str | None) -> bool:
+    """A v0.3 topic: solaris/gateway/<gateway_id>/text or solaris/nodes/<device_id>/node_info.
+    Consumers route these to validate_v03_message()."""
+    return _v03_topic_match(topic) is not None
 
 
 def v03_topic(payload: dict) -> str:
+    """The topic a v0.3 payload is published on (decided by its type)."""
+    if payload.get("type") in V03_GATEWAY_TYPES:
+        return GATEWAY_TOPIC_TEMPLATE.format(gateway_id=payload.get("device_id"), type=payload.get("type"))
     return TOPIC_TEMPLATE.format(device_id=payload.get("device_id"), type=payload.get("type"))
 
 
@@ -310,6 +324,12 @@ def _text_rules(payload: dict) -> list[tuple[str, str]]:
     text = payload.get("text")
     if isinstance(text, str) and len(text.encode("utf-8")) > MAX_TEXT_BYTES:
         errors.append(("text", f"{len(text.encode('utf-8'))} UTF-8 bytes, at most {MAX_TEXT_BYTES} (W3)"))
+    sender, device = payload.get("from"), payload.get("from_device")
+    if isinstance(sender, str):
+        if len(sender.encode("utf-8")) > MAX_FROM_BYTES:
+            errors.append(("from", f"{len(sender.encode('utf-8'))} UTF-8 bytes, at most {MAX_FROM_BYTES}"))
+        if isinstance(device, str) and sender != f"SOL-{device}" and not sender.startswith(f"SOL-{device} "):
+            errors.append(("from_device", f"from {sender!r} does not name device {device!r}"))
     path = payload.get("path")
     if isinstance(path, list) and all(isinstance(h, str) for h in path):
         if len({len(h) for h in path}) > 1:
@@ -326,11 +346,9 @@ def validate_v03_message(topic: str, payload, retain: bool | None = None) -> lis
     """v0.3 DRAFT: return a list of (field, message) errors; empty list means valid. retain None =
     not known (e.g. the receiver cannot tell); otherwise text must be retain=false, node_info true."""
     errors: list[tuple[str, str]] = []
-    m = TOPIC_RE.match(topic or "")
+    m = _v03_topic_match(topic)
     if not m:
-        errors.append(("topic", f"'{topic}' does not match {TOPIC_TEMPLATE}"))
-    elif m.group("type") not in V03_TYPES:
-        errors.append(("topic", f"topic type '{m.group('type')}' is not a v0.3 type {V03_TYPES}"))
+        errors.append(("topic", f"'{topic}' is not a v0.3 topic (gateway: {V03_GATEWAY_TYPES}, node: {V03_NODE_TYPES})"))
     if not isinstance(payload, dict):
         errors.append(("(root)", "payload must be a JSON object"))
         return errors
@@ -346,8 +364,8 @@ def validate_v03_message(topic: str, payload, retain: bool | None = None) -> lis
         if msg_type == "text":
             errors += _text_rules(payload)
     if m:
-        if payload.get("device_id") != m.group("device_id"):
-            errors.append(("device_id", f"payload device_id {payload.get('device_id')!r} != topic id {m.group('device_id')!r}"))
+        if payload.get("device_id") != m.group(1):
+            errors.append(("device_id", f"payload device_id {payload.get('device_id')!r} != topic id {m.group(1)!r}"))
         if msg_type in V03_TYPES and msg_type != m.group("type"):
             errors.append(("type", f"payload type {msg_type!r} != topic type {m.group('type')!r}"))
     return errors

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://solaris-net.local/contracts/mqtt-v0.3.schema.json",
   "title": "Solaris Net MQTT contract v0.3 DRAFT - text messages and node_info",
-  "description": "DRAFT, not agreed. The two node topics v0.3 adds: solaris/nodes/<device_id>/text ($defs/text) and solaris/nodes/<device_id>/node_info ($defs/node_info). Common fields come from the v0.1 base, unchanged. Human-readable contract: contracts/mqtt-v0.3.md. Tolerant reader: unknown fields are allowed. Rules JSON Schema cannot express (topic levels, retain, hops == len(path), equal hash sizes, path and text byte limits) are checked by validate_examples.py.",
+  "description": "DRAFT, not agreed. The two topics v0.3 adds: solaris/gateway/<gateway_id>/text ($defs/text) and solaris/nodes/<device_id>/node_info ($defs/node_info). Common fields come from the v0.1 base, unchanged. Human-readable contract: contracts/mqtt-v0.3.md. Tolerant reader: unknown fields are allowed. Rules JSON Schema cannot express (topic levels, retain, hops == len(path), equal hash sizes, from_device inside from, byte limits) are checked by validate_examples.py.",
   "type": "object",
   "required": [
     "type"
@@ -24,10 +24,6 @@
     }
   ],
   "$defs": {
-    "id": {
-      "type": "string",
-      "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$"
-    },
     "hop_hash": {
       "type": "string",
       "pattern": "^[0-9a-f]{2}([0-9a-f]{2}){0,3}$",
@@ -40,8 +36,8 @@
         }
       ],
       "required": [
-        "msg_id",
-        "to",
+        "from",
+        "sent_unix",
         "text",
         "hops",
         "rssi",
@@ -52,34 +48,29 @@
           "const": "text"
         },
         "device_id": {
-          "description": "The sender; must equal the <device_id> topic level."
+          "description": "The receiving Gateway; must equal the <gateway_id> topic level."
         },
-        "msg_id": {
+        "from": {
+          "type": "string",
+          "maxLength": 32,
+          "description": "The sender's name as heard, 0-32 UTF-8 bytes; '' = none. A claim, not proof."
+        },
+        "from_device": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}$",
+          "description": "Optional. The device_id in a from of the form SOL-<device_id>[ <name>]."
+        },
+        "sent_unix": {
           "type": "integer",
           "minimum": 0,
           "maximum": 4294967295,
-          "description": "Identifies the text for its sender (the frame's seq_num for a Solaris frame, W1)."
-        },
-        "to": {
-          "type": "object",
-          "minProperties": 1,
-          "maxProperties": 1,
-          "additionalProperties": false,
-          "properties": {
-            "device_id": {
-              "$ref": "#/$defs/id"
-            },
-            "channel": {
-              "$ref": "#/$defs/id"
-            }
-          },
-          "description": "Exactly one of device_id (one device) or channel."
+          "description": "The sender's clock as heard, right or wrong."
         },
         "text": {
           "type": "string",
           "minLength": 1,
           "maxLength": 160,
-          "description": "The text, 1-160 UTF-8 bytes (bytes checked by validate_examples.py, W3)."
+          "description": "The text without the sender prefix, 1-160 UTF-8 bytes (bytes checked by validate_examples.py)."
         },
         "path": {
           "type": "array",
@@ -87,7 +78,7 @@
           "items": {
             "$ref": "#/$defs/hop_hash"
           },
-          "description": "Relays in order, first relay after the sender first. [] = heard directly. Absent = unknown, never guessed."
+          "description": "Relays in order, first relay after the sender first. [] = heard directly. Absent = not known in full (W7), never guessed."
         },
         "hops": {
           "type": "integer",
@@ -100,10 +91,6 @@
         },
         "snr": {
           "description": "v0.1 section 5.5: last-hop SNR measured by the Gateway (range from the v0.1 base)."
-        },
-        "received_by": {
-          "$ref": "#/$defs/id",
-          "description": "Optional. The receiving Gateway's id (Y4)."
         }
       }
     },

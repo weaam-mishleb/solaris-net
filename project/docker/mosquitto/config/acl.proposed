@@ -18,8 +18,8 @@ topic write solaris/tags/+/location
 # v0.2 (contracts/mqtt-v0.2.md section 5, #53)
 topic write solaris/gateway/+/poll
 topic write solaris/nodes/+/poll_response
-# v0.3 DRAFT (contracts/mqtt-v0.3.md section 6); HA and observer already read solaris/nodes/#
-topic write solaris/nodes/+/text
+# v0.3 DRAFT (contracts/mqtt-v0.3.md section 6)
+topic write solaris/gateway/+/text
 topic write solaris/nodes/+/node_info
 
 # Home Assistant: reads node traffic, owns discovery and solaris/ha/#.
@@ -29,6 +29,8 @@ topic read solaris/tags/#
 topic read solaris/data/#
 # v0.2 (#53); poll_response is already covered by solaris/nodes/#
 topic read solaris/gateway/+/poll
+# v0.3 DRAFT; node_info is already covered by solaris/nodes/#
+topic read solaris/gateway/+/text
 topic readwrite solaris/ha/#
 topic readwrite homeassistant/#
 
