@@ -1,0 +1,1 @@
+{"description": "v0.3 DRAFT. node_info is retained.", "expect_error": "retain", "topic": "solaris/nodes/631fb25d/node_info", "retain": false, "payload": {"device_id": "631fb25d", "type": "node_info", "timestamp": "2026-12-16T08:00:00.000Z", "mesh_pubkey": "5c41d2e0a97b3f6c18e5d4a2b0c9f7e6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d0"}}

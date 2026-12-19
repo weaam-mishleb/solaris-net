@@ -1,0 +1,1 @@
+{"description": "v0.3 DRAFT. A relay: only the required fields.", "topic": "solaris/nodes/relay-1/node_info", "retain": true, "payload": {"device_id": "relay-1", "type": "node_info", "timestamp": "2026-12-16T08:00:00.000Z", "mesh_pubkey": "a3f09e8d7c6b5a49382716f5e4d3c2b1a09f8e7d6c5b4a392817f6e5d4c3b2a1"}}
