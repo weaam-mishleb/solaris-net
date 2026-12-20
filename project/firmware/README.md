@@ -218,14 +218,28 @@ Without a name the screen shows the device id. `battery_pct` 255 on the wire mea
   and 5.8 s at −10 before ACKing it, so the ACK went out after the node's 3 s `ack_hold_ms` had ended and
   collided with the node's next frame. This loss happened only at long range, where SNR is low.
 
-## Range settings (17.12)
+## Range settings (17.12, 20.12)
 
-- **20 dBm** (was 10): +10 dB of link budget, Boaz's decision after the 13.12 test. About 100 mA more while
-  transmitting. On one desk use `-D SOLARIS_TX_POWER_DBM=2` (in `platformio.local.ini`).
-- **SF10** (SCRUM-72): envs `mesh_test_sink_sf10`, `mesh_poll_node_sf10`, `relay_sf10` and
-  `edge_demo_sf10`. About 5 dB more sensitivity and frames about 3.3–3.7× longer (37-byte packet 1.28 s,
-  959 ms SENSOR_DATA becomes 3.6 s, so `edge_demo_sf10` sends readings 10 per frame). All boards in one test
-  run the same SF.
+Default since 20.12: **433.875 MHz, BW 62.5 kHz, SF10, CR 4/6, 22 dBm.**
+
+- **22 dBm** (10 until 17.12, then 20): the SX1262's most. About 100 mA more while transmitting than at
+  10 dBm. On one desk use `-D SOLARIS_TX_POWER_DBM=2` (in `platformio.local.ini`).
+- **SF10, CR 4/6** (SF8, CR 4/5 until 20.12; SCRUM-72): about 5 dB more sensitivity, and a stronger
+  error-correcting code. Every frame is about 4× longer on air:
+
+  | Packet on air | SF8, CR 4/5 | SF10, CR 4/6 |
+  |---|---|---|
+  | 37 B (HEARTBEAT, ACK, POLL) | 386 ms | 1.45 s |
+  | 181 B (a full frame) | 1.12 s | 4.99 s |
+
+  `edge_demo` therefore sends its 20 readings as 2 frames of 10.
+- **Timing follows the airtime.** The wait for an ACK before a retry is at least 6 × (frame + ACK airtime):
+  22 s for a short frame and 41 s for a full one at SF10 (10 s at SF8, as before). The `ack_hold_ms` after a
+  frame that asks for an ACK is at least the ACK's airtime + 2.5 s (4.3 s at SF10). See
+  `MeshCommBase::ackWaitMs`.
+- **All boards in one network run the same SF and CR.** To compare with the old setting, or for a fast bench
+  test, flash the `_sf8` envs on every board: `mesh_test_sink_sf8`, `mesh_test_node_sf8`,
+  `mesh_poll_node_sf8`, `relay_sf8`, `edge_demo_sf8`.
 - **Noise floor** (SCRUM-71): on the Gateway board or a test/poll node, `noise [seconds] [dark]` (default
   10 s, at most 60) samples the instantaneous RSSI while nothing is on the air and prints
   `{"event":"noise","min":…,"p10":…,"median":…,"p90":…,"max":…,"busy":…,"meshcore_floor":…}`. `dark`
@@ -281,7 +295,7 @@ MeshCore's stock repeater (env `T_Beam_S3_Supreme_SX1262_repeater` at commit `75
 
 `lib/solaris_meshcore/include/solaris/solaris_config.h`. Each value can be overridden in a git-ignored
 `platformio.local.ini`.
-- Radio: 433.875 MHz, BW 62.5 kHz, SF8, CR 4/5, **20 dBm** (17.12, was 10; see Range settings).
+- Radio: 433.875 MHz, BW 62.5 kHz, **SF10, CR 4/6, 22 dBm** (20.12; SF8, CR 4/5 and 10 → 20 dBm before; see Range settings).
 - Channel key: the default is a public bench key. Phase B only, research R4 replaces it.
 - Report intervals: test node heartbeat 30 s, battery 60 s, network status 300 s. Relay: 60 s, 300 s,
   300 s. Each gets +0–10 % random.
