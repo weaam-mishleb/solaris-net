@@ -165,6 +165,7 @@ POLL_COLUMNS = [c.name for c in polls.columns if c.name != "id"]
 POLL_RESPONSE_COLUMNS = [c.name for c in poll_responses.columns if c.name != "id"]
 STATE_COLUMNS = [c.name for c in node_state.columns]
 DUPLICATE_MARKER = {"_ingest": {"duplicate": True}}
+FRAME_REPEAT_MARKER = {"_ingest": {"frame_repeat": True}}   # a later sample of a frame already counted
 METRIC_COLUMNS = {"voltage": telemetry_records.c.voltage, "latency": telemetry_records.c.latency_sec}
 
 
@@ -483,10 +484,11 @@ class PostgresTelemetryRepository(TelemetryRepository):
 
     def delivery_counts(self, since, until, device_id=None) -> list[DeliveryCounts]:
         t, m = telemetry_records, missing_data_events
-        is_dup = t.c.extra_data.contains(DUPLICATE_MARKER)
+        counted = sa.not_(sa.or_(t.c.extra_data.contains(DUPLICATE_MARKER),
+                                 t.c.extra_data.contains(FRAME_REPEAT_MARKER)))
         rq = sa.select(
             t.c.device_id,
-            sa.func.count().filter(t.c.seq_num.is_not(None), sa.not_(is_dup)).label("received"),
+            sa.func.count().filter(t.c.seq_num.is_not(None), counted).label("received"),
             sa.func.count().filter(t.c.seq_num.is_(None)).label("uncountable"),
         ).group_by(t.c.device_id)
         mq = sa.select(m.c.device_id, sa.func.sum(m.c.missing_count).label("missing")).group_by(m.c.device_id)

@@ -65,7 +65,9 @@ built, which gives an audit entry `message_rejected`.
 - `GIN (extra_data)` with the default `jsonb_ops`, for key-exists and containment search.
 
 **Service marker in `extra_data`**: `"_ingest": {"duplicate": true}` is set when
-`classify_seq` returns `duplicate` (R7). The `_` prefix is reserved for the service. Contract
+`classify_seq` returns `duplicate` (R7). Exception: a `sensors` message with the node's last `seq_num`
+and another timestamp is a further sample of one SENSOR_BATCH frame (OQ-14) and gets
+`"_ingest": {"frame_repeat": true}`; neither marker counts as received in `delivery_counts`. The `_` prefix is reserved for the service. Contract
 field names never start with `_` (pattern `^[a-z]`), so node fields can never collide with it.
 
 ## 4. `audit_logs` (DB): append-only (FR-019, FR-020)
