@@ -22,12 +22,32 @@ enum Role {
   ROLE_GATEWAY,  // accepts uplinks from every node, ACKs them, sends commands
 };
 
+// The repeaters a flood packet passed, in order: each one's MeshCore path hash
+// (the first hash_size bytes of its public key; MeshCore's default is 1). Relays
+// announce their hash in a MeshCore advert (SCRUM-81), so HQ can name them.
+struct RxPath {
+  // MeshCore's MAX_PATH_SIZE: a packet never carries a longer path, so the whole
+  // path is always kept (MQTT v0.3 W7: never a cut path).
+  static const uint8_t kMaxBytes = 64;
+  uint8_t hash_size;  // bytes per hash, 1..4
+  uint8_t count;      // hashes kept; fewer than hops only for a path over 64 bytes
+  uint8_t bytes[kMaxBytes];
+  RxPath() : hash_size(1), count(0) {}
+  // From MeshCore's packet fields. Keeps as many whole hashes as fit.
+  void set(const uint8_t* path, uint8_t size, uint8_t n);
+};
+
+// The path as a JSON array of hex strings, e.g. ["a1","3f"]; [] when direct.
+// Returns the length written, or -1 if buf is too small.
+int pathToJson(const RxPath& path, char* buf, size_t cap);
+
 struct RxInfo {
   float rssi_dbm;
   float snr_db;
   uint8_t hops;         // repeaters the packet passed, 0 = direct
   uint32_t rx_millis;   // local receive time (constitution VI)
   uint32_t rx_unix;     // 0 if this node has no valid clock
+  RxPath path;          // empty when the transport does not know it (MockMeshComm)
 };
 
 struct SendOptions {
@@ -170,8 +190,10 @@ class MeshCommBase : public MeshComm {
   // Node only: an ACK from the Gateway carried its clock (research R6).
   virtual void onGatewayTime(uint32_t unix_time) { (void)unix_time; }
 
-  // Transport calls this for every Solaris frame that arrives.
-  void handleIncoming(const uint8_t* data, size_t len, float rssi_dbm, float snr_db, uint8_t hops);
+  // Transport calls this for every Solaris frame that arrives. `path` (may be NULL)
+  // is passed on in RxInfo.
+  void handleIncoming(const uint8_t* data, size_t len, float rssi_dbm, float snr_db, uint8_t hops,
+                      const RxPath* path = 0);
 
  private:
   struct Pending {
@@ -222,6 +244,7 @@ class MeshCommBase : public MeshComm {
   uint32_t busy_until_ms_;
   bool hold_set_;
   uint32_t hold_until_ms_;
+  RxPath rx_path_;  // of the packet handleIncoming() is working on
 };
 
 }  // namespace solaris

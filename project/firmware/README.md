@@ -167,7 +167,8 @@ What you should see:
 - on the node, `"event":"delivery",…,"ok":true` for each battery report, which means the ACK came back;
 - the OLED shows tx / ok / fail / rx / missing / duplicates and the last RSSI, SNR and hops.
 
-Serial commands: `id`, `status` (all counters as JSON), `send` (node: battery report now), `time <unix>`.
+Serial commands: `id`, `status` (all counters as JSON), `send` (node: battery report now), `time <unix>`,
+`say <text>` and `advert` (node), see [Text, paths and adverts](#text-paths-and-adverts-scrum-81).
 
 Results so far: [2026-11-22 bench test](../docs/validation/2026-11-22-phase-b-two-board-bench.md). The
 link works, with no loss at 1 m. Range and relay are not tested yet.
@@ -260,6 +261,58 @@ Default since 20.12: **433.875 MHz, BW 62.5 kHz, SF10, CR 4/6, 22 dBm.**
   Then, with the same board: on a laptop on battery with a long USB cable, and at a quiet place away from
   houses. A floor that follows the board (USB, screen) is ours; one that follows the place is the
   environment. `status` now also reports MeshCore's own estimate, `noise_floor` (clamped at −120).
+
+## Text, paths and adverts (SCRUM-81)
+
+Three additions on the Gateway board (`mesh_test_sink`), the test nodes and the relay. None of them
+changes the Solaris binary contract: they use MeshCore's own packets.
+
+**Path.** Every `rx` line now carries `"path"`: the hash of each relay the frame passed, in order.
+`[]` means the frame came directly. A hash is the first byte of the relay's public key, the `#xx` on its
+OLED.
+
+```json
+{"event":"rx","rssi":-97.0,"snr":7.25,"hops":1,"path":["3f"],"rx_ms":123456,"rx_unix":0,"frame":{…}}
+```
+
+**Adverts: which board a hash belongs to.** Relays and test nodes send a MeshCore advert at boot (after a
+random 5–30 s) and then every 12 h (`SOLARIS_ADVERT_INTERVAL_S`). It is signed with the board's key and
+named `SOL-<device_id>`, plus ` relay` or the node's name. Every advert the board hears becomes an
+`advert` line, so HQ can match `hash` to a `device_id`:
+
+```json
+{"event":"advert","hash":"3f","pub_key":"3f9a…","type":"repeater","name":"SOL-1a2b3c4d relay","sent_unix":0,"rssi":-88.0,"snr":9.5,"hops":0,"path":[],"rx_ms":4567}
+```
+
+`type` is `repeater` for a relay, `sensor` for a test node, and `chat` for a phone. MeshCore's apps see
+our relays as repeaters. `advert` on the serial console sends one now. The test nodes now keep their
+MeshCore identity in NVS like the relay, so their hash survives a reboot. Every `boot` line shows
+`path_hash`.
+
+**Text.** A text is a MeshCore channel message on the Solaris channel: `timestamp`, then `"<sender>:
+<text>"`, up to 160 bytes (about 75 Hebrew letters). So a phone can take part:
+1. Install the MeshCore app and pair it with a MeshCore companion radio (a T-Beam or Heltec with MeshCore's
+   companion firmware).
+2. Set the radio to 433.875 MHz, BW 62.5, SF 8 (or 10 with the `_sf10` envs), CR 5.
+3. Add a private channel with the Solaris key, `SOLARIS_CHANNEL_KEY_HEX` in `solaris_config.h`.
+
+On the Gateway board, `say <text>` sends from `HQ`. On a test node it sends from `SOL-<device_id> <name>`.
+Every text the board hears becomes a `text` line, and the OLED shows it for 15 s. The OLED font has no
+Hebrew letters, so Hebrew shows as symbols; the serial line is correct UTF-8.
+
+```json
+{"event":"text","from":"Ron","text":"מגיע לנקודה 3","sent_unix":1766000000,"rssi":-101.0,"snr":3.25,"hops":1,"path":["3f"],"rx_ms":7890,"rx_unix":1766000002}
+```
+
+After `say`, the board prints `text_sent`, or `text_error` if it could not send.
+
+Not done yet:
+- Yair's Gateway software ignores `text` and `advert` lines and the new `path` field. They still need MQTT
+  topics, which come with Ron's contract v0.3.
+- The Edge firmware (Oshri) sends no adverts. An Edge never forwards, so it never appears in a path.
+- Direct messages to one board, and texts from a button on the board, are not done.
+- The channel key is the development key, so anyone who has it can read the texts. A separate key for
+  texts can come with the real keys.
 
 ## 917–920 MHz (desk tests only)
 

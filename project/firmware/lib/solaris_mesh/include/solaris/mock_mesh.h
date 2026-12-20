@@ -82,6 +82,7 @@ class MockMeshComm : public MeshCommBase {
   float rx_rssi_dbm;
   float rx_snr_db;
   uint8_t rx_hops;
+  RxPath rx_path;  // what the transport reports as the path of frames we receive
 
   // Every transmitted frame, for assertions.
   std::vector<std::vector<uint8_t> > sent;
@@ -100,7 +101,7 @@ class MockMeshComm : public MeshCommBase {
 
  private:
   friend class MockMeshBus;
-  void deliver(const uint8_t* data, size_t len) { handleIncoming(data, len, rx_rssi_dbm, rx_snr_db, rx_hops); }
+  void deliver(const uint8_t* data, size_t len) { handleIncoming(data, len, rx_rssi_dbm, rx_snr_db, rx_hops, &rx_path); }
 
   MockMeshBus& bus_;
 };

@@ -14,12 +14,15 @@
 //                  relay's clock (gw_time) and keeps its Gateway link fresh
 //   NETWORK_STATUS every SOLARIS_RELAY_NETSTAT_S: link to the Gateway,
 //                  neighbours, and tx_drops = packets not forwarded + own failed sends
+//   MeshCore advert  at boot and every SOLARIS_ADVERT_INTERVAL_S, named
+//                  "SOL-<device_id> relay": maps its path hash to it (SCRUM-81)
 //
-// Serial commands (115200): id, status, time <unix seconds>
+// Serial commands (115200): id, status, advert, time <unix seconds>
 #include <Arduino.h>
 #include <Mesh.h>
 #include <Preferences.h>
 #include <esp_system.h>
+#include <helpers/AdvertDataHelpers.h>
 #include <helpers/ArduinoHelpers.h>
 #include <helpers/SimpleMeshTables.h>
 #include <helpers/StaticPoolPacketManager.h>
@@ -46,7 +49,7 @@ static Preferences prefs;
 static MeshCoreComm* comm = NULL;
 
 static const uint32_t kNeighborWindowMs = SOLARIS_NEIGHBOR_WINDOW_S * 1000UL;
-static uint32_t next_heartbeat_at, next_battery_at, next_netstat_at, next_display_at;
+static uint32_t next_heartbeat_at, next_battery_at, next_netstat_at, next_display_at, next_advert_at;
 static char line[96];
 static size_t line_len = 0;
 
@@ -169,6 +172,17 @@ static void onForward(const mesh::Packet& pkt, bool flood) {
 #endif
 }
 
+// A MeshCore repeater advert, signed with the relay's identity (SCRUM-81): the
+// Gateway board reports it, so HQ can put a name to this relay's hash in paths.
+// MeshCore apps show the relay as a repeater too.
+static void sendOwnAdvert() {
+  char name[kAdvertNameMax + 1];
+  advertName(comm->deviceId(), "relay", name);
+  bool ok = comm->sendAdvert(ADV_TYPE_REPEATER, name);
+  Serial.printf("{\"event\":\"%s\",\"hash\":\"%02x\",\"name\":\"%s\"}\n", ok ? "advert_sent" : "advert_error",
+                comm->self_id.pub_key[0], name);
+}
+
 static void onDelivery(uint32_t device_id, uint16_t msg_id, bool ok) {
   Serial.printf("{\"event\":\"delivery\",\"device_id\":\"%08lx\",\"msg_id\":%u,\"ok\":%s}\n",
                 (unsigned long)device_id, (unsigned)msg_id, ok ? "true" : "false");
@@ -212,12 +226,14 @@ static void handleCommand(const char* cmd) {
     printStats();
   } else if (strcmp(cmd, "id") == 0) {
     printId();
+  } else if (strcmp(cmd, "advert") == 0) {
+    sendOwnAdvert();
   } else if (strncmp(cmd, "time ", 5) == 0) {
     uint32_t t = (uint32_t)strtoul(cmd + 5, NULL, 10);
     rtc_clock.setCurrentTime(t);
     Serial.printf("{\"event\":\"time\",\"unix\":%lu}\n", (unsigned long)rtc_clock.getCurrentTime());
   } else if (cmd[0] != 0) {
-    Serial.println("{\"event\":\"help\",\"commands\":[\"id\",\"status\",\"time <unix>\"]}");
+    Serial.println("{\"event\":\"help\",\"commands\":[\"id\",\"status\",\"advert\",\"time <unix>\"]}");
   }
 }
 
@@ -314,6 +330,7 @@ void setup() {
   next_heartbeat_at = now + jittered(SOLARIS_RELAY_HEARTBEAT_S);
   next_battery_at = now + jittered(15);  // first one soon after boot
   next_netstat_at = now + jittered(SOLARIS_RELAY_NETSTAT_S);
+  next_advert_at = now + 5000 + (uint32_t)random(0, 25001);  // not on top of DEVICE_STATUS
   sendDeviceStatus();  // tells the Gateway the relay is (back) up
 }
 
@@ -333,6 +350,10 @@ void loop() {
   if ((int32_t)(now - next_netstat_at) >= 0) {
     sendNetworkStatus();
     next_netstat_at = now + jittered(SOLARIS_RELAY_NETSTAT_S);
+  }
+  if (next_advert_at != 0 && (int32_t)(now - next_advert_at) >= 0) {
+    sendOwnAdvert();
+    next_advert_at = SOLARIS_ADVERT_INTERVAL_S > 0 ? now + jittered(SOLARIS_ADVERT_INTERVAL_S) : 0;
   }
 #ifdef DISPLAY_CLASS
   if ((int32_t)(now - next_display_at) >= 0) {

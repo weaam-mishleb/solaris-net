@@ -12,6 +12,7 @@
 
 #include <functional>
 
+#include "solaris/channel_text.h"
 #include "solaris/mesh_comm.h"
 #include "solaris/neighbor_table.h"
 
@@ -22,6 +23,17 @@ struct RelayStats {
   uint32_t forwarded_flood;    // flood packets sent on, with our hash added to the path
   uint32_t forwarded_direct;   // direct-routed packets where we were the next hop
   uint32_t dropped_hop_limit;  // flood packets that already had max_hops relays in their path
+};
+
+// A MeshCore advert we heard (SCRUM-81): a device's public key, signed. Its first
+// byte is the hash that device leaves in the path of every flood it forwards.
+struct AdvertInfo {
+  uint8_t pub_key[PUB_KEY_SIZE];
+  uint32_t timestamp;  // sender's clock
+  uint8_t type;        // ADV_TYPE_*: 1 chat (a phone), 2 repeater, 3 room, 4 sensor
+  char name[MAX_ADVERT_DATA_SIZE];
+  bool has_location;
+  double lat, lon;
 };
 
 class MeshCoreComm : public mesh::Mesh, public MeshCommBase {
@@ -41,6 +53,17 @@ class MeshCoreComm : public mesh::Mesh, public MeshCommBase {
   const RelayStats& relayStats() const { return relay_stats_; }
   // Called after each packet we forward, with our hash already in its path.
   void onForward(std::function<void(const mesh::Packet& pkt, bool flood)> handler) { forward_handler_ = handler; }
+
+  // ---- text and adverts (SCRUM-81) ----
+  // Plain MeshCore channel text on the Solaris channel, from us or any MeshCore app.
+  void onChannelText(std::function<void(const ChannelText&, const RxInfo&)> handler) { text_handler_ = handler; }
+  // Sends "<sender>: <text>" to the channel by flood. False if the pool is empty or
+  // the sender is empty.
+  bool sendChannelText(const char* sender, const char* text);
+  // Every valid advert we hear (relays, sensors, phones).
+  void onAdvert(std::function<void(const AdvertInfo&, const RxInfo&)> handler) { advert_handler_ = handler; }
+  // Announces self_id by flood: type ADV_TYPE_*, name up to 31 characters.
+  bool sendAdvert(uint8_t type, const char* name);
 
   // Devices heard directly and the link to the Gateway (NETWORK_STATUS).
   const NeighborTable& neighbors() const { return neighbors_; }
@@ -67,6 +90,8 @@ class MeshCoreComm : public mesh::Mesh, public MeshCommBase {
   int searchChannelsByHash(const uint8_t* hash, mesh::GroupChannel channels[], int max_matches) override;
   void onGroupDataRecv(mesh::Packet* packet, uint8_t type, const mesh::GroupChannel& channel, uint8_t* data,
                        size_t len) override;
+  void onAdvertRecv(mesh::Packet* packet, const mesh::Identity& id, uint32_t timestamp, const uint8_t* app_data,
+                    size_t app_data_len) override;
 
  private:
   mesh::Radio& radio_;
@@ -76,6 +101,10 @@ class MeshCoreComm : public mesh::Mesh, public MeshCommBase {
   RelayStats relay_stats_;
   std::function<void(const mesh::Packet&, bool)> forward_handler_;
   NeighborTable neighbors_;
+  std::function<void(const ChannelText&, const RxInfo&)> text_handler_;
+  std::function<void(const AdvertInfo&, const RxInfo&)> advert_handler_;
+
+  RxInfo rxInfoFor(const mesh::Packet* packet);
 };
 
 }  // namespace solaris

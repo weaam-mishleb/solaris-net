@@ -8,12 +8,19 @@
 //                               which is the radio half of a PC-side gateway.
 // Neither is the real Edge or Gateway firmware; those are Oshri's and Yair's.
 //
-// Serial commands (115200): id, status, send, time <unix seconds>, noise [seconds] [dark]
+// Serial commands (115200): id, status, send, time <unix seconds>, noise [seconds] [dark],
+// say <text>, advert (node)
+//
+// Text and paths (SCRUM-81): every "rx" line carries the frame's path (the relays'
+// hashes). MeshCore channel texts on the Solaris channel, from a board ("say") or a
+// phone with the MeshCore app, print as "text" lines; adverts as "advert" lines. A
+// node announces itself with an advert at boot and every SOLARIS_ADVERT_INTERVAL_S.
 #include <Arduino.h>
 #include <Mesh.h>
 #include <Preferences.h>
 #include <Utils.h>
 #include <esp_system.h>
+#include <helpers/AdvertDataHelpers.h>
 #include <helpers/ArduinoHelpers.h>
 #include <helpers/SimpleMeshTables.h>
 #include <helpers/StaticPoolPacketManager.h>
@@ -67,7 +74,7 @@ static bool poll_heard = false;        // node: what the screen shows
 static PollResponse last_poll;
 static uint32_t last_poll_sent = 0;    // sink: last poll_id sent
 static uint32_t polls_sent = 0;
-static char line[96];
+static char line[200];  // "say " + up to 160 bytes of text
 static size_t line_len = 0;
 
 // ---- noise floor (SCRUM-71) ---------------------------------------------------
@@ -84,6 +91,16 @@ static uint32_t noise_busy = 0;  // samples skipped: a packet was on the air or 
 static bool noise_active = false, noise_dark = false;
 static uint32_t noise_seconds = 0, noise_step_ms = 10, noise_next_at = 0, noise_until = 0;
 static void startNoise(uint32_t seconds, bool dark);
+
+// ---- text and adverts (SCRUM-81) ------------------------------------------------
+static const uint32_t kTextShowMs = 15000;  // how long the screen shows a new text
+static ChannelText last_text;
+static uint32_t last_text_at = 0;
+static bool text_heard = false;
+static uint32_t next_advert_at = 0;
+static char path_json[3 + RxPath::kMaxBytes * 5];
+static char text_json[6 * ChannelText::kMaxText + 3];
+static char sender_json[6 * ChannelText::kMaxSender + 3];
 
 static void halt(const char* why) {
   while (true) {
@@ -293,12 +310,80 @@ static void onFrame(const Frame& f, const RxInfo& info) {
     Serial.println("{\"event\":\"rx_error\",\"error\":\"json_overflow\"}");
     return;
   }
-  Serial.printf("{\"event\":\"rx\",\"rssi\":%.1f,\"snr\":%.2f,\"hops\":%u,\"rx_ms\":%lu,\"rx_unix\":%lu,\"frame\":%s}\n",
-                (double)info.rssi_dbm, (double)info.snr_db, (unsigned)info.hops, (unsigned long)info.rx_millis,
-                (unsigned long)info.rx_unix, json);
+  if (pathToJson(info.path, path_json, sizeof(path_json)) < 0) strcpy(path_json, "[]");
+  Serial.printf(
+      "{\"event\":\"rx\",\"rssi\":%.1f,\"snr\":%.2f,\"hops\":%u,\"path\":%s,\"rx_ms\":%lu,\"rx_unix\":%lu,"
+      "\"frame\":%s}\n",
+      (double)info.rssi_dbm, (double)info.snr_db, (unsigned)info.hops, path_json, (unsigned long)info.rx_millis,
+      (unsigned long)info.rx_unix, json);
   // Push the whole line out now. The ESP32-S3 USB serial otherwise keeps the last partial
   // 64-byte packet until the next print (tens of seconds later), and the Gateway's reader
   // sees half a line: a TAG_REPORT line was cut this way on the 25.11 bench test.
+  Serial.flush();
+}
+
+// A MeshCore channel text: from another board's "say" or from a phone.
+static void onText(const ChannelText& msg, const RxInfo& info) {
+  last_text = msg;
+  last_text_at = millis();
+  text_heard = true;
+  if (pathToJson(info.path, path_json, sizeof(path_json)) < 0) strcpy(path_json, "[]");
+  if (jsonString(msg.sender, sender_json, sizeof(sender_json)) < 0) strcpy(sender_json, "\"\"");
+  if (jsonString(msg.text, text_json, sizeof(text_json)) < 0) strcpy(text_json, "\"\"");
+  Serial.printf(
+      "{\"event\":\"text\",\"from\":%s,\"text\":%s,\"sent_unix\":%lu,\"rssi\":%.1f,\"snr\":%.2f,\"hops\":%u,"
+      "\"path\":%s,\"rx_ms\":%lu,\"rx_unix\":%lu}\n",
+      sender_json, text_json, (unsigned long)msg.timestamp, (double)info.rssi_dbm, (double)info.snr_db,
+      (unsigned)info.hops, path_json, (unsigned long)info.rx_millis, (unsigned long)info.rx_unix);
+  Serial.flush();
+}
+
+static const char* advertTypeName(uint8_t type) {
+  switch (type) {
+    case ADV_TYPE_CHAT: return "chat";
+    case ADV_TYPE_REPEATER: return "repeater";
+    case ADV_TYPE_ROOM: return "room";
+    case ADV_TYPE_SENSOR: return "sensor";
+    default: return "none";
+  }
+}
+
+// "hash" is what this device leaves in paths (MeshCore's 1-byte default).
+static void onAdvert(const AdvertInfo& a, const RxInfo& info) {
+  char key[2 * PUB_KEY_SIZE + 1];
+  for (int i = 0; i < PUB_KEY_SIZE; i++) snprintf(key + 2 * i, 3, "%02x", a.pub_key[i]);
+  if (pathToJson(info.path, path_json, sizeof(path_json)) < 0) strcpy(path_json, "[]");
+  if (jsonString(a.name, sender_json, sizeof(sender_json)) < 0) strcpy(sender_json, "\"\"");
+  char loc[48] = "";
+  if (a.has_location) snprintf(loc, sizeof(loc), ",\"lat\":%.6f,\"lon\":%.6f", a.lat, a.lon);
+  Serial.printf(
+      "{\"event\":\"advert\",\"hash\":\"%02x\",\"pub_key\":\"%s\",\"type\":\"%s\",\"name\":%s%s,\"sent_unix\":%lu,"
+      "\"rssi\":%.1f,\"snr\":%.2f,\"hops\":%u,\"path\":%s,\"rx_ms\":%lu}\n",
+      a.pub_key[0], key, advertTypeName(a.type), sender_json, loc, (unsigned long)a.timestamp,
+      (double)info.rssi_dbm, (double)info.snr_db, (unsigned)info.hops, path_json, (unsigned long)info.rx_millis);
+  Serial.flush();
+}
+
+// Sink: "HQ". Node: its advert name, so HQ knows the board.
+static void sayText(const char* text) {
+  char sender[kAdvertNameMax + 1];
+  if (kIsSink) strcpy(sender, "HQ");
+  else advertName(comm->deviceId(), node_name, sender);
+  bool ok = text[0] != 0 && comm->sendChannelText(sender, text);
+  if (jsonString(text, text_json, sizeof(text_json)) < 0) strcpy(text_json, "\"\"");
+  if (jsonString(sender, sender_json, sizeof(sender_json)) < 0) strcpy(sender_json, "\"\"");
+  Serial.printf("{\"event\":\"%s\",\"from\":%s,\"text\":%s}\n", ok ? "text_sent" : "text_error", sender_json,
+                text_json);
+  Serial.flush();
+}
+
+static void sendOwnAdvert() {
+  char name[kAdvertNameMax + 1];
+  advertName(comm->deviceId(), node_name, name);
+  bool ok = comm->sendAdvert(ADV_TYPE_SENSOR, name);
+  if (jsonString(name, sender_json, sizeof(sender_json)) < 0) strcpy(sender_json, "\"\"");
+  Serial.printf("{\"event\":\"%s\",\"hash\":\"%02x\",\"name\":%s}\n", ok ? "advert_sent" : "advert_error",
+                comm->self_id.pub_key[0], sender_json);
   Serial.flush();
 }
 
@@ -310,9 +395,9 @@ static void onDelivery(uint32_t device_id, uint16_t msg_id, bool ok) {
 
 static void printId() {
   Serial.printf(
-      "{\"event\":\"boot\",\"device_id\":\"%08lx\",\"role\":\"%s\",\"epoch\":%u,\"fw\":\"%d.%d.%d\","
+      "{\"event\":\"boot\",\"device_id\":\"%08lx\",\"role\":\"%s\",\"path_hash\":\"%02x\",\"epoch\":%u,\"fw\":\"%d.%d.%d\","
       "\"freq_mhz\":%.3f,\"bw_khz\":%.1f,\"sf\":%d,\"cr\":%d,\"tx_dbm\":%d,\"battery_mv\":%u}\n",
-      (unsigned long)comm->deviceId(), kRoleName, (unsigned)comm->epoch(), SOLARIS_FW_MAJOR, SOLARIS_FW_MINOR,
+      (unsigned long)comm->deviceId(), kRoleName, comm->self_id.pub_key[0], (unsigned)comm->epoch(), SOLARIS_FW_MAJOR, SOLARIS_FW_MINOR,
       SOLARIS_FW_PATCH, (double)LORA_FREQ, (double)LORA_BW, LORA_SF, LORA_CR, SOLARIS_TX_POWER_DBM,
       (unsigned)board.getBattMilliVolts());
 }
@@ -352,6 +437,10 @@ static void handleCommand(const char* cmd) {
     while (*args == ' ') args++;
     uint32_t seconds = (*args >= '0' && *args <= '9') ? (uint32_t)strtoul(args, NULL, 10) : 10;
     startNoise(seconds, strstr(args, "dark") != NULL);
+  } else if (strncmp(cmd, "say ", 4) == 0) {
+    sayText(cmd + 4);
+  } else if (strcmp(cmd, "advert") == 0 && !kIsSink) {
+    sendOwnAdvert();
   } else if (strncmp(cmd, "time ", 5) == 0) {
     // Set the clock (e.g. from the PC on the sink); its ACKs then carry gw_time.
     uint32_t t = (uint32_t)strtoul(cmd + 5, NULL, 10);
@@ -360,7 +449,8 @@ static void handleCommand(const char* cmd) {
   } else if (cmd[0] != 0) {
     Serial.println(
         "{\"event\":\"help\",\"commands\":[\"id\",\"status\",\"send\",\"loc\",\"tags [n]\",\"time <unix>\","
-        "\"poll <id> (sink)\",\"delay <ms> (node)\",\"name <text> (node)\",\"noise [s] [dark]\"]}");
+        "\"poll <id> (sink)\",\"delay <ms> (node)\",\"name <text> (node)\",\"noise [s] [dark]\",\"say <text>\","
+        "\"advert (node)\"]}");
   }
 }
 
@@ -411,8 +501,31 @@ static void updatePollDisplay() {
   display.endFrame();
 }
 
+// A new text: who sent it, then the text over the 4 lines below (21 characters each;
+// the OLED font has no Hebrew, so Hebrew texts show as symbols).
+static bool showText() {
+  if (!text_heard || millis() - last_text_at > kTextShowMs) return false;
+  display.startFrame();
+  display.setTextSize(1);
+  char buf[22];
+  snprintf(buf, sizeof(buf), "%s:", last_text.sender[0] ? last_text.sender : "text");
+  displayLine(0, buf);
+  const char* t = last_text.text;
+  for (int row = 1; row <= 4 && *t; row++) {
+    size_t n = strlen(t);
+    if (n > 21) n = 21;
+    memcpy(buf, t, n);
+    buf[n] = 0;
+    displayLine(row, buf);
+    t += n;
+  }
+  display.endFrame();
+  return true;
+}
+
 static void updateDisplay() {
   if (!display_ok) return;
+  if (showText()) return;
   if (SOLARIS_POLL_DEMO && !kIsSink) {
     updatePollDisplay();
     return;
@@ -546,7 +659,8 @@ void setup() {
   MeshConfig cfg;
   cfg.role = kIsSink ? ROLE_GATEWAY : ROLE_NODE;
   comm = new MeshCoreComm(radio_driver, ms_clock, fast_rng, rtc_clock, packet_pool, tables, deriveDeviceId(), cfg);
-  comm->self_id = radio_new_identity();
+  // Kept in flash, so the board's path hash stays the same across reboots.
+  comm->self_id = loadOrCreateIdentity(prefs, radio_new_identity);
   comm->setChannelKey(key);
   comm->setFirmwareVersion(SOLARIS_FW_MAJOR, SOLARIS_FW_MINOR, SOLARIS_FW_PATCH);
   comm->setSequence(nextBootEpoch(prefs), 0);
@@ -554,6 +668,8 @@ void setup() {
   comm->begin();
   comm->onReceive(onFrame);
   comm->onDelivery(onDelivery);
+  comm->onChannelText(onText);
+  comm->onAdvert(onAdvert);
 
   printId();
 
@@ -564,6 +680,7 @@ void setup() {
   next_netstat_at = now + jittered(SOLARIS_NETSTAT_S);
   next_location_at = now + jittered(15);
   next_tags_at = now + jittered(20);
+  if (!kIsSink) next_advert_at = now + 5000 + (uint32_t)random(0, 25001);  // not on top of the first reports
   if (!kIsSink) {
     if (SOLARIS_POLL_DEMO) printPollSettings();
     else sendDeviceStatus();
@@ -577,6 +694,10 @@ void loop() {
   uint32_t now = millis();
   sampleNoise(now);
   if (!kIsSink && poll_due && (int32_t)(now - poll_answer_at) >= 0) sendPollAnswer();
+  if (next_advert_at != 0 && (int32_t)(now - next_advert_at) >= 0) {
+    sendOwnAdvert();
+    next_advert_at = SOLARIS_ADVERT_INTERVAL_S > 0 ? now + jittered(SOLARIS_ADVERT_INTERVAL_S) : 0;
+  }
   if (!kIsSink && !SOLARIS_POLL_DEMO) {
     if ((int32_t)(now - next_heartbeat_at) >= 0) {
       sendHeartbeat();
