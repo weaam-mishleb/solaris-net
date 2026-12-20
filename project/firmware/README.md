@@ -45,7 +45,7 @@ pio device monitor -e edge
 ```
 
 For the field demo, `pio run -e edge_demo -t upload` flashes the same firmware with every on-board
-sensor (altitude, IMU, magnetometer, voltages, temperatures) and a wake-up every 30 s:
+sensor (altitude, IMU, magnetometer, voltages, temperatures) and a wake-up every 120 s (30 s with `edge_demo_sf8`):
 `../edge/docs/field-demo.md`.
 
 Each wake-up is one duty cycle (FR-001): read the battery from the AXP2101, power the BME280 and
@@ -162,7 +162,8 @@ pio device monitor -e mesh_test_sink
 
 What you should see:
 - a `boot` line on each board, with `"freq_mhz":433.875` and an `epoch` that grows by 1 on every reset;
-- on the sink, `rx` lines for `HEARTBEAT` (30 s), `BATTERY_STATUS` (60 s), `NETWORK_STATUS` (5 min);
+- on the sink, `rx` lines for `HEARTBEAT` (90 s), `BATTERY_STATUS` (3 min), `NETWORK_STATUS` (15 min); with the `_sf8`
+  envs 30 s, 60 s and 5 min;
 - on the node, `"event":"delivery",…,"ok":true` for each battery report, which means the ACK came back;
 - the OLED shows tx / ok / fail / rx / missing / duplicates and the last RSSI, SNR and hops.
 
@@ -202,6 +203,64 @@ id                # prints the id and the saved name and delay
 
 Without a name the screen shows the device id. `battery_pct` 255 on the wire means no battery reading.
 
+### Answer timing (SCRUM-72)
+
+- **About 0.8 s in every answer** is not the node's delay: it is the PC writing `poll <id>` to the
+  Gateway board over USB serial, the POLL's ~0.4 s on the air at SF8, and the POLL_RESPONSE's ~0.4 s on the
+  air back. `response_delay_ms` (contract v0.2) includes it.
+- **Answers 1–5 s late at the edge of range (13.12, all with hops 0)** were neither retries (POLL and
+  POLL_RESPONSE ask for no ACK) nor CAD. MeshCore holds each weak *flood* packet before handling it, so
+  that relays with a better link forward first: (10^(0.85 − score) − 1) × its airtime, score 0..1 from the
+  SNR. For a 37-byte packet at SF8 (386 ms on air) that is 0 at SNR 0, ~0.6 s at −5, ~1.5 s at −8 and
+  ~2.3 s at −10 and below. The node held the POLL, then the Gateway board held the answer: 1.3–4.7 s
+  together. Since 17.12 only a relay keeps that hold (`MeshCoreComm::calcRxDelay`); nodes and the Gateway
+  board handle every packet at once.
+- **Why it mattered beyond the timing:** the Gateway held a weak 959 ms SENSOR_DATA for 3.2 s at SNR −5
+  and 5.8 s at −10 before ACKing it, so the ACK went out after the node's 3 s `ack_hold_ms` had ended and
+  collided with the node's next frame. This loss happened only at long range, where SNR is low.
+
+## Range settings (17.12, 20.12)
+
+Default since 20.12: **433.875 MHz, BW 62.5 kHz, SF10, CR 4/6, 22 dBm.**
+
+- **22 dBm** (10 until 17.12, then 20): the SX1262's most. About 100 mA more while transmitting than at
+  10 dBm. On one desk use `-D SOLARIS_TX_POWER_DBM=2` (in `platformio.local.ini`).
+- **SF10, CR 4/6** (SF8, CR 4/5 until 20.12; SCRUM-72): about 5 dB more sensitivity, and a stronger
+  error-correcting code. Every frame is about 4× longer on air:
+
+  | Packet on air | SF8, CR 4/5 | SF10, CR 4/6 |
+  |---|---|---|
+  | 37 B (HEARTBEAT, ACK, POLL) | 386 ms | 1.45 s |
+  | 181 B (a full frame) | 1.12 s | 4.99 s |
+
+  `edge_demo` therefore sends its 20 readings as 2 frames of 10.
+- **Report intervals follow the SF** (`solaris_config.h`, `LORA_SF`): 3× longer at SF10, so a test node uses
+  ~4.6 % of the channel with its ACKs (not ~14 %) and a relay ~1.2 %. `edge_demo` wakes every 120 s
+  (~8.8 %, as 30 s did at SF8; it was ~35 %). An Edge alert waits up to 55 s for its ACK (25 s at SF8).
+- **Home Assistant:** the offline rule is 3 × `solaris_report_interval_s` without a message. With the
+  30 s default that is 90 s, shorter than these intervals: set it to 120 s (6 min) for SF10.
+- **Timing follows the airtime.** The wait for an ACK before a retry is at least 6 × (frame + ACK airtime):
+  22 s for a short frame and 41 s for a full one at SF10 (10 s at SF8, as before). The `ack_hold_ms` after a
+  frame that asks for an ACK is at least the ACK's airtime + 2.5 s (4.3 s at SF10). See
+  `MeshCommBase::ackWaitMs`.
+- **All boards in one network run the same SF and CR.** To compare with the old setting, or for a fast bench
+  test, flash the `_sf8` envs on every board: `mesh_test_sink_sf8`, `mesh_test_node_sf8`,
+  `mesh_poll_node_sf8`, `relay_sf8`, `edge_demo_sf8`.
+- **Noise floor** (SCRUM-71): on the Gateway board or a test/poll node, `noise [seconds] [dark]` (default
+  10 s, at most 60) samples the instantaneous RSSI while nothing is on the air and prints
+  `{"event":"noise","min":…,"p10":…,"median":…,"p90":…,"max":…,"busy":…,"meshcore_floor":…}`. `dark`
+  turns the OLED off and stops its I2C traffic while sampling. Thermal noise at BW 62.5 kHz is about
+  −120 dBm, so a median near −104 dBm (13.12) is interference. Measure each case for 30 s:
+
+  ```text
+  noise 30           # as in the field
+  noise 30 dark      # screen off: does the board's own screen add noise?
+  ```
+
+  Then, with the same board: on a laptop on battery with a long USB cable, and at a quiet place away from
+  houses. A floor that follows the board (USB, screen) is ours; one that follows the place is the
+  environment. `status` now also reports MeshCore's own estimate, `noise_floor` (clamped at −120).
+
 ## 917–920 MHz (desk tests only)
 
 Envs `mesh_test_node_918` and `mesh_test_sink_918` (section `[radio_il918]`): 918.5 MHz, BW 125 kHz, SF8,
@@ -233,18 +292,19 @@ Three-board test (forwarding): node and sink out of each other's range, the rela
   often copies were heard again (`nbr`, `again`), and its link to the Gateway (`gw`).
 - Its `status` command prints all of it as JSON, plus airtime.
 
-10 dBm carries far indoors, so you may need different floors. Never remove an antenna to shorten the range.
+20 dBm carries far indoors, so you may need different floors. Never remove an antenna to shorten the range.
 
 MeshCore's stock repeater (env `T_Beam_S3_Supreme_SX1262_repeater` at commit `75b04ef`, then
-`set radio 433.875,62.5,8,5` and `set tx 10`) also forwards Solaris frames, but reports nothing.
+`set radio 433.875,62.5,8,5` and `set tx 20`) also forwards Solaris frames, but reports nothing.
 
 ## Settings
 
 `lib/solaris_meshcore/include/solaris/solaris_config.h`. Each value can be overridden in a git-ignored
 `platformio.local.ini`.
-- Radio: 433.875 MHz, BW 62.5 kHz, SF8, CR 4/5, **10 dBm** until the legal limit is confirmed (OQ-9).
+- Radio: 433.875 MHz, BW 62.5 kHz, **SF10, CR 4/6, 22 dBm** (20.12; SF8, CR 4/5 and 10 → 20 dBm before; see Range settings).
 - Channel key: the default is a public bench key. Phase B only, research R4 replaces it.
-- Report intervals: test node heartbeat 30 s, battery 60 s, network status 300 s. Relay: 60 s, 300 s,
-  300 s. Each gets +0–10 % random.
+- Report intervals at SF10 (20.12): test node heartbeat 90 s, battery 180 s, network status 900 s, location
+  360 s, tags 540 s. Relay: 180 s, 900 s, 900 s. At SF8 (`_sf8` envs) a third of that: 30, 60, 300, 120,
+  180; relay 60, 300, 300. Each gets +0–10 % random.
 - Relay: `SOLARIS_RELAY_MAX_HOPS` 6, `SOLARIS_RELAY_LOG_FORWARDS` 1 (one serial line per forward).
 - Neighbours: a device counts while heard directly within `SOLARIS_NEIGHBOR_WINDOW_S` (600 s).

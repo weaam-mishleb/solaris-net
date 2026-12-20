@@ -64,10 +64,34 @@ size_t MeshCommBase::pendingCount() const {
   return n;
 }
 
-uint32_t MeshCommBase::retryDelay(uint8_t attempt) {
+// The longest ACK on the wire: header, acked_msg_id, result, gw_time and the auth tag.
+static const size_t kAckWireLen = kHeaderSize + 2 + 1 + 4 + kAuthTagSize;
+// Frame + ACK airtimes one ACK wait covers. A flood relay waits up to ~2.6x a packet's
+// airtime before forwarding it (MeshCore getRetransmitDelay), so one relay costs up to
+// ~4.6x (frame + ACK) and two relays ~4.6x typically: 6x covers both.
+static const uint32_t kAckRoundTrips = 6;
+// After a frame that asked for an ACK: the Gateway's turnaround, before the ACK's airtime.
+static const uint32_t kAckTurnaroundMs = 2500;
+
+// At SF8 / CR 4/5 this is ack_timeout_ms (10 s) for every frame size; at SF10 / CR 4/6
+// it is 22 s for a short frame and 41 s for a full one.
+uint32_t MeshCommBase::ackWaitMs(size_t len) {
+  uint32_t by_air = kAckRoundTrips * (airtimeMs(len) + airtimeMs(kAckWireLen));
+  return by_air > cfg_.ack_timeout_ms ? by_air : cfg_.ack_timeout_ms;
+}
+
+// ack_hold_ms (3 s) is set for SF8, where an ACK is ~0.5 s on air. At SF10 / CR 4/6 it
+// is ~1.8 s, so the hold grows with it. 0 stays off.
+uint32_t MeshCommBase::ackHoldMs() {
+  if (cfg_.ack_hold_ms == 0) return 0;
+  uint32_t by_air = airtimeMs(kAckWireLen) + kAckTurnaroundMs;
+  return by_air > cfg_.ack_hold_ms ? by_air : cfg_.ack_hold_ms;
+}
+
+uint32_t MeshCommBase::retryDelay(uint8_t attempt, size_t len) {
   uint8_t shift = attempt > 0 ? (uint8_t)(attempt - 1) : 0;
   if (shift > 2) shift = 2;
-  return (cfg_.ack_timeout_ms << shift) + randomUpTo(cfg_.max_jitter_ms);
+  return (ackWaitMs(len) << shift) + randomUpTo(cfg_.max_jitter_ms);
 }
 
 // Every transmission, first or retry, gets its own seq and timestamp; the
@@ -132,7 +156,7 @@ int32_t MeshCommBase::send(Frame& frame, const SendOptions& opts) {
     slot->used = true;
     slot->attempt = 0;
     slot->frame = frame;
-    slot->next_at = millisNow() + delay + retryDelay(1);
+    slot->next_at = millisNow() + delay + retryDelay(1, (size_t)len);
   }
   return h.msg_id;
 }
@@ -158,7 +182,7 @@ void MeshCommBase::loop() {
     } else {
       stats_.tx_errors++;
     }
-    p.next_at = now + retryDelay((uint8_t)(p.attempt + 1));
+    p.next_at = now + retryDelay((uint8_t)(p.attempt + 1), len > 0 ? (size_t)len : kMaxFrameSize);
   }
 }
 
@@ -178,12 +202,13 @@ void MeshCommBase::loop() {
 uint32_t MeshCommBase::scheduleDelay(uint32_t delay, bool asks_ack, size_t len) {
   uint32_t now = millisNow();
   if (sched_set_ && !reached(now + delay, busy_until_ms_)) delay = busy_until_ms_ - now;
-  if (cfg_.ack_hold_ms > 0 && hold_set_ && !reached(now + delay, hold_until_ms_)) delay = hold_until_ms_ - now;
+  uint32_t hold = ackHoldMs();
+  if (hold > 0 && hold_set_ && !reached(now + delay, hold_until_ms_)) delay = hold_until_ms_ - now;
   uint32_t end = now + delay + airtimeMs(len);
   busy_until_ms_ = end;
   sched_set_ = true;
-  if (asks_ack && cfg_.ack_hold_ms > 0) {
-    hold_until_ms_ = end + cfg_.ack_hold_ms;
+  if (asks_ack && hold > 0) {
+    hold_until_ms_ = end + hold;
     hold_set_ = true;
   }
   return delay;

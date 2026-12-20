@@ -8,7 +8,7 @@
 //                               which is the radio half of a PC-side gateway.
 // Neither is the real Edge or Gateway firmware; those are Oshri's and Yair's.
 //
-// Serial commands (115200): id, status, send, time <unix seconds>
+// Serial commands (115200): id, status, send, time <unix seconds>, noise [seconds] [dark]
 #include <Arduino.h>
 #include <Mesh.h>
 #include <Preferences.h>
@@ -70,6 +70,21 @@ static uint32_t polls_sent = 0;
 static char line[96];
 static size_t line_len = 0;
 
+// ---- noise floor (SCRUM-71) ---------------------------------------------------
+// "noise [seconds] [dark]": samples the radio's instantaneous RSSI while it listens and
+// nothing is being received, then prints one "noise" line (min, p10, median, p90, max).
+// Thermal noise at BW 62.5 kHz with the SX1262's ~6 dB noise figure is about -120 dBm;
+// a floor near -104 (13.12) means interference, from around us or from the board.
+// "dark" turns the screen off while sampling, to see if the board itself is the source.
+static const size_t kNoiseMaxSamples = 1000;
+static const uint32_t kNoiseMaxSeconds = 60;
+static int8_t noise_samples[kNoiseMaxSamples];
+static size_t noise_count = 0;
+static uint32_t noise_busy = 0;  // samples skipped: a packet was on the air or we sent
+static bool noise_active = false, noise_dark = false;
+static uint32_t noise_seconds = 0, noise_step_ms = 10, noise_next_at = 0, noise_until = 0;
+static void startNoise(uint32_t seconds, bool dark);
+
 static void halt(const char* why) {
   while (true) {
     Serial.printf("{\"event\":\"fatal\",\"reason\":\"%s\"}\n", why);
@@ -106,14 +121,15 @@ static void printStats() {
       "{\"event\":\"stats\",\"device_id\":\"%08lx\",\"role\":\"%s\",\"epoch\":%u,\"uptime_s\":%lu,\"tx\":%lu,"
       "\"retries\":%lu,\"tx_errors\":%lu,\"rx\":%lu,\"duplicates\":%lu,\"missing\":%lu,\"late\":%lu,"
       "\"malformed\":%lu,\"auth_fail\":%lu,\"not_for_me\":%lu,\"acks_sent\":%lu,\"acks_rx\":%lu,"
-      "\"delivered\":%lu,\"failed\":%lu,\"pending\":%u,\"last_rssi\":%.1f,\"last_snr\":%.2f,\"last_hops\":%u}\n",
+      "\"delivered\":%lu,\"failed\":%lu,\"pending\":%u,\"last_rssi\":%.1f,\"last_snr\":%.2f,\"last_hops\":%u,"
+      "\"noise_floor\":%d}\n",
       (unsigned long)comm->deviceId(), kRoleName, (unsigned)comm->epoch(), (unsigned long)(millis() / 1000),
       (unsigned long)s.tx_frames, (unsigned long)s.tx_retries, (unsigned long)s.tx_errors,
       (unsigned long)s.rx_frames, (unsigned long)s.rx_duplicates, (unsigned long)s.rx_missing,
       (unsigned long)s.rx_late, (unsigned long)s.rx_malformed, (unsigned long)s.rx_auth_fail,
       (unsigned long)s.rx_not_for_me, (unsigned long)s.acks_sent, (unsigned long)s.acks_received,
       (unsigned long)s.delivered, (unsigned long)s.delivery_failures, (unsigned)comm->pendingCount(),
-      (double)s.last_rssi_dbm, (double)s.last_snr_db, (unsigned)s.last_hops);
+      (double)s.last_rssi_dbm, (double)s.last_snr_db, (unsigned)s.last_hops, radio_driver.getNoiseFloor());
 }
 
 static void reportSend(Frame& f, int32_t result) {
@@ -330,6 +346,12 @@ static void handleCommand(const char* cmd) {
     node_name[kNameMax] = 0;
     prefs.putString("name", node_name);
     printPollSettings();
+  } else if (strncmp(cmd, "noise", 5) == 0 && (cmd[5] == 0 || cmd[5] == ' ')) {
+    // "noise", "noise 30", "noise 30 dark", "noise dark"
+    const char* args = cmd + 5;
+    while (*args == ' ') args++;
+    uint32_t seconds = (*args >= '0' && *args <= '9') ? (uint32_t)strtoul(args, NULL, 10) : 10;
+    startNoise(seconds, strstr(args, "dark") != NULL);
   } else if (strncmp(cmd, "time ", 5) == 0) {
     // Set the clock (e.g. from the PC on the sink); its ACKs then carry gw_time.
     uint32_t t = (uint32_t)strtoul(cmd + 5, NULL, 10);
@@ -338,7 +360,7 @@ static void handleCommand(const char* cmd) {
   } else if (cmd[0] != 0) {
     Serial.println(
         "{\"event\":\"help\",\"commands\":[\"id\",\"status\",\"send\",\"loc\",\"tags [n]\",\"time <unix>\","
-        "\"poll <id> (sink)\",\"delay <ms> (node)\",\"name <text> (node)\"]}");
+        "\"poll <id> (sink)\",\"delay <ms> (node)\",\"name <text> (node)\",\"noise [s] [dark]\"]}");
   }
 }
 
@@ -423,6 +445,84 @@ static void updateDisplay() {
 }
 #endif
 
+static void startNoise(uint32_t seconds, bool dark) {
+  if (seconds < 1) seconds = 1;
+  if (seconds > kNoiseMaxSeconds) seconds = kNoiseMaxSeconds;
+  noise_seconds = seconds;
+  noise_step_ms = seconds * 1000 / kNoiseMaxSamples;
+  if (noise_step_ms < 10) noise_step_ms = 10;
+  noise_count = 0;
+  noise_busy = 0;
+  noise_dark = dark;
+  noise_active = true;
+  noise_next_at = millis();
+  noise_until = noise_next_at + seconds * 1000;
+#ifdef DISPLAY_CLASS
+  if (dark && display_ok) display.turnOff();
+#endif
+  Serial.printf("{\"event\":\"noise_start\",\"seconds\":%lu,\"dark\":%s}\n", (unsigned long)seconds,
+                dark ? "true" : "false");
+}
+
+// Percentile from a histogram of whole dBm, index 0 = -128 dBm.
+static int noisePercentile(const uint16_t* hist, size_t total, uint8_t pct) {
+  size_t rank = (total * pct + 99) / 100, seen = 0;
+  if (rank < 1) rank = 1;
+  for (int i = 0; i <= 128; i++) {
+    seen += hist[i];
+    if (seen >= rank) return i - 128;
+  }
+  return 0;
+}
+
+static void finishNoise() {
+  noise_active = false;
+#ifdef DISPLAY_CLASS
+  if (noise_dark && display_ok) display.turnOn();
+#endif
+  uint16_t hist[129];
+  memset(hist, 0, sizeof(hist));
+  long sum = 0;
+  for (size_t i = 0; i < noise_count; i++) {
+    hist[noise_samples[i] + 128]++;
+    sum += noise_samples[i];
+  }
+  if (noise_count == 0) {
+    Serial.printf("{\"event\":\"noise\",\"seconds\":%lu,\"samples\":0,\"busy\":%lu}\n",
+                  (unsigned long)noise_seconds, (unsigned long)noise_busy);
+    return;
+  }
+  Serial.printf(
+      "{\"event\":\"noise\",\"seconds\":%lu,\"samples\":%u,\"busy\":%lu,\"dark\":%s,\"min\":%d,\"p10\":%d,"
+      "\"median\":%d,\"p90\":%d,\"max\":%d,\"mean\":%.1f,\"meshcore_floor\":%d,\"freq_mhz\":%.3f,\"bw_khz\":%.1f,"
+      "\"sf\":%d}\n",
+      (unsigned long)noise_seconds, (unsigned)noise_count, (unsigned long)noise_busy, noise_dark ? "true" : "false",
+      noisePercentile(hist, noise_count, 0), noisePercentile(hist, noise_count, 10),
+      noisePercentile(hist, noise_count, 50), noisePercentile(hist, noise_count, 90),
+      noisePercentile(hist, noise_count, 100), (double)sum / (double)noise_count, radio_driver.getNoiseFloor(),
+      (double)LORA_FREQ, (double)LORA_BW, LORA_SF);
+}
+
+// One sample per step while listening. A packet being received (or our own transmit)
+// would read as noise, so those moments are skipped and counted as "busy".
+static void sampleNoise(uint32_t now) {
+  if (!noise_active || (int32_t)(now - noise_next_at) < 0) return;
+  noise_next_at = now + noise_step_ms;
+  if ((int32_t)(now - noise_until) >= 0 || noise_count >= kNoiseMaxSamples) {
+    finishNoise();
+    return;
+  }
+  if (!radio_driver.isInRecvMode() || radio_driver.isReceiving()) {
+    noise_busy++;
+    return;
+  }
+  float rssi = radio_driver.getCurrentRSSI();
+  int v = (int)(rssi < 0 ? rssi - 0.5f : rssi + 0.5f);
+  if (v < -128) v = -128;
+  if (v > 0) v = 0;
+  noise_samples[noise_count++] = (int8_t)v;
+}
+
 void setup() {
   Serial.begin(115200);
   delay(1500);  // let USB CDC enumerate so the boot line is not lost
@@ -475,6 +575,7 @@ void loop() {
   readSerial();
 
   uint32_t now = millis();
+  sampleNoise(now);
   if (!kIsSink && poll_due && (int32_t)(now - poll_answer_at) >= 0) sendPollAnswer();
   if (!kIsSink && !SOLARIS_POLL_DEMO) {
     if ((int32_t)(now - next_heartbeat_at) >= 0) {
@@ -500,7 +601,7 @@ void loop() {
   }
 #ifdef DISPLAY_CLASS
   if ((int32_t)(now - next_display_at) >= 0) {
-    updateDisplay();
+    if (!(noise_active && noise_dark)) updateDisplay();  // no I2C traffic while measuring dark
     next_display_at = now + 1000;
   }
 #endif

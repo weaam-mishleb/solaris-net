@@ -193,6 +193,26 @@ static void test_lost_ack_retry_is_delivered_once_and_acked_again() {
   TEST_ASSERT_EQUAL_INT(1, r.delivered);
 }
 
+// SF10 / CR 4/6 (20.12): every frame is ~4x longer on air, so the 10 s ACK wait tuned at
+// SF8 would retry frames whose ACK is still on its way through a relay. With a transport
+// that reports its airtime the wait is at least 6 x (frame + ACK airtime).
+static void test_ack_wait_grows_with_airtime() {
+  for (int reports = 0; reports <= 1; reports++) {
+    MockMeshBus bus;
+    bus.setAirtime(1500, 20000);  // ~SF10 / BW 62.5: a 37-byte ACK ~2.2 s on air
+    MockMeshComm node(bus, kNodeId), gw(bus, kGatewayId, gatewayConfig());
+    node.reports_airtime = reports == 1;
+    bus.setDropFilter([](uint32_t from, uint32_t, const uint8_t*, size_t) { return from == kGatewayId; });
+    Frame f = battery(70);
+    node.send(f, SendOptions::reliable());
+    bus.advance(20000);
+    // Without airtime: the 10 s floor (+ up to 2 s jitter), as before. With it: still waiting.
+    TEST_ASSERT_EQUAL_UINT32(reports ? 1 : 2, node.sent.size());
+    bus.advance(30000);
+    TEST_ASSERT_TRUE(node.sent.size() >= 2);
+  }
+}
+
 static void test_gives_up_after_retry_limit() {
   MockMeshBus bus;
   MockMeshComm node(bus, kNodeId), gw(bus, kGatewayId, gatewayConfig());
@@ -634,6 +654,7 @@ int main(int, char**) {
   RUN_TEST(test_retry_keeps_msg_id_but_uses_a_new_seq);
   RUN_TEST(test_lost_ack_retry_is_delivered_once_and_acked_again);
   RUN_TEST(test_gives_up_after_retry_limit);
+  RUN_TEST(test_ack_wait_grows_with_airtime);
   RUN_TEST(test_replayed_and_repeated_frames_are_rejected_and_counted);
   RUN_TEST(test_gateway_counts_missing_frames);
   RUN_TEST(test_nodes_ignore_each_other_and_gateway_ignores_downlinks);

@@ -98,6 +98,18 @@ bool MeshCoreComm::allowPacketForward(const mesh::Packet* packet) {
   return true;
 }
 
+// The hold only orders forwarding between relays. On a Node or the Gateway board it
+// cost the most exactly where the link is weakest (13.12: answers 1-5 s late, all
+// at the edge of range, hops 0):
+//  - the Gateway ACKed a weak uplink seconds late, after the Node's ack_hold_ms
+//    (3 s from the end of the frame) had run out, so the late ACK and the Node's
+//    next frame were on the air together and one of them was lost;
+//  - onGroupDataRecv() reads the radio's *last* RSSI, which after a hold may belong
+//    to a later packet.
+int MeshCoreComm::calcRxDelay(float score, uint32_t air_time) const {
+  return forwarding_ ? mesh::Mesh::calcRxDelay(score, air_time) : 0;
+}
+
 // Every retransmit action MeshCore returns is a forward: our own packets go
 // out through sendFlood() and never come back here (they are marked as seen).
 mesh::DispatcherAction MeshCoreComm::onRecvPacket(mesh::Packet* pkt) {
