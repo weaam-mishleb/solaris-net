@@ -118,11 +118,16 @@ void test_path_json() {
 }
 
 void test_path_longer_than_kept_is_cut_to_whole_hashes() {
-  uint8_t hashes[40];
-  for (int i = 0; i < 40; i++) hashes[i] = (uint8_t)i;
+  uint8_t hashes[96];
+  for (int i = 0; i < 96; i++) hashes[i] = (uint8_t)i;
   RxPath p;
-  p.set(hashes, 3, 10);  // 30 bytes, 5 hashes of 3 fit in 16
-  TEST_ASSERT_EQUAL_UINT8(5, p.count);
+  p.set(hashes, 1, 64);  // MeshCore's longest path: all of it is kept
+  TEST_ASSERT_EQUAL_UINT8(64, p.count);
+  TEST_ASSERT_EQUAL_UINT8(63, p.bytes[63]);
+  char out[3 + RxPath::kMaxBytes * 5];  // the size mesh_test uses
+  TEST_ASSERT_EQUAL_INT(3 + 64 * 5 - 1 - 1, pathToJson(p, out, sizeof(out)));
+  p.set(hashes, 3, 30);  // 90 bytes: more than a packet can carry, 21 hashes of 3 fit in 64
+  TEST_ASSERT_EQUAL_UINT8(21, p.count);
   TEST_ASSERT_EQUAL_UINT8(3, p.hash_size);
   p.set(hashes, 9, 2);  // invalid size: taken as 1
   TEST_ASSERT_EQUAL_UINT8(1, p.hash_size);
