@@ -4,10 +4,12 @@
 #include <Utils.h>
 #include <string.h>
 
+#include "solaris/frame.h"
+
 namespace solaris {
 
-// RTC values before this mean "clock never set" (the PCF8563 boots at 2000-01-01).
-static const uint32_t kMinValidUnixTime = 1700000000;
+// RTC values below kMinSyncedUnixTime (frame.h) mean "clock never set": the PCF8563
+// boots at 2000-01-01, MeshCore's fallback clock at 15.05.2024.
 
 MeshCoreComm::MeshCoreComm(mesh::Radio& radio, mesh::MillisecondClock& ms, mesh::RNG& rng, mesh::RTCClock& rtc,
                            mesh::PacketManager& mgr, mesh::MeshTables& tables, uint32_t device_id,
@@ -75,7 +77,7 @@ uint32_t MeshCoreComm::randomUpTo(uint32_t max_inclusive) {
 
 uint32_t MeshCoreComm::unixTimeNow() {
   uint32_t t = getRTCClock()->getCurrentTime();
-  return t >= kMinValidUnixTime ? t : 0;
+  return t >= proto::kMinSyncedUnixTime ? t : 0;
 }
 
 void MeshCoreComm::onEpochAdvanced(uint16_t new_epoch) {
@@ -83,7 +85,7 @@ void MeshCoreComm::onEpochAdvanced(uint16_t new_epoch) {
 }
 
 void MeshCoreComm::onGatewayTime(uint32_t unix_time) {
-  if (unix_time >= kMinValidUnixTime) getRTCClock()->setCurrentTime(unix_time);
+  if (unix_time >= proto::kMinSyncedUnixTime) getRTCClock()->setCurrentTime(unix_time);
 }
 
 // MeshCore asks this before it forwards a packet: flood packets in

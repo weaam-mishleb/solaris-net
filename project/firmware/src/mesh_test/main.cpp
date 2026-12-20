@@ -96,7 +96,7 @@ static void refreshNodeState() {
   uint16_t mv = board.getBattMilliVolts();
   uint8_t status = 0;
   if (mv != 0 && mv < SOLARIS_LOW_BATT_MV) status |= kStatusLowBattery;
-  if (rtc_clock.getCurrentTime() < 1700000000) status |= kStatusClockUnsynced;
+  if (rtc_clock.getCurrentTime() < kMinSyncedUnixTime) status |= kStatusClockUnsynced;
   comm->setNodeState(status, mv);
 }
 

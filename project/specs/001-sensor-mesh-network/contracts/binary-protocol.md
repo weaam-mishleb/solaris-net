@@ -15,7 +15,7 @@ All multi-byte integers **little-endian**. Single source of truth:
 | 6 | 2 | `msg_id` | per-sender rolling id; echoed in ACK/ERROR |
 | 8 | 2 | `epoch` | boot counter (replay window) |
 | 10 | 2 | `seq` | per-epoch counter (replay window) |
-| 12 | 4 | `timestamp` | Unix seconds (node clock, synced from Gateway); 0 = unknown |
+| 12 | 4 | `timestamp` | Unix seconds (node clock, synced from Gateway); 0 = unknown. A node clock before 2025-01-01 (`1735689600`) counts as never set and is sent as 0 with `clock_unsynced`; the Gateway also takes such a value as unknown |
 | 16 | 1 | `status` | status bitfield, see below |
 | 17 | 2 | `battery_mv` | 0 = not measured |
 | 19 | 3 | `fw_ver` | major, minor, patch |

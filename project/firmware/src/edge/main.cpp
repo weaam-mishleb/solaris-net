@@ -352,7 +352,7 @@ static void setGps(bool on) {
 static void takeGpsTime(uint32_t unix_time) {
   if (unix_time == 0) return;
   uint32_t now = rtc_clock.getCurrentTime();
-  if (now < 1700000000UL || (now > unix_time ? now - unix_time : unix_time - now) > 2) {
+  if (now < proto::kMinSyncedUnixTime || (now > unix_time ? now - unix_time : unix_time - now) > 2) {
     rtc_clock.setCurrentTime(unix_time);
   }
 }
