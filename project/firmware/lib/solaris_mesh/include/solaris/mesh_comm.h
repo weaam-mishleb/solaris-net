@@ -26,9 +26,11 @@ enum Role {
 // (the first hash_size bytes of its public key; MeshCore's default is 1). Relays
 // announce their hash in a MeshCore advert (SCRUM-81), so HQ can name them.
 struct RxPath {
-  static const uint8_t kMaxBytes = 16;
+  // MeshCore's MAX_PATH_SIZE: a packet never carries a longer path, so the whole
+  // path is always kept (MQTT v0.3 W7: never a cut path).
+  static const uint8_t kMaxBytes = 64;
   uint8_t hash_size;  // bytes per hash, 1..4
-  uint8_t count;      // hashes kept; fewer than hops only if they did not fit
+  uint8_t count;      // hashes kept; fewer than hops only for a path over 64 bytes
   uint8_t bytes[kMaxBytes];
   RxPath() : hash_size(1), count(0) {}
   // From MeshCore's packet fields. Keeps as many whole hashes as fit.
