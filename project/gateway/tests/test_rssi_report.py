@@ -54,16 +54,16 @@ def fake_run(seed=4):
     return lines, "\n".join(points) + "\n"
 
 
-def report(lines, points_text):
+def report(lines, points_text, day=(2026, 12, 10)):
     polls, answers = rssi_report.read_messages(lines)
     stops = rssi_report.read_points(csv.DictReader(io.StringIO(points_text)),
-                                    datetime(2026, 12, 10).date(), IL)
+                                    datetime(*day).date(), IL)
     return polls, answers, rssi_report.build(polls, answers, stops)
 
 
 def test_every_answer_lands_at_its_stop_and_rssi_falls_with_distance():
     lines, points = fake_run()
-    polls, answers, (nodes, table, outside) = report(lines, points)
+    polls, answers, (nodes, table, outside, _by_rx) = report(lines, points)
     assert len(polls) == 24 and nodes == ["f0000001", "f0000002", "f0000003"]
     assert outside == 0
     by_distance = {stop.distance_m: (sent, cells) for stop, sent, cells in table}
@@ -81,7 +81,7 @@ def test_every_answer_lands_at_its_stop_and_rssi_falls_with_distance():
 
 def test_the_tables_name_the_nodes_and_count_answered_polls():
     lines, points = fake_run()
-    _polls, answers, (nodes, table, _outside) = report(lines, points)
+    _polls, answers, (nodes, table, _outside, _by_rx) = report(lines, points)
     names = {a["device_id"]: a["name"] for a in answers}
     text = rssi_report.markdown(nodes, table, names)
     assert "| Distance (m) | Node 1 | Node 2 | Node 3 |" in text
@@ -141,12 +141,63 @@ def test_the_usb_log_alone_is_enough():
                     "frame": {"type": "LOCATION", "device_id": "631fb25d", "body": {}}}),
     ]
     points = "distance_m,start,end\n5,09:59:50,10:01:00\n"
-    polls, answers, (nodes, table, outside) = report(lines, points)
+    polls, answers, (nodes, table, outside, _by_rx) = report(lines, points)
     assert len(polls) == 1 and len(answers) == 1 and outside == 0
     a = answers[0]
     assert (a["rssi"], a["node_rssi"], a["node_snr"], a["percentage"]) == (-98.0, -96, 5.5, None)
     stop, sent_count, cells = table[0]
     assert sent_count == 1 and cells["631fb25d"].answers == 1
+
+
+def test_an_answer_that_arrives_after_the_move_counts_where_it_was_measured():
+    """SCRUM-74, as on 13.12: a poll at the end of a stop, its 15 s answer after the stop ends."""
+    sent = "2026-12-13T16:01:50.000Z"           # 18:01:50 in Israel: 10 s before the stop ends
+    lines = [
+        json.dumps({"event": "poll_issued", "poll_id": 3, "sent_ts": sent, "interval_s": 20}),
+        json.dumps({"event": "rx", "rssi": -90.0, "snr": 5.0, "rx_unix": 1797177725,   # +15 s
+                    "frame": {"type": "POLL_RESPONSE", "device_id": "a1be79d8",
+                              "body": {"poll_id": 3, "node_rssi": -92, "node_snr_q4": 20,
+                                       "battery_pct": 80}}}),
+    ]
+    points = "distance_m,start,end\n0,18:00:00,18:02:00\n50,18:02:00,18:05:00\n"
+    _polls, _answers, (_nodes, table, outside, by_rx) = report(lines, points, day=(2026, 12, 13))
+    by_distance = {stop.distance_m: (sent, cells) for stop, sent, cells in table}
+    assert by_distance[0][0] == 1 and by_distance[0][1]["a1be79d8"].answers == 1
+    assert by_distance[50][1] == {} and outside == 0 and by_rx == 0
+
+
+def test_v02_messages_use_response_delay_ms():
+    lines = [json.dumps({"device_id": "a1be79d8", "type": "poll_response", "poll_id": 3,
+                         "gw_received_at": "2026-12-13T16:02:05.000Z", "response_delay_ms": 15000,
+                         "rssi": -90, "snr": 5.0})]
+    points = "distance_m,start,end\n0,18:00:00,18:02:00\n50,18:02:00,18:05:00\n"
+    _polls, _answers, (_nodes, table, _outside, by_rx) = report(lines, points, day=(2026, 12, 13))
+    assert table[0][2]["a1be79d8"].answers == 1 and table[1][2] == {} and by_rx == 0
+
+
+def test_without_its_poll_an_answer_falls_back_to_its_receive_time():
+    lines = [json.dumps({"event": "rx", "rssi": -90.0, "snr": 5.0, "rx_unix": 1797177725,
+                         "frame": {"type": "POLL_RESPONSE", "device_id": "a1be79d8",
+                                   "body": {"poll_id": 3, "node_rssi": -92, "node_snr_q4": 20,
+                                            "battery_pct": 80}}})]
+    points = "distance_m,start,end\n0,18:00:00,18:02:00\n50,18:02:00,18:05:00\n"
+    _polls, _answers, (_nodes, table, _outside, by_rx) = report(lines, points, day=(2026, 12, 13))
+    assert table[1][2]["a1be79d8"].answers == 1 and by_rx == 1
+
+
+def test_plot_without_matplotlib_keeps_the_report():
+    import builtins
+    real_import = builtins.__import__
+
+    def no_matplotlib(name, *a, **kw):
+        if name.startswith("matplotlib"):
+            raise ImportError(name)
+        return real_import(name, *a, **kw)
+    builtins.__import__ = no_matplotlib
+    try:
+        assert rssi_report.plot("x.png", [], [], {}) is False
+    finally:
+        builtins.__import__ = real_import
 
 
 if __name__ == "__main__":
