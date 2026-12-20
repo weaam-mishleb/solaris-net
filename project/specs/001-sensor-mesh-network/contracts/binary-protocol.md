@@ -84,7 +84,7 @@ The readings of SENSOR_DATA in fewer bytes, and readings from several measuremen
 
 Example, the Edge field demo's 20 readings: SENSOR_DATA 143 B (1041 ms at SF8/62.5, 521 ms at
 SF8/125) → one-sample SENSOR_BATCH 99 B (796 ms, **398 ms**: under the 400 ms dwell limit of
-917–920 MHz, SCRUM-37). Two wake-ups in one frame: 151 B, 521 ms per wake-up at SF8/62.5.
+917–920 MHz, SCRUM-37). Two wake-ups in one frame: 151 B, 521 ms per wake-up at SF8/62.5. At the SF10 / CR 4/6 default (20.12) the same frames take 4.59 s → 3.41 s, and two wake-ups 2.3 s per wake-up instead of 4.59 s.
 
 ### Position fields (LOCATION, TAG_REPORT)
 
