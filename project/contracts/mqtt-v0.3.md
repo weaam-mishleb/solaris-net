@@ -1,7 +1,7 @@
 # Solaris Net MQTT Contract v0.3 — DRAFT (text messages and their route)
 
-**Status**: **DRAFT, not agreed.** Needs every reviewer (v0.1 §8). Do not merge before the open
-questions below are answered and the fields updated.
+**Status**: **DRAFT, not approved yet.** Weaam and Yair answered every question on 2026-12-20 and the
+fields below follow the answers. Needs every reviewer's approval (v0.1 §8) before it is merged.
 **Change type**: additive minor version (v0.1 §5.3). **Every v0.1 and v0.2 topic, field and rule
 stays exactly as it is.** v0.3 = v0.2 + the two topics below.
 **Radio side**: PR #66 (Weaam, SCRUM-81): texts, paths and adverts as MeshCore's own packets. This
@@ -13,13 +13,13 @@ Mishleb (Mesh), Oshri Zalman (Edge Node)
 **Examples**: `contracts/examples/v0.3/valid/` and `invalid/`, checked with the schema
 `schemas/mqtt-v0.3.schema.json` by `validate_examples.py` (its own summary line)
 
-## Open questions
+## Questions and answers
 
-Answers change the fields below; each row names the fields it decides.
+All answered in the review of PR #68 (2026-12-20). No question is open.
 
-**For Weaam (firmware).** PR #66 answers W1-W6 of the first draft:
+**Radio (Weaam).** W1-W6 are answered by PR #66 and checked against it:
 
-| # | Question | Answer in PR #66 |
+| # | Question | Answer |
 |---|---|---|
 | W1 | How does a text travel? | MeshCore channel text (`GRP_TXT`) on the Solaris channel, not a Solaris frame: sender's clock, then `"<sender>: <text>"`. There is no message id, so `from` + `sent_unix` + `text` identify a text (§2) |
 | W2 | Path hash size | 1 byte (MeshCore's default). Two of 20 devices then share a hash about half the time, and HQ shows "unknown hop". The contract allows 1-4 bytes, so a later change needs no new version |
@@ -27,23 +27,18 @@ Answers change the fields below; each row names the fields it decides.
 | W4 | How does HQ learn a device's key? | A signed MeshCore **advert** at boot and every 12 h, from relays and test nodes, named `SOL-<device_id> ...`. An Edge sends none: it never forwards, so it is never in a path |
 | W5 | Direct-routed texts | None: every text is a flood to the channel. A text to one device is not supported yet, so there is no recipient field |
 | W6 | Where are texts typed? | A phone with the MeshCore app, or `say` on the serial console. **So a sender may have no `device_id`** |
+| W7 | Can the board's `path` be shorter than `hops`? | No longer: #66 keeps 64 bytes (MeshCore's `MAX_PATH_SIZE`), so `path` always has `hops` entries. "Absent = not known in full" stays as a safe fallback for any other source |
 
-Still open:
+**Gateway (Yair, SCRUM-82):**
 
-| # | Question | Proposal | Fields it decides |
-|---|---|---|---|
-| W7 | `RxPath` keeps 16 bytes: with more hops `path` is shorter than `hops` | The Gateway then sends `hops` without `path` (unknown), never a cut path | `path` |
-
-**For Yair (Gateway: passing the sink's lines to MQTT, SCRUM-48)**
-
-| # | Question | Proposal | Fields it decides |
-|---|---|---|---|
-| Y1 | Publish each `{"event":"text"}` line as `text`, mapped as in §5 | **Yes** | all of §2 |
-| Y2 | Texts are events, not state: a retained text would come back as new after every reconnect | **`retain = false`** for `text` (the only v0.3 exception to "retain = true") | retain |
-| Y3 | Publish each `{"event":"advert"}` line whose name starts with `SOL-<device_id>` as a retained `node_info`. Other adverts (phones) have no `device_id` and are not published | **Yes** | all of §3 |
-| Y4 | Which clock sets `timestamp` of a text? A board that was never synced does not report 0 but a wrong date | The sender's, if `sent_unix` is within 10 minutes of the Gateway's synced clock; otherwise the receive time with `timestamp_source: "gateway"` | `timestamp` |
-| Y5 | Texts typed on the Gateway board itself (`say`, the `text_sent` line) | Not published in v0.3 | - |
-| Y6 | Broker users (§6) | As §6 | ACL |
+| # | Question | Answer |
+|---|---|---|
+| Y1 | Publish each `{"event":"text"}` line as `text`, mapped as in §5? | Yes. A text that is empty or over 160 bytes is counted and not published. A text waits while the Gateway's own clock is not synced (v0.1 §5.5) |
+| Y2 | `retain = false` for `text`? | Yes: a text is an event, and a retained one would come back as new after every reconnect. Consequence for consumers: §1 |
+| Y3 | Publish each `SOL-<device_id>` advert as a retained `node_info`? | Yes, only for names that start with `SOL-` and 8 lowercase hex digits. Other adverts (phones) are not published. A changed key: §3 |
+| Y4 | Which clock sets a text's `timestamp`? | The sender's, only if `sent_unix` is within 10 minutes of the Gateway's synced clock; otherwise the receive time with `timestamp_source: "gateway"`. `sent_unix` is always published as heard |
+| Y5 | Texts typed on the Gateway board itself (`say`: the `text_sent` and `text_error` lines)? | Not published in v0.3 |
+| Y6 | Broker users? | As §6 |
 
 ## 1. What v0.3 adds
 
@@ -59,6 +54,13 @@ turn hashes into devices: `node_info`.
 | `text` | `solaris/gateway/<gateway_id>/text` | Gateway | **false** | One message per text the Gateway hears on the mesh. `<gateway_id>` is the **receiving Gateway** (as v0.2 `poll`), not the sender: a phone has no `device_id` |
 | `node_info` | `solaris/nodes/<device_id>/node_info` | Gateway | true | A device's MeshCore public key, from its advert: the latest one per device |
 
+**A text is not kept by the broker.** A consumer that is offline when a text passes never gets it,
+unless it has a persistent session: a fixed client id, `clean_session = false` and a QoS 1
+subscription. The Gateway's outbox covers a broker outage, not a consumer's. So a consumer that
+**stores** texts (the HQ ingestor) MUST read them over a persistent session; the broker then holds
+them up to its queue limit (Mosquitto's default: 1000 messages per client). A live display
+(Home Assistant) need not.
+
 Same rules as v0.1 otherwise: **JSON object, UTF-8, QoS 1**. Every message carries the v0.1
 common fields `device_id`, `type`, `timestamp` (§2). Messages MAY state
 `"contract_version": "0.3"`. Consumers that only know v0.1/v0.2 ignore these topics
@@ -70,10 +72,10 @@ common fields `device_id`, `type`, `timestamp` (§2). Messages MAY state
 |---|---|---|---|
 | `device_id` | string | ✔ | The Gateway that received the text, v0.1 §2 format. Must equal `<gateway_id>` |
 | `type` | string | ✔ | `text`. Must equal the last topic level |
-| `timestamp` | string | ✔ | v0.1 §2: when the text was sent. From the sender's clock, or the receive time with `timestamp_source: "gateway"` (v0.1 §5.5) when that clock is wrong (Y4) |
+| `timestamp` | string | ✔ | v0.1 §2: when the text was sent. From the sender's clock, or the receive time with `timestamp_source: "gateway"` (v0.1 §5.5) when that clock is more than 10 minutes off the Gateway's (Y4) |
 | `from` | string | ✔ | The sender's name as heard, 0–32 UTF-8 **bytes**; `""` when the text had no name. **A name is a claim**: anyone with the channel key can send any name |
 | `from_device` | string | – | The sender's `device_id`, only when `from` is `SOL-<device_id>` (8 lowercase hex digits), alone or followed by a space and a name. Absent for phones |
-| `sent_unix` | integer 0 – 2³²−1 | ✔ | The sender's clock as heard, unix seconds, right or wrong. The same `from`, `sent_unix` and `text` is the same message |
+| `sent_unix` | integer 0 – 2³²−1 | ✔ | The sender's clock as heard, unix seconds, right or wrong. A board whose clock was never set sends a date in May 2024 (MeshCore's fallback clock starts at 1715770351), not 0. The same `from`, `sent_unix` and `text` is the same message |
 | `text` | string | ✔ | The text without the `"<sender>: "` prefix, UTF-8, 1–160 **bytes**. An empty text is not published |
 | `path` | array of string | – | The relays that forwarded the packet, **in order** (first relay after the sender first). Each entry is the hop's hash as lowercase hex, 1–4 bytes (2–8 hex digits), all entries the same length; at most 64 bytes in all (MeshCore `MAX_PATH_SIZE`). `[]` = heard directly from the sender. **Absent = the Gateway does not know the whole path** (W7); never filled with a guess |
 | `hops` | integer 0 – 63 | ✔ | Number of relays. Equals the length of `path` when `path` is present |
@@ -98,6 +100,13 @@ With two Gateways a text is published twice, once per Gateway; consumers keep th
 A zero-length retained payload on this topic clears it (the device was removed); consumers then
 forget its key. An advert is signed with its own key, but its name is a claim, as in §2.
 
+**A changed key.** Nothing binds a `device_id` to a key: anyone with the channel key can advertise
+`SOL-<another device's id>` with their own key and take over that device's hops on the map, because
+the latest key wins (§4). A changed key can also be harmless (a board that was erased or replaced).
+v0.3 accepts it but does not hide it: the Gateway logs a warning, and HQ records an audit entry with
+the old and the new key. Pinning the first key, or signing adverts with a Solaris key, is security
+work for after the demo.
+
 ## 4. From path hashes to devices (rule for consumers)
 
 1. A hop hash `h` (k bytes) **matches** device D when D's latest `mesh_pubkey` starts with `h`.
@@ -119,10 +128,11 @@ that never sent an advert can share its hash with one that did.
 ## 5. Example: a text from a phone through two relays, one of them unknown
 
 The Gateway board prints the relay's advert, then Dana's text ("need water at point 3"), which
-passed relay `1a2b3c4d` (key `3f…`) and a device with hash `7e` that HQ has no key for:
+passed relay `1a2b3c4d` (key `3f…`) and a device with hash `7e` that HQ has no key for. The relay's
+clock was never set, so its advert carries a date in May 2024; `node_info` uses the receive time:
 
 ```text
-{"event":"advert","hash":"3f","pub_key":"3f9a8d7c6b5a49382716f5e4d3c2b1a09f8e7d6c5b4a392817f6e5d4c3b2a190","type":"repeater","name":"SOL-1a2b3c4d relay","sent_unix":0,"rssi":-88.0,"snr":9.5,"hops":0,"path":[],"rx_ms":4567}
+{"event":"advert","hash":"3f","pub_key":"3f9a8d7c6b5a49382716f5e4d3c2b1a09f8e7d6c5b4a392817f6e5d4c3b2a190","type":"repeater","name":"SOL-1a2b3c4d relay","sent_unix":1715770369,"rssi":-88.0,"snr":9.5,"hops":0,"path":[],"rx_ms":4567}
 {"event":"text","from":"Dana","text":"need water at point 3","sent_unix":1797412502,"rssi":-101.0,"snr":-4.5,"hops":2,"path":["3f","7e"],"rx_ms":7890,"rx_unix":1797412503}
 ```
 
@@ -160,10 +170,10 @@ v0.2.
 
 Approve in the pull request (Yair, Weaam, Oshri). Before approving, check:
 
-- [ ] W7 and Y1–Y6 answered, and the fields they decide updated
-- [ ] Topics, publisher and retain (§1)
+- [x] W7 and Y1–Y6 answered (2026-12-20), and the fields they decide updated
+- [ ] Topics, publisher, retain, and the persistent session for texts (§1)
 - [ ] `text` fields; reused v0.1 fields keep their v0.1 meaning (§2)
-- [ ] `node_info` fields (§3)
+- [ ] `node_info` fields, and what happens when a key changes (§3)
 - [ ] The hash-to-device rule, and "unknown hop, never guessed" (§4)
 - [ ] The mapping from the board's lines (§5), and `examples/v0.3/`
 - [ ] Broker users (§6)
