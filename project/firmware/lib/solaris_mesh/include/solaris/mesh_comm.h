@@ -84,7 +84,10 @@ struct MeshConfig {
   Role role;
   uint16_t ack_policy;      // bit n: ACK msg_type n by default (CONFIG_ACK_POLICY)
   uint8_t retry_limit;      // retries after the first attempt (CONFIG_RETRY_LIMIT)
-  uint32_t ack_timeout_ms;  // wait before retry 1; doubles per retry, capped at 4x
+  // Wait before retry 1; doubles per retry, capped at 4x. A floor: with a transport
+  // that knows its airtime the wait grows with it (MeshCommBase::ackWaitMs), so the
+  // 10 s tuned at SF8 also holds at SF10 / CR 4/6, where every frame is ~4x longer.
+  uint32_t ack_timeout_ms;
   uint32_t max_jitter_ms;   // random spread for priority 2-3 sends and every retry
   // Node only. LoRa is half-duplex: while the Gateway transmits an ACK it hears
   // nothing. Frames leave one after another in the order they were queued
@@ -213,7 +216,9 @@ class MeshCommBase : public MeshComm {
   void handleAck(const proto::Frame& f);
   void deliver(const proto::Frame& f, float rssi_dbm, float snr_db, uint8_t hops);
   void deliverEmbedded(const uint8_t* data, size_t len, float rssi_dbm, float snr_db, uint8_t hops);
-  uint32_t retryDelay(uint8_t attempt);
+  uint32_t retryDelay(uint8_t attempt, size_t len);
+  uint32_t ackWaitMs(size_t len);
+  uint32_t ackHoldMs();
   uint32_t scheduleDelay(uint32_t delay, bool asks_ack, size_t len);
   uint16_t takeSeq();
 
