@@ -42,6 +42,7 @@ expected ~184 B before padding) — encoders MUST reject frames that exceed it.
 | 0x0B | TAG_REPORT | node→gw | 2 | no | `lat_e7:i32, lon_e7:i32, fix_age_s:u16, count:u8` + `count × TagRecord` (OQ-12) |
 | 0x0C | POLL | gw→all nodes | 1 | no | `poll_id:u32` (4 B). Header `device_id` = `ffffffff` (every node). Polling demo, OQ-13 |
 | 0x0D | POLL_RESPONSE | node→gw | 1 | no | `poll_id:u32, node_rssi:i8, node_snr_q4:i8, battery_pct:u8` (7 B). `battery_pct` 0–100, `255` = no reading. Polling demo, OQ-13 |
+| 0x0E | SENSOR_BATCH | node→gw | 2 | no | `sample_count:u8` + samples, see [SENSOR_BATCH](#sensor_batch-0x0e). Compact SENSOR_DATA, several samples per frame, OQ-14 |
 
 Unknown `msg_type` or `version` ≠ supported → Gateway counts `rx_rejected{malformed}` and
 drops; node replies `ERROR(E_UNSUPPORTED)` to Gateway frames.
@@ -53,6 +54,37 @@ drops; node replies `ERROR(E_UNSUPPORTED)` to Gateway frames.
 | 1 | `sensor_id` |
 | 1 | `sensor_type` (registry below) |
 | 4 | `value` int32, scaled by type's `scale`; `INT32_MIN` = read failure |
+
+### SENSOR_BATCH (0x0E)
+
+The readings of SENSOR_DATA in fewer bytes, and readings from several measurement times
+(samples) in one frame.
+
+| Field | Size | Meaning |
+|---|---:|---|
+| `sample_count` | 1 | 1 … 16 |
+| per sample: `age_s` | varint | seconds from the measurement to the header `timestamp`, 0 … 65535 |
+| per sample: `count` | 1 | records in this sample, ≥ 1 |
+| per record: `sensor_id`, `sensor_type` | 1 + 1 | as in SensorRecord |
+| per record: `value` | varint | the SensorRecord value (same scale), zigzag-encoded |
+
+- **varint**: unsigned LEB128, shortest form, at most 5 bytes / 32 bits. Anything longer, unfinished
+  or not the shortest form is `bad_length`.
+- **zigzag**: `(v << 1) ^ (v >> 31)`, so 0, −1, 1, −2 … become 0, 1, 2, 3 …. A value of ±63 takes
+  1 byte, ±8191 2 bytes, ±1 048 575 3 bytes. `INT32_MIN` (read failure) takes 5.
+- At most **46** records in all (one sample of 3-byte records), and the body must still fit in
+  143 bytes. The body ends exactly where the last sample ends; a leftover byte is `bad_length`.
+- **Only what changed:** a sample may leave out readings that did not change since the sample
+  before it in the same frame. Every value is absolute, so a lost frame loses only its own
+  readings, never the meaning of another frame's.
+- The measurement time of a sample is `timestamp − age_s` (or the receive time − `age_s` when the
+  node's clock is unknown), as for `fix_age_s`.
+- The Gateway publishes one MQTT `sensors` message per sample, oldest first, each with its own
+  `timestamp` and the frame's `seq_num`.
+
+Example, the Edge field demo's 20 readings: SENSOR_DATA 143 B (1041 ms at SF8/62.5, 521 ms at
+SF8/125) → one-sample SENSOR_BATCH 99 B (796 ms, **398 ms**: under the 400 ms dwell limit of
+917–920 MHz, SCRUM-37). Two wake-ups in one frame: 151 B, 521 ms per wake-up at SF8/62.5. At the SF10 / CR 4/6 default (20.12) the same frames take 4.59 s → 3.41 s, and two wake-ups 2.3 s per wake-up instead of 4.59 s.
 
 ### Position fields (LOCATION, TAG_REPORT)
 
@@ -165,3 +197,4 @@ contract above until each item is agreed by the reviewers (Oshri, Weaam, Yair).
 | OQ-10 | Weaam · 2026-11-22 | **NETWORK_STATUS fields** have names but no defined meaning, and relays send it too (T062). | `hops`, `rssi`, `snr_q4`: the link to the Gateway, from the last Gateway frame heard (rssi/snr are the last hop only). `neighbor_count`: devices heard directly (0 hops) within the last 600 s, the Gateway counted once. `tx_retries`: own retransmissions since boot. `tx_drops`: own sends that got no ACK after all retries, plus, on a relay, packets not forwarded because they reached `ttl_hops`. Counters stop at 65535. Implemented this way. |
 | OQ-12 | Weaam · 2026-11-24 | **Tags (spec 004 FR-004).** The field test reports which BLE tags each node heard, and every report must stand on its own. | Add `0x0B TAG_REPORT`, node→gw, priority 2, no ACK: the node's position (`lat_e7`, `lon_e7`, `fix_age_s` as LOCATION) and up to 22 TagRecords (`tag_id:u32`, `rssi:i8` −127…0, `age_s:u8`). Body 11 + 6 × count bytes. Additive, so v1 stays. Proposed by Yair in spec 004; reviewers Oshri, Weaam, Yair. Implemented (codec C++ and Python, golden vectors). The MQTT side is `solaris/tags/<tag_id>/location` (Ron, `contract/mqtt-v0.1-tags`). OQ-11 is taken by the direct-routing PR. |
 | OQ-13 | Weaam · 2026-12-08 | **Polling demo (SCRUM-62, MQTT contract v0.2 / SCRUM-55).** For the demo the Gateway asks every node at once and each node answers after its own delay, with the RSSI and SNR it measured on the question and its battery. No v1 frame does this. | Add `0x0C POLL`, gw→all nodes, priority 1, no ACK, no auth: `poll_id:u32`, header `device_id` `ffffffff`. A node accepts a POLL only with that broadcast id; a Gateway ignores POLLs. Add `0x0D POLL_RESPONSE`, node→gw, priority 1, no ACK: `poll_id:u32` (echoed), `node_rssi:i8` (dBm), `node_snr_q4:i8` (SNR × 4, as NETWORK_STATUS), `battery_pct:u8` (255 = no reading). Priority 1, like ACK, so neither gets the 0–2 s jitter of priority 2–3 and the node's delay stays exact. No auth on POLL: it only asks for an answer and changes nothing on the node, unlike COMMAND. The node's name is not on the radio: HQ takes it from the names file (v0.2 OQ4). Additive, so v1 stays. Proposed by Yair in SCRUM-62; reviewers Oshri, Yair, Ron. Implemented (codec C++ and Python, golden vectors). |
+| OQ-14 | Weaam · 2026-12-17 | **Compact sensor data (SCRUM-37, SCRUM-81).** A SENSOR_DATA record is 6 B whatever the value, and each wake-up is its own frame with its own 22 B header and MeshCore overhead. The 20 readings of the Edge field demo take 521 ms at 917–920 MHz SF8/125, over the 400 ms dwell limit. | Add `0x0E SENSOR_BATCH` (above), additive (v1). SENSOR_DATA stays: an Edge switches when its Gateway decodes SENSOR_BATCH (the Python codec and `gateway/translate.py` do). Open for the MQTT contract (Ron): the samples of one frame share a `seq_num`, so the ingestor marks every sample after the first `duplicate`, although it stores all of them; a sample index in MQTT, or `seq_num` kept per frame on purpose, would fix that. |

@@ -13,8 +13,9 @@
 namespace solaris {
 namespace proto {
 
-// Enough for the largest frame (23 sensor records), with a margin.
-const size_t kJsonMaxSize = 2048;
+// Enough for the largest frame (a SENSOR_BATCH of 46 records, ~90 characters
+// each), with a margin.
+const size_t kJsonMaxSize = 5120;
 
 // Returns the length written, or -1 if buf is too small.
 int frameToJson(const Frame& frame, char* buf, size_t cap);

@@ -55,6 +55,8 @@ def test_every_valid_frame_translates_or_is_skipped_with_a_reason():
         assert bool(result.messages) != bool(result.skipped), v["name"]
         if not mapped:
             assert "no topic in MQTT contract v0.1" in result.skipped, v["name"]
+        elif v["frame"]["type"] == "SENSOR_BATCH":
+            assert len(result.messages) == len(v["frame"]["body"]["samples"]), v["name"]
         elif v["frame"]["type"] != "TAG_REPORT":
             assert len(result.messages) <= 1, v["name"]
 
@@ -266,6 +268,37 @@ def test_tag_accuracy_bands_hold_the_measured_distances():
     for metres, rssi in measured:
         assert tag_accuracy_m(rssi) >= metres, (metres, rssi, tag_accuracy_m(rssi))
     assert tag_accuracy_m(-62) <= 5          # close by: a small circle, not 30 m
+
+
+# ---- SENSOR_BATCH (SCRUM-37/81): one sensors message per sample, at the sample's time ----
+
+def test_a_batch_becomes_one_sensors_message_per_sample_oldest_first():
+    v = vector("sensor_batch_three_samples_changed_only")
+    msgs = translate(bytes.fromhex(v["hex"]), RX).messages
+    assert [m.topic for m in msgs] == ["solaris/nodes/a1b2c3d4/sensors"] * 3
+    sent = datetime.fromtimestamp(v["frame"]["timestamp"], timezone.utc)
+    times = [m.payload["timestamp"] for m in msgs]
+    from translate import iso_utc
+    from datetime import timedelta
+    assert times == [iso_utc(sent - timedelta(seconds=a)) for a in (120, 60, 0)]
+    assert [len(m.payload["readings"]) for m in msgs] == [3, 1, 2]
+    assert msgs[1].payload["readings"] == [{"sensor_id": 1, "name": "temperature", "unit": "°C", "value": 25.41}]
+    assert len({m.payload["seq_num"] for m in msgs}) == 1
+
+
+def test_a_batch_read_failure_is_null_and_ages_count_from_the_gateway_clock_when_unsynced():
+    data = frame_bytes("sensor_batch_negative_and_read_failure", status=STATUS_CLOCK_UNSYNCED)
+    msgs = translate(data, RX).messages
+    assert len(msgs) == 1
+    assert msgs[0].payload["timestamp_source"] == "gateway"
+    assert msgs[0].payload["timestamp"] == "2026-11-22T20:14:57.400Z"   # RX - 5 s
+    readings = msgs[0].payload["readings"]
+    assert readings[0]["value"] == -1.012 and readings[2]["value"] is None
+
+
+def test_the_largest_batch_passes_the_contract():
+    msgs = translate(bytes.fromhex(vector("sensor_batch_max_46_records")["hex"]), RX).messages
+    assert len(msgs) == 1 and len(msgs[0].payload["readings"]) == 46
 
 if __name__ == "__main__":
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_") and callable(f)]

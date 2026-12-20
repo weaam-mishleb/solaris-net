@@ -26,6 +26,13 @@ class Writer {
     memcpy(buf_ + pos_, src, n);
     pos_ += n;
   }
+  void varint(uint32_t v) {
+    while (v >= 0x80) {
+      u8((uint8_t)(v | 0x80));
+      v >>= 7;
+    }
+    u8((uint8_t)v);
+  }
   bool ok() const { return ok_; }
   size_t size() const { return pos_; }
 
@@ -58,6 +65,21 @@ class Reader {
     pos_ += n;
   }
   size_t remaining() const { return len_ - pos_; }
+  void skip(size_t n) { pos_ = n > remaining() ? len_ : pos_ + n; }
+
+  // Shortest-form unsigned LEB128, at most 5 bytes for 32 bits. False if it runs
+  // past the end, is longer than 5 bytes, overflows, or is not the shortest form.
+  bool varint(uint32_t& v) {
+    v = 0;
+    for (int i = 0; i < 5; i++) {
+      if (pos_ >= len_) return false;
+      uint8_t b = buf_[pos_++];
+      if (i == 4 && (b & 0xF0) != 0) return false;  // more than 32 bits
+      v |= (uint32_t)(b & 0x7F) << (7 * i);
+      if ((b & 0x80) == 0) return i == 0 || b != 0;  // a trailing 0x00 is not shortest form
+    }
+    return false;
+  }
 
  private:
   const uint8_t* buf_;
@@ -96,6 +118,29 @@ const SensorTypeInfo kSensorTypes[] = {
     {SENSOR_TILT, "tilt", "deg", -1, 0.0, 180.0},
 };
 
+uint32_t zigzag(int32_t v) { return ((uint32_t)v << 1) ^ (uint32_t)(v >> 31); }
+int32_t unzigzag(uint32_t v) { return (int32_t)((v >> 1) ^ (0u - (v & 1))); }
+
+size_t varintSize(uint32_t v) {
+  size_t n = 1;
+  while (v >= 0x80) {
+    v >>= 7;
+    n++;
+  }
+  return n;
+}
+
+// Samples in order, each >= 1 record, together exactly record_count.
+bool validBatch(const SensorBatch& b) {
+  if (b.sample_count < 1 || b.sample_count > kMaxBatchSamples || b.record_count > kMaxBatchRecords) return false;
+  size_t next = 0;
+  for (uint8_t i = 0; i < b.sample_count; i++) {
+    if (b.samples[i].count < 1 || b.samples[i].first != next) return false;
+    next += b.samples[i].count;
+  }
+  return next == b.record_count;
+}
+
 bool validPosition(int32_t lat_e7, int32_t lon_e7) {
   return lat_e7 >= -kMaxLatE7 && lat_e7 <= kMaxLatE7 && lon_e7 >= -kMaxLonE7 && lon_e7 <= kMaxLonE7;
 }
@@ -132,6 +177,48 @@ const SensorTypeInfo* sensorTypeInfo(uint8_t code) {
   return 0;
 }
 
+size_t sensorBatchBodySize(const SensorBatch& b) {
+  size_t n = 1;
+  for (uint8_t i = 0; i < b.sample_count && i < kMaxBatchSamples; i++) {
+    n += varintSize(b.samples[i].age_s) + 1;
+    for (uint8_t j = 0; j < b.samples[i].count; j++) {
+      size_t k = (size_t)b.samples[i].first + j;
+      if (k < kMaxBatchRecords) n += 2 + varintSize(zigzag(b.records[k].value));
+    }
+  }
+  return n;
+}
+
+bool addBatchSample(SensorBatch& b, uint16_t age_s, const SensorRecord* records, uint8_t n) {
+  if (n < 1 || b.sample_count >= kMaxBatchSamples || (size_t)b.record_count + n > kMaxBatchRecords) return false;
+  size_t size = sensorBatchBodySize(b) + varintSize(age_s) + 1;
+  for (uint8_t i = 0; i < n; i++) size += 2 + varintSize(zigzag(records[i].value));
+  if (size > kMaxBodySize) return false;
+  BatchSample& s = b.samples[b.sample_count++];
+  s.age_s = age_s;
+  s.first = b.record_count;
+  s.count = n;
+  memcpy(&b.records[b.record_count], records, n * sizeof(SensorRecord));
+  b.record_count = (uint8_t)(b.record_count + n);
+  return true;
+}
+
+uint8_t changedRecords(const SensorRecord* prev, uint8_t prev_n, const SensorRecord* cur, uint8_t n,
+                       SensorRecord* out) {
+  uint8_t k = 0;
+  for (uint8_t i = 0; i < n; i++) {
+    bool same = false;
+    for (uint8_t j = 0; j < prev_n; j++) {
+      if (prev[j].sensor_id == cur[i].sensor_id) {
+        same = prev[j].sensor_type == cur[i].sensor_type && prev[j].value == cur[i].value;
+        break;
+      }
+    }
+    if (!same) out[k++] = cur[i];
+  }
+  return k;
+}
+
 uint8_t defaultPriority(uint8_t t) {
   switch (t) {
     case MSG_ERROR: return 0;
@@ -160,7 +247,7 @@ uint16_t defaultAckPolicy() {
 }
 
 bool isUplinkType(uint8_t t) {
-  return t == MSG_SENSOR_DATA || t == MSG_DEVICE_STATUS || t == MSG_BATTERY_STATUS || t == MSG_HEARTBEAT ||
+  return t == MSG_SENSOR_DATA || t == MSG_SENSOR_BATCH || t == MSG_DEVICE_STATUS || t == MSG_BATTERY_STATUS || t == MSG_HEARTBEAT ||
          t == MSG_NETWORK_STATUS || t == MSG_LOCATION || t == MSG_TAG_REPORT || t == MSG_POLL_RESPONSE;
 }
 
@@ -205,6 +292,23 @@ int encode(const Frame& f, uint8_t* out, size_t out_cap) {
         w.u8(b.records[i].sensor_id);
         w.u8(b.records[i].sensor_type);
         w.u32((uint32_t)b.records[i].value);
+      }
+      break;
+    }
+    case MSG_SENSOR_BATCH: {
+      const SensorBatch& b = f.body.batch;
+      if (!validBatch(b)) return ERR_FIELD_RANGE;
+      w.u8(b.sample_count);
+      for (uint8_t i = 0; i < b.sample_count; i++) {
+        const BatchSample& s = b.samples[i];
+        w.varint(s.age_s);
+        w.u8(s.count);
+        for (uint8_t j = 0; j < s.count; j++) {
+          const SensorRecord& r = b.records[s.first + j];
+          w.u8(r.sensor_id);
+          w.u8(r.sensor_type);
+          w.varint(zigzag(r.value));
+        }
       }
       break;
     }
@@ -354,6 +458,36 @@ Result decode(const uint8_t* in, size_t len, Frame& f) {
       }
       break;
     }
+    case MSG_SENSOR_BATCH: {
+      // The body ends exactly where the last sample ends.
+      SensorBatch& b = f.body.batch;
+      Reader body(in + kHeaderSize, body_len);
+      if (body_len < 1) return ERR_BAD_LENGTH;
+      b.sample_count = body.u8();
+      if (b.sample_count < 1 || b.sample_count > kMaxBatchSamples) return ERR_FIELD_RANGE;
+      for (uint8_t i = 0; i < b.sample_count; i++) {
+        uint32_t age;
+        if (!body.varint(age) || body.remaining() < 1) return ERR_BAD_LENGTH;
+        if (age > kMaxBatchAgeS) return ERR_FIELD_RANGE;
+        uint8_t count = body.u8();
+        if (count < 1 || (size_t)b.record_count + count > kMaxBatchRecords) return ERR_FIELD_RANGE;
+        b.samples[i].age_s = (uint16_t)age;
+        b.samples[i].first = b.record_count;
+        b.samples[i].count = count;
+        for (uint8_t j = 0; j < count; j++) {
+          SensorRecord& rec = b.records[b.record_count++];
+          if (body.remaining() < 3) return ERR_BAD_LENGTH;
+          rec.sensor_id = body.u8();
+          rec.sensor_type = body.u8();
+          uint32_t z;
+          if (!body.varint(z)) return ERR_BAD_LENGTH;
+          rec.value = unzigzag(z);
+        }
+      }
+      if (body.remaining() != 0) return ERR_BAD_LENGTH;
+      r.skip(body_len);
+      break;
+    }
     case MSG_DEVICE_STATUS:
       f.body.device.reset_reason = r.u8();
       f.body.device.uptime_s = r.u32();
@@ -496,6 +630,7 @@ const char* msgTypeName(uint8_t t) {
     case MSG_TAG_REPORT: return "TAG_REPORT";
     case MSG_POLL: return "POLL";
     case MSG_POLL_RESPONSE: return "POLL_RESPONSE";
+    case MSG_SENSOR_BATCH: return "SENSOR_BATCH";
     default: return "UNKNOWN";
   }
 }

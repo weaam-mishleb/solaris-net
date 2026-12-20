@@ -314,6 +314,26 @@ Not done yet:
 - The channel key is the development key, so anyone who has it can read the texts. A separate key for
   texts can come with the real keys.
 
+## SENSOR_BATCH: compact sensor data (SCRUM-37)
+
+`0x0E SENSOR_BATCH` carries the same readings as SENSOR_DATA in fewer bytes. Values are varints, so a
+temperature takes 2 bytes instead of 4. It can also hold several wake-ups (samples), each with its
+`age_s`, and a later sample may hold only the readings that changed. The layout is in
+`binary-protocol.md` (OQ-14).
+
+- **Sizes:** the Edge demo's 20 readings take 143 B as SENSOR_DATA and 99 B as one sample. Two wake-ups
+  together take 151 B.
+- **Building one:** `addBatchSample()` adds a sample and refuses one that no longer fits.
+  `changedRecords()` keeps only the readings that changed.
+- **Who decodes it:** the Gateway's Python codec, and `gateway/translate.py`, which publishes one MQTT
+  `sensors` message per sample, at that sample's time.
+- **Not switched yet:** the Edge firmware still sends SENSOR_DATA. Switching is Oshri's change, once the
+  Gateway in the field runs this version.
+
+Bench check: on a test node, type `batch`. That sends 3 made-up samples 30 s apart, and the sink prints
+them as an `rx` line with `"type":"SENSOR_BATCH"` and `"samples":[{"age_s":60,…},…]`. `batch 8` sends
+8 samples.
+
 ## 917–920 MHz (desk tests only)
 
 Envs `mesh_test_node_918` and `mesh_test_sink_918` (section `[radio_il918]`): 918.5 MHz, BW 125 kHz, SF8,

@@ -72,7 +72,8 @@ def test_invalid_vectors_are_rejected_with_the_recorded_reason():
 def test_every_message_type_has_a_vector():
     assert {v["frame"]["type"] for v in VALID} == {
         "SENSOR_DATA", "DEVICE_STATUS", "BATTERY_STATUS", "HEARTBEAT", "CONFIG_UPDATE",
-        "COMMAND", "ACK", "ERROR", "NETWORK_STATUS", "LOCATION", "TAG_REPORT", "POLL", "POLL_RESPONSE"}
+        "COMMAND", "ACK", "ERROR", "NETWORK_STATUS", "LOCATION", "TAG_REPORT", "POLL", "POLL_RESPONSE",
+        "SENSOR_BATCH"}
 
 
 def test_every_valid_vector_fits_meshcore():

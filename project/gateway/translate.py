@@ -48,6 +48,7 @@ V01_TYPE_FOR_FRAME = {
     "LOCATION": "location",
     "TAG_REPORT": "location",      # one solaris/tags/<tag_id>/location message per tag (section 3.5)
     "SENSOR_DATA": "sensors",      # one message with every record of the frame (section 3.6)
+    "SENSOR_BATCH": "sensors",     # one message per sample, at its own time (SCRUM-37/81)
 }
 
 # SensorRecord value that means "the read failed" (binary-protocol.md); published as null.
@@ -185,6 +186,16 @@ def translate(data: bytes, received_at: datetime,
         timestamp = base_time - timedelta(seconds=body["fix_age_s"])
         payload["lat"] = round(body["lat_e7"] / 1e7, 7)
         payload["lon"] = round(body["lon_e7"] / 1e7, 7)
+
+    if frame["type"] == "SENSOR_BATCH":
+        # Each sample was measured age_s seconds before the frame's timestamp. Oldest first, so
+        # HQ gets them in time order. They share the frame's seq_num (one frame on the air).
+        for sample in sorted(frame["body"]["samples"], key=lambda s: -s["age_s"]):
+            message = dict(payload, readings=[_reading(r) for r in sample["records"]],
+                           timestamp=iso_utc(base_time - timedelta(seconds=sample["age_s"])))
+            _add(result, MqttMessage(
+                topic=TOPIC_TEMPLATE.format(device_id=frame["device_id"], type=mqtt_type), payload=message))
+        return result
 
     if mqtt_type == "sensors":
         readings = [_reading(r) for r in frame["body"]["records"]]

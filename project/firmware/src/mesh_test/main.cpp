@@ -9,7 +9,7 @@
 // Neither is the real Edge or Gateway firmware; those are Oshri's and Yair's.
 //
 // Serial commands (115200): id, status, send, time <unix seconds>, noise [seconds] [dark],
-// say <text>, advert (node)
+// say <text>, advert (node), batch [samples] (node: SENSOR_BATCH bench test)
 //
 // Text and paths (SCRUM-81): every "rx" line carries the frame's path (the relays'
 // hashes). MeshCore channel texts on the Solaris channel, from a board ("say") or a
@@ -223,6 +223,35 @@ static void sendLocation() {
 }
 
 // Made-up tags 7e570000, 7e570001, ...: the first heard strongest, just now.
+// SENSOR_BATCH bench test (SCRUM-37/81): `samples` made-up wake-ups 30 s apart, the
+// first with 6 readings, the later ones only with what changed (temperature and the
+// IMU axis). "test":true in the log line, as with the test tags.
+static void sendBatch(uint8_t samples) {
+  if (samples < 1) samples = 1;
+  if (samples > kMaxBatchSamples) samples = kMaxBatchSamples;
+  refreshNodeState();
+  Frame f;
+  initFrame(f, MSG_SENSOR_BATCH);
+  SensorRecord prev[6], cur[6], changed[6];
+  for (uint8_t k = 0; k < samples; k++) {
+    const SensorRecord now[6] = {{1, SENSOR_TEMPERATURE, (int32_t)(2500 + 7 * k)},
+                                 {2, SENSOR_HUMIDITY, 4520},
+                                 {3, SENSOR_PRESSURE, 101325},
+                                 {10, SENSOR_VOLTAGE, (int32_t)board.getBattMilliVolts()},
+                                 {20, SENSOR_ACCELERATION, (int32_t)(k % 2 ? -12 : 15)},
+                                 {33, SENSOR_HEADING, 2705}};
+    memcpy(cur, now, sizeof(cur));
+    uint8_t n = k == 0 ? 6 : changedRecords(prev, 6, cur, 6, changed);
+    uint16_t age = (uint16_t)(30 * (samples - 1 - k));
+    if (n > 0 && !addBatchSample(f.body.batch, age, k == 0 ? cur : changed, n)) break;  // frame full
+    memcpy(prev, cur, sizeof(prev));
+  }
+  Serial.printf("{\"event\":\"test_batch\",\"test\":true,\"samples\":%u,\"records\":%u,\"body_bytes\":%u}\n",
+                (unsigned)f.body.batch.sample_count, (unsigned)f.body.batch.record_count,
+                (unsigned)sensorBatchBodySize(f.body.batch));
+  reportSend(f, comm->send(f));
+}
+
 static void sendTags(uint8_t count) {
   if (count > kMaxTagRecords) count = kMaxTagRecords;
   if (count > SOLARIS_MAX_TAGS_PER_FRAME) count = SOLARIS_MAX_TAGS_PER_FRAME;
@@ -412,6 +441,10 @@ static void handleCommand(const char* cmd) {
     sendBattery();
   } else if (strcmp(cmd, "loc") == 0 && !kIsSink) {
     sendLocation();
+  } else if (strncmp(cmd, "batch", 5) == 0 && (cmd[5] == 0 || cmd[5] == ' ') && !kIsSink) {
+    // "batch" sends 3 samples in one SENSOR_BATCH, "batch 8" eight.
+    int n = cmd[5] == ' ' ? atoi(cmd + 6) : 3;
+    sendBatch((uint8_t)(n < 1 ? 1 : (n > 255 ? 255 : n)));
   } else if (strncmp(cmd, "tags", 4) == 0 && !kIsSink) {
     // "tags" sends SOLARIS_TEST_TAG_COUNT tags, "tags 22" a full frame.
     int n = cmd[4] == ' ' ? atoi(cmd + 5) : SOLARIS_TEST_TAG_COUNT;
@@ -448,7 +481,7 @@ static void handleCommand(const char* cmd) {
     Serial.printf("{\"event\":\"time\",\"unix\":%lu}\n", (unsigned long)rtc_clock.getCurrentTime());
   } else if (cmd[0] != 0) {
     Serial.println(
-        "{\"event\":\"help\",\"commands\":[\"id\",\"status\",\"send\",\"loc\",\"tags [n]\",\"time <unix>\","
+        "{\"event\":\"help\",\"commands\":[\"id\",\"status\",\"send\",\"loc\",\"tags [n]\",\"batch [n]\",\"time <unix>\","
         "\"poll <id> (sink)\",\"delay <ms> (node)\",\"name <text> (node)\",\"noise [s] [dark]\",\"say <text>\","
         "\"advert (node)\"]}");
   }
