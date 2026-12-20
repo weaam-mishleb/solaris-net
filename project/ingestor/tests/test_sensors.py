@@ -100,6 +100,37 @@ def test_message_stores_one_row_per_reading(memory_repo, device_id):
 
 
 @needs_contract
+@needs_contract
+def test_the_samples_of_one_frame_are_readings_not_duplicates(repo, device_id):
+    """SENSOR_BATCH (PR #67, OQ-14): one message per sample, oldest first, all with the frame's seq_num."""
+    def one(handler, sec, seq, value):
+        return send(handler, device_id, sec, seq, rows=[(1, "temperature", "°C", value)])
+
+    h = Handler(repo)
+    for sec, value in ((0, 25.1), (60, 25.2), (120, 25.3)):
+        assert one(h, sec, 7, value) is not None
+    assert one(h, 120, 7, 25.3) is None             # the retained one, re-delivered: skipped
+    one(Handler(repo), 180, 8, 25.4)                # the next frame, after a restart
+    one(h, 90, 7, 25.0)                             # frame 7 again, after frame 8: late
+    rows = {r.timestamp: r for r in repo.records(device_id=device_id)}
+    marks = [rows[at(sec)].extra_data.get("_ingest") for sec in (0, 60, 120, 180, 90)]
+    assert marks == [None, {"frame_repeat": True}, {"frame_repeat": True}, None, {"duplicate": True}]
+    assert [rows[at(s)].is_duplicate for s in (60, 90)] == [False, True]
+    assert [r.value for r in repo.sensor_readings(device_id=device_id)].count(25.2) == 1
+    (d,) = repo.delivery_counts(at(0), at(1000), device_id=device_id)
+    assert (d.received, d.missing) == (2, 0)                     # frames, not samples
+    assert repo.missing_events(device_id=device_id) == []
+
+
+@needs_contract
+def test_only_sensors_messages_share_a_frame(memory_repo, device_id):
+    h = Handler(memory_repo)
+    for sec in (0, 10):
+        p = {"device_id": device_id, "type": "heartbeat", "timestamp": ts(sec), "seq_num": 7}
+        h.process(f"solaris/nodes/{device_id}/heartbeat", json.dumps(p).encode(), at(sec + 1))
+    assert memory_repo.records(device_id=device_id)[-1].extra_data["_ingest"] == {"duplicate": True}
+
+
 def test_invalid_sensors_message_is_rejected(memory_repo, device_id):
     h = Handler(memory_repo)
     send(h, device_id, 0, 1, rows=[(1, "temperature", "°F", 74.0)])        # not the registry unit

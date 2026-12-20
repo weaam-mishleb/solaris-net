@@ -365,7 +365,7 @@ class InMemoryTelemetryRepository(TelemetryRepository):
                     continue
                 if r.seq_num is None:
                     uncountable[r.device_id] = uncountable.get(r.device_id, 0) + 1
-                elif not r.is_duplicate:
+                elif r.counts_frame:
                     received[r.device_id] = received.get(r.device_id, 0) + 1
             for t in self._tags:  # one TAG_REPORT frame counts once for the node that heard it
                 if (device_id is None or t.heard_by == device_id) and _in(since, until, t.received_at) \

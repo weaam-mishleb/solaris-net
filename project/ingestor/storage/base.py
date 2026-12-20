@@ -84,6 +84,13 @@ class TelemetryRow:
         marker = self.extra_data.get(INGEST_MARKER)
         return isinstance(marker, dict) and marker.get("duplicate") is True
 
+    @property
+    def counts_frame(self) -> bool:
+        """True for one row per radio frame: not a duplicate, nor a later sample of a frame already
+        counted (``frame_repeat``, as ``TagSighting.frame_repeat``)."""
+        marker = self.extra_data.get(INGEST_MARKER)
+        return not self.is_duplicate and not (isinstance(marker, dict) and marker.get("frame_repeat") is True)
+
 
 @dataclass(frozen=True)
 class TagSighting:

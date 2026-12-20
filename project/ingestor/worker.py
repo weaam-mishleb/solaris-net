@@ -186,7 +186,11 @@ class Handler:
 
         seq, state, missing = self._sequence(msg.device_id, state, msg.seq_num, received_at, audits)
         if seq.kind == "duplicate":
-            extra[INGEST_MARKER] = {"duplicate": True}
+            # SENSOR_BATCH (OQ-14): the samples of one radio frame are `sensors` messages with the frame's
+            # seq_num, each at its own time. They are data, not repeats; only the frame counts once.
+            # (The same timestamp too is a replay, dropped above.)
+            sample = msg.type == "sensors" and msg.seq_num == state.last_seq
+            extra[INGEST_MARKER] = {"frame_repeat" if sample else "duplicate": True}
 
         record = TelemetryRow(
             device_id=msg.device_id, msg_type=msg.type, timestamp=msg.timestamp, received_at=received_at,

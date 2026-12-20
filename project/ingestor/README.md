@@ -66,7 +66,10 @@ Dependencies point one way: `worker → models, analytics, storage.base`;
      gap row in `missing_data_events` and an INFO `seq_gap` audit (`skipped_count`, `epoch`; not a
      loss, contract #29); `d > 1000` → `sequence_reset` (`reason: forward_jump`, warning);
      `−1000 ≤ d ≤ 0` → late/duplicate (stored with `"_ingest": {"duplicate": true}`);
-     `d < −1000` → `sequence_reset` (`reason: backward`, info).
+     `d < −1000` → `sequence_reset` (`reason: backward`, info);
+   - a `sensors` message with the last `seq_num` (`d = 0`) and another timestamp is one more sample of the
+     same radio frame (SENSOR_BATCH, binary contract OQ-14), not a duplicate: stored with
+     `"_ingest": {"frame_repeat": true}`, and the frame counts once for delivery.
 8. Score voltage and mesh latency against the node's last 50 values; |z| > 2.5 → `anomaly`.
 9. Save record (plus any `sensor_readings`), audits, seq gap row and node state in **one transaction**.
 
