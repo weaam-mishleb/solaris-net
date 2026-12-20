@@ -45,7 +45,7 @@ pio device monitor -e edge
 ```
 
 For the field demo, `pio run -e edge_demo -t upload` flashes the same firmware with every on-board
-sensor (altitude, IMU, magnetometer, voltages, temperatures) and a wake-up every 30 s:
+sensor (altitude, IMU, magnetometer, voltages, temperatures) and a wake-up every 120 s (30 s with `edge_demo_sf8`):
 `../edge/docs/field-demo.md`.
 
 Each wake-up is one duty cycle (FR-001): read the battery from the AXP2101, power the BME280 and
@@ -162,7 +162,8 @@ pio device monitor -e mesh_test_sink
 
 What you should see:
 - a `boot` line on each board, with `"freq_mhz":433.875` and an `epoch` that grows by 1 on every reset;
-- on the sink, `rx` lines for `HEARTBEAT` (30 s), `BATTERY_STATUS` (60 s), `NETWORK_STATUS` (5 min);
+- on the sink, `rx` lines for `HEARTBEAT` (90 s), `BATTERY_STATUS` (3 min), `NETWORK_STATUS` (15 min); with the `_sf8`
+  envs 30 s, 60 s and 5 min;
 - on the node, `"event":"delivery",…,"ok":true` for each battery report, which means the ACK came back;
 - the OLED shows tx / ok / fail / rx / missing / duplicates and the last RSSI, SNR and hops.
 
@@ -234,6 +235,11 @@ Default since 20.12: **433.875 MHz, BW 62.5 kHz, SF10, CR 4/6, 22 dBm.**
   | 181 B (a full frame) | 1.12 s | 4.99 s |
 
   `edge_demo` therefore sends its 20 readings as 2 frames of 10.
+- **Report intervals follow the SF** (`solaris_config.h`, `LORA_SF`): 3× longer at SF10, so a test node uses
+  ~4.6 % of the channel with its ACKs (not ~14 %) and a relay ~1.2 %. `edge_demo` wakes every 120 s
+  (~8.8 %, as 30 s did at SF8; it was ~35 %). An Edge alert waits up to 55 s for its ACK (25 s at SF8).
+- **Home Assistant:** the offline rule is 3 × `solaris_report_interval_s` without a message. With the
+  30 s default that is 90 s, shorter than these intervals: set it to 120 s (6 min) for SF10.
 - **Timing follows the airtime.** The wait for an ACK before a retry is at least 6 × (frame + ACK airtime):
   22 s for a short frame and 41 s for a full one at SF10 (10 s at SF8, as before). The `ack_hold_ms` after a
   frame that asks for an ACK is at least the ACK's airtime + 2.5 s (4.3 s at SF10). See
@@ -350,7 +356,8 @@ MeshCore's stock repeater (env `T_Beam_S3_Supreme_SX1262_repeater` at commit `75
 `platformio.local.ini`.
 - Radio: 433.875 MHz, BW 62.5 kHz, **SF10, CR 4/6, 22 dBm** (20.12; SF8, CR 4/5 and 10 → 20 dBm before; see Range settings).
 - Channel key: the default is a public bench key. Phase B only, research R4 replaces it.
-- Report intervals: test node heartbeat 30 s, battery 60 s, network status 300 s. Relay: 60 s, 300 s,
-  300 s. Each gets +0–10 % random.
+- Report intervals at SF10 (20.12): test node heartbeat 90 s, battery 180 s, network status 900 s, location
+  360 s, tags 540 s. Relay: 180 s, 900 s, 900 s. At SF8 (`_sf8` envs) a third of that: 30, 60, 300, 120,
+  180; relay 60, 300, 300. Each gets +0–10 % random.
 - Relay: `SOLARIS_RELAY_MAX_HOPS` 6, `SOLARIS_RELAY_LOG_FORWARDS` 1 (one serial line per forward).
 - Neighbours: a device counts while heard directly within `SOLARIS_NEIGHBOR_WINDOW_S` (600 s).
