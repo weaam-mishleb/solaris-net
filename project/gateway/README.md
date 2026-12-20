@@ -129,17 +129,41 @@ python gateway/tools/fake_nodes.py --publish --gateway-sync-after 12
 
 ### Polling demo (SCRUM-65, contract v0.2, approved in #53)
 
-The Gateway sends a poll every 20 s and each node answers after its own delay (2, 10, 15 s),
+The Gateway sends a poll every `--poll-interval` seconds (30 at SF10, see below) and each node answers after its own delay (2, 10, 15 s),
 with RSSI/SNR measured on both sides. `polling.py` holds the timing and the v0.2 messages.
 Publishing needs a broker whose ACL lets `publisher` write the v0.2 topics (#63).
 
 ```bash
 python gateway/tools/fake_nodes.py --poll-demo --distance 80   # 3 fake nodes at 80 m, printed
-python gateway/publish.py --serial COM7 --poll-interval 20 --log usb.jsonl          # publish
-python gateway/publish.py --serial COM7 --poll-interval 20 --log usb.jsonl --dry-run  # print
-                       # sends the board `poll <id>` every 20 s (needs SCRUM-63 on the board)
+python gateway/publish.py --serial COM7 --poll-interval 30 --log usb.jsonl          # publish
+python gateway/publish.py --serial COM7 --poll-interval 30 --log usb.jsonl --dry-run  # print
+                       # sends the board `poll <id>` every 30 s (needs SCRUM-63 on the board)
 python gateway/tests/test_polling.py
 ```
+
+**Poll interval follows the radio setting.** The slowest node answers after its delay, plus
+two airtimes (POLL and answer) plus ~0.8 s of USB and processing. Keep at least ~5 s spare
+before the next poll:
+
+| Radio (433.875 MHz, BW 62.5) | POLL / answer on air | Node 3 (15 s) answers after | `--poll-interval` |
+|---|---|---|---|
+| SF8, CR 4/5 (until 20.12, `_sf8` envs; 13.12 test) | ~0.39 s | ~16.6 s | 20 |
+| SF10, CR 4/6 (firmware default since #66) | ~1.45 s | ~18.7 s | **30** |
+
+Every board in one test runs the same setting: the Gateway board (B) and all nodes.
+
+**Noise floor before the test (SCRUM-71, firmware #65).** `noise` is typed on the board's serial
+console, and `publish.py` holds that port while it runs, so measure first and then start
+`publish.py`. A POLL sent in the middle would also spoil the samples:
+
+```bash
+pio device monitor -p COM7 -b 115200     # on board B, nodes powered and quiet
+noise 30                                 # 30 s with the screen on
+noise 30 dark                            # 30 s with the screen off: is the board the source?
+# Ctrl+C, then start publish.py; keep both "noise" lines with the test's files
+```
+
+Thermal noise at BW 62.5 kHz is about −120 dBm. On 13.12 the floor sat near −104 dBm.
 
 Results of the RSSI test: the v0.2 messages (MQTT recording or the dry-run print) plus a
 points file (`distance_m,start,end`, local times) give per distance and per node the answered
@@ -150,10 +174,11 @@ python gateway/tools/rssi_report.py mqtt.log --points points.csv --date 2026-12-
 python gateway/tests/test_rssi_report.py
 ```
 
-With the board on `feature/mesh-polling` (SCRUM-62/63): the board prints each POLL_RESPONSE as
+On the board (SCRUM-62/63, on `main`): the board prints each POLL_RESPONSE as
 an `rx` line; `publish.run()` turns it into `poll_response` (node SNR = `node_snr_q4 / 4`,
 `battery_pct` 255 = no `percentage`) and sends the poll messages through the same outbox, in
-order. `--names FILE` (JSON `{device_id: name}`) fills `name`. Not tried on boards yet.
+order. `--names FILE` (JSON `{device_id: name}`) fills `name`. Run on boards in the 13.12
+field test: 102 polls, `bad_frame=0`, `contract=0`.
 
 Publisher end to end, against any running broker: start `gateway/tools/watch.py` in one
 terminal, run `python gateway/publish.py --vectors` in another. The watcher shows the
