@@ -1,0 +1,55 @@
+# Solaris Net HQ on a server (SCRUM-68, docs/deploy/server.md). An override of docker-compose.yml;
+# the laptop setup does not use it. From project/docker/:
+#   docker compose -f docker-compose.yml -f docker-compose.server.yml up -d
+#
+# Docker writes its own iptables rules and bypasses ufw, so no port may rely on a firewall:
+# every published port is bound to the server's Tailscale IP (HQ_BIND_IP) or to 127.0.0.1.
+#   mosquitto      HQ_BIND_IP:1883   Gateway laptops publish over Tailscale
+#   homeassistant  127.0.0.1:8123    reached only through `tailscale serve` (HTTPS)
+#   postgres       no port           backups use `docker exec` (docker/scripts/backup.sh)
+# `!override` / `!reset` replace the base file's lists; a plain list would be added to them and
+# keep the base's 0.0.0.0 ports.
+# restart and healthcheck: every service already has both in docker-compose.yml; restart is
+# repeated here so this file states the server's policy on its own.
+
+x-logging: &logging
+  # Docker keeps container logs forever by default: rotate them so the disk does not fill up.
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+services:
+  mosquitto:
+    restart: unless-stopped
+    logging: *logging
+    ports: !override
+      - "${HQ_BIND_IP:?set HQ_BIND_IP (the server's Tailscale IP) in docker/.env}:${MQTT_PORT:-1883}:1883"
+
+  homeassistant:
+    restart: unless-stopped
+    logging: *logging
+    ports: !override
+      - "127.0.0.1:${HA_PORT:-8123}:8123"
+
+  postgres:
+    restart: unless-stopped
+    logging: *logging
+    ports: !reset []
+
+  data-ingestor:
+    restart: unless-stopped
+    logging: *logging
+
+  data-kpi:
+    restart: unless-stopped
+    logging: *logging
+
+networks:
+  solaris-net:
+    # A fixed subnet, so the address HA sees for `tailscale serve` (this network's gateway) is known
+    # and can be trusted exactly (HA_TRUSTED_PROXY). Change both if the subnet clashes on the server.
+    ipam:
+      config:
+        - subnet: ${HQ_DOCKER_SUBNET:-172.31.0.0/24}
+          gateway: ${HQ_DOCKER_GATEWAY:-172.31.0.1}
