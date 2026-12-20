@@ -40,6 +40,10 @@ SEQ_PER_EPOCH = 65536
 
 # Binary protocol status bit 4 (specs/001-sensor-mesh-network/contracts/binary-protocol.md).
 STATUS_CLOCK_UNSYNCED = 0x10
+# The earliest node clock taken as set (firmware frame.h kMinSyncedUnixTime). A board that
+# was never set reports MeshCore's fallback date, 15.05.2024, and firmware before this
+# cutoff sent it as a real time with no unsynced flag.
+MIN_SYNCED_UNIX = 1735689600     # 2025-01-01
 
 # Binary frame type -> v0.1 MQTT type. Anything missing here is not published.
 V01_TYPE_FOR_FRAME = {
@@ -111,7 +115,7 @@ def iso_utc(moment: datetime) -> str:
 
 def node_clock_known(frame: dict) -> bool:
     """False when the node's own timestamp cannot be trusted (contract v0.1 section 5.5)."""
-    return frame["timestamp"] != 0 and not frame["status"] & STATUS_CLOCK_UNSYNCED
+    return frame["timestamp"] >= MIN_SYNCED_UNIX and not frame["status"] & STATUS_CLOCK_UNSYNCED
 
 
 def seq_num(frame: dict) -> int:

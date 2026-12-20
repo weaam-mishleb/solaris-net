@@ -62,6 +62,12 @@ const uint8_t kStatusClockUnsynced = 0x10;
 const uint8_t kStatusRtcReset = 0x20;
 const uint8_t kStatusOtaInProgress = 0x40;
 
+// The earliest node clock taken as set: 2025-01-01. A board that was never set
+// does not start at 0: MeshCore's fallback clock (VolatileRTCClock) starts at
+// 15.05.2024 (1715770351), above the old 2023 cutoff. Below this a frame carries
+// timestamp 0 and kStatusClockUnsynced, and the Gateway uses its own receive time.
+const uint32_t kMinSyncedUnixTime = 1735689600UL;
+
 // ERROR codes
 const uint16_t E_MALFORMED = 0x0001;
 const uint16_t E_UNSUPPORTED = 0x0002;
