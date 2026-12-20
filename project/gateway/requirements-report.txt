@@ -1,0 +1,2 @@
+# Optional, for gateway/tools/rssi_report.py --plot only (the Gateway itself does not need it).
+matplotlib==3.9.2

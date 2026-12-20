@@ -20,6 +20,10 @@ Usage (from project/):
 Broker settings come from the environment, like simulator/publish_fixture.py:
     SOLARIS_MQTT_HOST (localhost), SOLARIS_MQTT_PORT (1883),
     SOLARIS_MQTT_USER, SOLARIS_MQTT_PASSWORD   (the `publisher` broker user)
+or, better, from one credentials file per broker, kept outside the repository (SCRUM-74):
+    python gateway/publish.py --serial COM7 --credentials %USERPROFILE%\.solaris\hq-mqtt.env
+The file has the same four KEY=value lines (docs/deploy/gateway-remote.md). With it the
+environment is not read, so a password set for another broker can no longer be sent here.
 
 A bad line never stops the loop: it is counted and reported, and the next line is read.
 """
@@ -301,6 +305,63 @@ def translate_poll_frame(item: Held, poller, stats: Stats,
     return [(item.number, message)]
 
 
+CREDENTIAL_KEYS = {"SOLARIS_MQTT_HOST": "host", "SOLARIS_MQTT_PORT": "port",
+                   "SOLARIS_MQTT_USER": "user", "SOLARIS_MQTT_PASSWORD": "password"}
+
+
+def read_credentials(path: str) -> dict:
+    """KEY=value lines (# comments, blank lines and `export ` allowed) -> {host, port, user,
+    password}. Unknown keys are an error, so a typo cannot silently fall back to a default."""
+    values: dict = {}
+    for number, raw in enumerate(Path(path).read_text(encoding="utf-8-sig").splitlines(), 1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export "):
+            line = line[len("export "):].lstrip()
+        key, sep, value = line.partition("=")
+        key, value = key.strip(), value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+            value = value[1:-1]
+        if not sep or key not in CREDENTIAL_KEYS:
+            raise ValueError(f"{path} line {number}: expected one of "
+                             f"{', '.join(CREDENTIAL_KEYS)} as KEY=value")
+        values[CREDENTIAL_KEYS[key]] = value
+    if "port" in values:
+        if not values["port"].isdigit():
+            raise ValueError(f"{path}: SOLARIS_MQTT_PORT must be a number")
+        values["port"] = int(values["port"])
+    missing = [k for k in ("SOLARIS_MQTT_USER", "SOLARIS_MQTT_PASSWORD")
+               if CREDENTIAL_KEYS[k] not in values]
+    if missing:
+        # Both from the same file, never one from here and one from the environment: that mix
+        # is how the server's password went to the local broker on 13.12.
+        raise ValueError(f"{path} has no {' or '.join(missing)}")
+    return values
+
+
+def apply_credentials(args, path: str, argv: list[str] | None) -> list[str]:
+    """Put the file's settings on args. A flag typed on the command line still wins.
+    Returns lines to print: which broker and user, never the password."""
+    typed = {token.split("=", 1)[0] for token in (argv if argv is not None else sys.argv[1:])}
+    values = read_credentials(path)
+    for field_name, value in values.items():
+        if f"--{field_name}" not in typed:
+            setattr(args, field_name, value)
+    if "host" not in values and "--host" not in typed:
+        args.host = "localhost"
+    if "port" not in values and "--port" not in typed:
+        args.port = 1883
+    notes = [f"broker {args.host}:{args.port} as {args.user} (from {path})"]
+    try:
+        Path(path).resolve().relative_to(PROJECT.parent.resolve())
+        notes.append(f"warning: {path} is inside the repository. Keep credentials outside it, "
+                     "e.g. %USERPROFILE%\\.solaris\\ (Windows) or ~/.solaris/.")
+    except ValueError:
+        pass
+    return notes
+
+
 def vector_lines() -> list[str]:
     """Every golden frame as a line, so the loop can be tried without a radio.
     Invalid vectors are included on purpose: they show the loop survives them."""
@@ -401,7 +462,16 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--port", type=int, default=int(os.getenv("SOLARIS_MQTT_PORT", "1883")))
     ap.add_argument("--user", default=os.getenv("SOLARIS_MQTT_USER"))
     ap.add_argument("--password", default=os.getenv("SOLARIS_MQTT_PASSWORD"))
+    ap.add_argument("--credentials", metavar="FILE",
+                    help="broker host, port, user and password from this KEY=value file instead "
+                         "of the environment (keep it out of the repository)")
     args = ap.parse_args(argv)
+    if args.credentials:
+        try:
+            for note in apply_credentials(args, args.credentials, argv):
+                print(note)
+        except (OSError, ValueError) as exc:
+            ap.error(f"--credentials: {exc}")
     if args.poll_interval is not None:
         if not args.serial:
             ap.error("--poll-interval needs --serial (the board sends the polls)")

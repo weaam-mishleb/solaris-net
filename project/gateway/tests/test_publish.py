@@ -15,6 +15,7 @@ sys.path.insert(0, str(GATEWAY))
 
 from clock import ManualClock  # noqa: E402
 from publish import SendFailed, parse_line, run, vector_lines  # noqa: E402
+import publish  # noqa: E402
 from translate import translate  # noqa: E402
 from solaris_proto import encode  # noqa: E402
 
@@ -191,6 +192,68 @@ def test_an_older_tag_sighting_is_not_published_over_a_newer_one():
     stats = run([_tag_frame(0), _tag_frame(5), _tag_frame(0)], sent.append,
                 clock=ManualClock(RX), log=lambda _m: None)
     assert len(sent) == 1 and stats.older_tags == 2
+
+# ---- --credentials FILE (SCRUM-74) -----------------------------------------------------
+
+def _creds(tmp, text):
+    path = pathlib.Path(tmp) / "hq-mqtt.env"
+    path.write_text(text, encoding="utf-8")
+    return str(path)
+
+
+def _args(**kw):
+    import argparse
+    base = {"host": "env-host", "port": 1999, "user": "env-user", "password": "env-secret"}
+    base.update(kw)
+    return argparse.Namespace(**base)
+
+
+def test_credentials_file_replaces_the_environment_and_never_prints_the_password():
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        path = _creds(tmp, "# server\nexport SOLARIS_MQTT_HOST=solaris-hq\nSOLARIS_MQTT_PORT=1883\n"
+                           "SOLARIS_MQTT_USER=publisher\nSOLARIS_MQTT_PASSWORD='s3cr=t'\n")
+        args = _args()
+        notes = publish.apply_credentials(args, path, ["--credentials", path])
+    assert (args.host, args.port, args.user, args.password) == (
+        "solaris-hq", 1883, "publisher", "s3cr=t")
+    assert notes[0].startswith("broker solaris-hq:1883 as publisher") and "s3cr" not in notes[0]
+
+
+def test_a_flag_typed_on_the_command_line_still_wins():
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        path = _creds(tmp, "SOLARIS_MQTT_HOST=solaris-hq\nSOLARIS_MQTT_USER=publisher\n"
+                           "SOLARIS_MQTT_PASSWORD=x\n")
+        args = _args(host="localhost")
+        publish.apply_credentials(args, path, ["--host", "localhost", "--credentials", path])
+    assert args.host == "localhost" and args.user == "publisher" and args.port == 1883
+
+
+def test_user_and_password_must_both_come_from_the_file():
+    import tempfile
+    for text, why in (("SOLARIS_MQTT_USER=publisher\n", "PASSWORD"),
+                      ("SOLARIS_MQTT_USR=publisher\nSOLARIS_MQTT_PASSWORD=x\n", "expected one of"),
+                      ("SOLARIS_MQTT_USER=p\nSOLARIS_MQTT_PASSWORD=x\nSOLARIS_MQTT_PORT=abc\n",
+                       "number")):
+        with tempfile.TemporaryDirectory() as tmp:
+            try:
+                publish.read_credentials(_creds(tmp, text))
+            except ValueError as exc:
+                assert why in str(exc), (why, exc)
+                continue
+        raise AssertionError(f"expected a refusal: {why}")
+
+
+def test_a_credentials_file_inside_the_repository_gets_a_warning():
+    path = publish.PROJECT / "gateway" / "tests" / "_tmp_creds.env"
+    path.write_text("SOLARIS_MQTT_USER=p\nSOLARIS_MQTT_PASSWORD=x\n", encoding="utf-8")
+    try:
+        notes = publish.apply_credentials(_args(), str(path), [])
+    finally:
+        path.unlink()
+    assert any("inside the repository" in n for n in notes)
+
 
 if __name__ == "__main__":
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_")]

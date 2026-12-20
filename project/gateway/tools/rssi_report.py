@@ -36,7 +36,7 @@ import json
 import statistics
 import sys
 from dataclasses import dataclass, field
-from datetime import date, datetime, time as dtime, timezone
+from datetime import date, datetime, time as dtime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 
@@ -139,21 +139,58 @@ def read_points(rows, day: date | None, tz: ZoneInfo) -> list[Stop]:
     return stops
 
 
+MATCH_WINDOW_S = 60.0   # an answer belongs to a poll with its poll_id sent up to 60 s before it
+
+
+def poll_time(answer: dict, polls_by_id: dict) -> tuple[datetime, bool]:
+    """When the poll this answer replies to was sent, and whether that was found.
+
+    SCRUM-74: on 13.12 an answer that arrived just after the team moved on was counted at the
+    next stop (16 answers to 17 polls at 0 m, 8 to 7 at 50 m). The poll's send time puts every
+    answer at the stop where it was measured, and answers can no longer outnumber polls.
+    First the poll with the answer's poll_id (the USB log's poll_issued lines, or v0.2 poll
+    messages); else the v0.2 answer's response_delay_ms; else the receive time, as before."""
+    rx = parse_ts(answer["gw_received_at"])
+    best = None
+    for sent in polls_by_id.get(answer.get("poll_id"), ()):
+        if sent <= rx and (rx - sent).total_seconds() <= MATCH_WINDOW_S and (
+                best is None or sent > best):
+            best = sent                     # the latest poll with this id before the answer
+    if best is not None:
+        return best, True                   # exact: the poll's own sent_ts
+    delay = answer.get("response_delay_ms")
+    if isinstance(delay, (int, float)) and delay >= 0:
+        # Only the answer is in the file. gw_received_at is cut to the millisecond and the
+        # delay rounded, so this can come out 1 ms early: add that millisecond back.
+        return rx - timedelta(milliseconds=delay - 1), True
+    return rx, False
+
+
 def build(polls: list[dict], answers: list[dict], stops: list[Stop]):
-    """Per stop: polls sent in it, and a Cell per node. Plus the answers outside every stop."""
+    """Per stop: polls sent in it, and a Cell per node, each answer placed by its poll's send
+    time. Returns (nodes, table, answers outside every stop, answers placed by receive time)."""
     nodes: list[str] = []
     table = []
+    polls_by_id: dict = {}
+    for p in polls:
+        polls_by_id.setdefault(p.get("poll_id"), []).append(parse_ts(p["sent_ts"]))
     for stop in stops:
         sent = sum(1 for p in polls if stop.start <= parse_ts(p["sent_ts"]) < stop.end)
         table.append((stop, sent, {}))
-    outside = 0
+    outside = by_receive_time = 0
+    seen = set()
     for a in sorted(answers, key=lambda m: m["gw_received_at"]):
-        rx = parse_ts(a["gw_received_at"])
+        at, matched = poll_time(a, polls_by_id)
+        by_receive_time += not matched
         device = a["device_id"]
+        key = (device, a.get("poll_id"), at)
+        if matched and key in seen:          # the same answer twice (log and MQTT, or a repeat)
+            continue
+        seen.add(key)
         if device not in nodes:
             nodes.append(device)
         for stop, _sent, cells in table:
-            if stop.start <= rx < stop.end:
+            if stop.start <= at < stop.end:
                 cell = cells.setdefault(device, Cell())
                 cell.rssi.append(a["rssi"])
                 cell.snr.append(a["snr"])
@@ -167,7 +204,7 @@ def build(polls: list[dict], answers: list[dict], stops: list[Stop]):
                 break
         else:
             outside += 1
-    return nodes, table, outside
+    return nodes, table, outside, by_receive_time
 
 
 def mean(values):
@@ -234,13 +271,15 @@ def write_csv(path, nodes, table) -> None:
                             c.battery[-1] if c.battery else ""])
 
 
-def plot(path, nodes, table, names) -> None:
+def plot(path, nodes, table, names) -> bool:
     try:
         import matplotlib
         matplotlib.use("Agg")
         import matplotlib.pyplot as plt
     except ImportError:
-        raise SystemExit("--plot needs matplotlib (pip install matplotlib)")
+        print("no plot: --plot needs matplotlib, which is not installed. The tables and the "
+              "CSV are complete. To get the plot: pip install -r gateway/requirements-report.txt")
+        return False
     fig, ax = plt.subplots(figsize=(8, 4.5))
     for i, d in enumerate(nodes):
         color = f"C{i}"
@@ -259,6 +298,7 @@ def plot(path, nodes, table, names) -> None:
     ax.legend(fontsize=8)
     fig.tight_layout()
     fig.savefig(path, dpi=150)
+    return True
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -278,17 +318,20 @@ def main(argv: list[str] | None = None) -> int:
         stops = read_points(csv.DictReader(f), args.date, ZoneInfo(args.tz))
     if not stops:
         raise SystemExit("points: no stops")
-    nodes, table, outside = build(polls, answers, stops)
+    nodes, table, outside, by_receive_time = build(polls, answers, stops)
     names = {a["device_id"]: a["name"] for a in answers if a.get("name")}
 
     print(f"{len(polls)} polls, {len(answers)} answers from {len(nodes)} node(s), "
-          f"{len(stops)} stops; {outside} answers fell outside every stop (moving)\n")
+          f"{len(stops)} stops; {outside} answers fell outside every stop (moving)")
+    if by_receive_time:
+        print(f"note: {by_receive_time} answers had no poll to match and were placed by their "
+              "receive time (the log has no poll_issued/poll lines for them)")
+    print()
     print(markdown(nodes, table, names))
     if args.csv:
         write_csv(args.csv, nodes, table)
         print(f"wrote {args.csv}")
-    if args.plot:
-        plot(args.plot, nodes, table, names)
+    if args.plot and plot(args.plot, nodes, table, names):
         print(f"wrote {args.plot}")
     return 0
 
