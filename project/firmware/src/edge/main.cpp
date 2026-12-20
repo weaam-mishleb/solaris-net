@@ -139,11 +139,17 @@ using namespace solaris;
 using namespace solaris::edge;
 
 static const uint32_t kBenchIntervalMs = EDGE_INTERVAL_S > 0 ? EDGE_INTERVAL_S * 1000UL : 30000;
-// An alert or an ERROR waits this long for its ACK: the first try and one retry
-// (MeshConfig.ack_timeout_ms is 10 s). Routine frames never extend the wake-up.
+// An alert or an ERROR waits this long for its ACK: the first try and one retry.
+// Routine frames never extend the wake-up. The wait before a retry follows the airtime
+// (MeshCommBase::ackWaitMs): ~10 s at SF8, ~22 s at SF10 / CR 4/6 for a short frame.
+// Safety net: the radio part of a wake-up never runs longer than kMaxRadioMs.
+#if defined(LORA_SF) && LORA_SF >= 10
+static const uint32_t kAckWaitMs = 55000;
+static const uint32_t kMaxRadioMs = 75000;
+#else
 static const uint32_t kAckWaitMs = 25000;
-// Safety net: the radio part of a wake-up never runs longer than this.
 static const uint32_t kMaxRadioMs = 40000;
+#endif
 // IDENTIFY keeps the node awake, blinking, this long.
 static const uint32_t kIdentifyMs = 10000;
 static const uint32_t kRtcMagic = 0x534F4C37;  // "SOL7": RTC memory holds this layout

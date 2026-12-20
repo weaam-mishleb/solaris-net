@@ -9,7 +9,7 @@ flash `edge`.
 
 | | `edge` (deployment) | `edge_demo` |
 |---|---|---|
-| Wake-up | every `report_interval_s` (15 min) | **every 30 s** (`EDGE_INTERVAL_S=30`), whatever the stored configuration says |
+| Wake-up | every `report_interval_s` (15 min) | **every 120 s** (`EDGE_INTERVAL_S=120`; 30 s with `edge_demo_sf8`), whatever the stored configuration says |
 | Sensors | BME280 | **every on-board sensor** (`EDGE_ALL_SENSORS=1`, table below) |
 | SENSOR_DATA | 3 records, 0.40 s on air | 20 records, 0.98 s on air |
 
@@ -22,8 +22,8 @@ pio run -e edge_demo -t upload
 pio device monitor -e edge_demo
 ```
 
-The `boot` line shows `"all_sensors":true,"interval_s":30`. Another interval:
-`-D EDGE_INTERVAL_S=60` in `platformio.local.ini` (see below for why).
+The `boot` line shows `"all_sensors":true,"interval_s":120`. Another interval:
+`-D EDGE_INTERVAL_S=180` in `platformio.local.ini` (see below for why).
 
 ## What changed after the field tests of 29.11 and 30.11 (firmware 0.7.0)
 
@@ -143,12 +143,14 @@ now and prints it without sending:
 4. **Range**: walk a node away from the Gateway. Watch `rssi`/`snr` on the sink drop and the node's
    `delivered`/`delivery_failed` counters. Note the distance where frames stop arriving.
 
-## Channel load: why not shorter than 30 s
+## Channel load: why not shorter than 120 s (30 s at SF8)
 
-One demo wake-up is ~1.9 s on air (SENSOR_DATA 0.98 s, LOCATION 0.40 s, TAG_REPORT with 5 tags
-0.57 s). **3 nodes every 30 s keep the channel busy ~19 % of the time**, and frames that overlap
-are lost (each node's sleep timer drifts, so they rarely stay aligned). That is acceptable for a
-demo. With 4 nodes, or if `delivery_failed` grows, use `EDGE_INTERVAL_S=60`.
+Since 20.12 the radio runs SF10 / CR 4/6 (firmware README, Range settings). One demo wake-up is
+~10.5 s on air there (2 SENSOR_DATA of 10 readings 3.0 s each, LOCATION 1.8 s, TAG_REPORT with 5
+tags 2.6 s), against ~2.5 s at SF8. **3 nodes every 120 s keep the channel busy ~26 % of the time**,
+and frames that overlap are lost (each node's sleep timer drifts, so they rarely stay aligned). That
+is acceptable for a demo. With 4 nodes, or if `delivery_failed` grows, use `EDGE_INTERVAL_S=180`.
+With `edge_demo_sf8` (every board on SF8) the same holds for 30 s and 60 s.
 
 ## Energy
 
