@@ -141,6 +141,15 @@ python gateway/publish.py --serial COM7 --poll-interval 30 --log usb.jsonl --dry
 python gateway/tests/test_polling.py
 ```
 
+Results of the RSSI test: the v0.2 messages (MQTT recording or the dry-run print) plus a
+points file (`distance_m,start,end`, local times) give per distance and per node the answered
+polls and the RSSI/SNR on both sides; `--csv` and `--plot` (matplotlib) are optional:
+
+```bash
+python gateway/tools/rssi_report.py mqtt.log --points points.csv --date 2026-12-10 --plot rssi.png
+python gateway/tests/test_rssi_report.py
+```
+
 **Poll interval follows the radio setting.** The slowest node answers after its delay, plus
 two airtimes (POLL and answer) plus ~0.8 s of USB and processing. Keep at least ~5 s spare
 before the next poll:
@@ -164,15 +173,6 @@ noise 30 dark                            # 30 s with the screen off: is the boar
 ```
 
 Thermal noise at BW 62.5 kHz is about −120 dBm. On 13.12 the floor sat near −104 dBm.
-
-Results of the RSSI test: the v0.2 messages (MQTT recording or the dry-run print) plus a
-points file (`distance_m,start,end`, local times) give per distance and per node the answered
-polls and the RSSI/SNR on both sides; `--csv` and `--plot` (matplotlib) are optional:
-
-```bash
-python gateway/tools/rssi_report.py mqtt.log --points points.csv --date 2026-12-10 --plot rssi.png
-python gateway/tests/test_rssi_report.py
-```
 
 On the board (SCRUM-62/63, on `main`): the board prints each POLL_RESPONSE as
 an `rx` line; `publish.run()` turns it into `poll_response` (node SNR = `node_snr_q4 / 4`,
