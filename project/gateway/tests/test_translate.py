@@ -233,6 +233,15 @@ def test_sensor_records_become_readings_with_contract_names_and_units():
     assert r[2] == {"sensor_id": 2, "name": "humidity", "unit": "%RH", "value": 61.25}
 
 
+def test_meshcore_fallback_clock_of_2024_is_not_taken_as_the_node_s_time():
+    # A board that was never set reports 15.05.2024 (MeshCore's VolatileRTCClock), and older
+    # firmware sent it with no unsynced flag. The receive time is used instead.
+    msg = translate(frame_bytes("sensor_data_two_records", timestamp=1715770351 + 300), RX).messages[0]
+    assert msg.payload["timestamp_source"] == "gateway"
+    assert msg.payload["timestamp"] == RX_ISO
+    msg = translate(frame_bytes("sensor_data_two_records", timestamp=1735689600), RX).messages[0]
+    assert msg.payload["timestamp_source"] == "node"
+
 def test_a_failed_sensor_read_is_null_not_a_number():
     assert _readings("sensor_data_read_failure")[3]["value"] is None
 
@@ -267,15 +276,6 @@ def test_tag_accuracy_bands_hold_the_measured_distances():
         assert tag_accuracy_m(rssi) >= metres, (metres, rssi, tag_accuracy_m(rssi))
     assert tag_accuracy_m(-62) <= 5          # close by: a small circle, not 30 m
 
-
-def test_meshcore_fallback_clock_of_2024_is_not_taken_as_the_node_s_time():
-    # A board that was never set reports 15.05.2024 (MeshCore's VolatileRTCClock), and older
-    # firmware sent it with no unsynced flag. The receive time is used instead.
-    msg = translate(frame_bytes("sensor_data_two_records", timestamp=1715770351 + 300), RX).messages[0]
-    assert msg.payload["timestamp_source"] == "gateway"
-    assert msg.payload["timestamp"] == RX_ISO
-    msg = translate(frame_bytes("sensor_data_two_records", timestamp=1735689600), RX).messages[0]
-    assert msg.payload["timestamp_source"] == "node"
 
 if __name__ == "__main__":
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_") and callable(f)]

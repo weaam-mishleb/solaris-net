@@ -84,6 +84,12 @@ Frame heartbeat() {
 
 }  // namespace
 
+// MeshCore's fallback clock starts at 15.05.2024: an unset clock must count as unsynced.
+static void test_meshcore_fallback_clock_is_below_the_synced_cutoff() {
+  TEST_ASSERT_TRUE(1715770351UL < kMinSyncedUnixTime);
+  TEST_ASSERT_TRUE(1764000000UL >= kMinSyncedUnixTime);  // the golden vectors' time, 24.11.2025
+}
+
 static void test_vectors_file_is_found() {
   std::vector<Vector> v = loadVectors();
   TEST_ASSERT_TRUE_MESSAGE(v.size() >= 20, "run from project/firmware: pio test -e native");
@@ -311,12 +317,6 @@ static void test_location_and_tag_report_json() {
     }
   }
   TEST_ASSERT_EQUAL_INT(3, checked);
-}
-
-// MeshCore's fallback clock starts at 15.05.2024: an unset clock must count as unsynced.
-static void test_meshcore_fallback_clock_is_below_the_synced_cutoff() {
-  TEST_ASSERT_TRUE(1715770351UL < kMinSyncedUnixTime);
-  TEST_ASSERT_TRUE(1764000000UL >= kMinSyncedUnixTime);  // the golden vectors' time, 24.11.2025
 }
 
 void run_frame_tests() {
