@@ -1,0 +1,1 @@
+{"description": "v0.3 DRAFT. Empty text.", "expect_error": "text", "topic": "solaris/gateway/gw-01/text", "retain": false, "payload": {"device_id": "gw-01", "type": "text", "timestamp": "2026-12-16T09:15:02.000Z", "from": "SOL-631fb25d Node A", "from_device": "631fb25d", "sent_unix": 1797412502, "text": "", "path": ["a3", "7e"], "hops": 2, "rssi": -101, "snr": -4.5}}

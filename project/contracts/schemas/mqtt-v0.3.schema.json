@@ -1,0 +1,131 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://solaris-net.local/contracts/mqtt-v0.3.schema.json",
+  "title": "Solaris Net MQTT contract v0.3 DRAFT - text messages and node_info",
+  "description": "DRAFT, not agreed. The two topics v0.3 adds: solaris/gateway/<gateway_id>/text ($defs/text) and solaris/nodes/<device_id>/node_info ($defs/node_info). Common fields come from the v0.1 base, unchanged. Human-readable contract: contracts/mqtt-v0.3.md. Tolerant reader: unknown fields are allowed. Rules JSON Schema cannot express (topic levels, retain, hops == len(path), equal hash sizes, from_device inside from, byte limits) are checked by validate_examples.py.",
+  "type": "object",
+  "required": [
+    "type"
+  ],
+  "properties": {
+    "type": {
+      "enum": [
+        "text",
+        "node_info"
+      ]
+    }
+  },
+  "oneOf": [
+    {
+      "$ref": "#/$defs/text"
+    },
+    {
+      "$ref": "#/$defs/node_info"
+    }
+  ],
+  "$defs": {
+    "hop_hash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{2}([0-9a-f]{2}){0,3}$",
+      "description": "One hop: the first 1-4 bytes of the relay's MeshCore public key, lowercase hex."
+    },
+    "text": {
+      "allOf": [
+        {
+          "$ref": "mqtt-v0.1.schema.json#/$defs/base"
+        }
+      ],
+      "required": [
+        "from",
+        "sent_unix",
+        "text",
+        "hops",
+        "rssi",
+        "snr"
+      ],
+      "properties": {
+        "type": {
+          "const": "text"
+        },
+        "device_id": {
+          "description": "The receiving Gateway; must equal the <gateway_id> topic level."
+        },
+        "from": {
+          "type": "string",
+          "maxLength": 32,
+          "description": "The sender's name as heard, 0-32 UTF-8 bytes; '' = none. A claim, not proof."
+        },
+        "from_device": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}$",
+          "description": "Optional. The device_id in a from of the form SOL-<device_id>[ <name>]."
+        },
+        "sent_unix": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "description": "The sender's clock as heard, right or wrong."
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "description": "The text without the sender prefix, 1-160 UTF-8 bytes (bytes checked by validate_examples.py)."
+        },
+        "path": {
+          "type": "array",
+          "maxItems": 63,
+          "items": {
+            "$ref": "#/$defs/hop_hash"
+          },
+          "description": "Relays in order, first relay after the sender first. [] = heard directly. Absent = not known in full (W7), never guessed."
+        },
+        "hops": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 63,
+          "description": "Number of relays; equals len(path) when path is present."
+        },
+        "rssi": {
+          "description": "v0.1 section 5.5: last-hop RSSI measured by the Gateway (range from the v0.1 base)."
+        },
+        "snr": {
+          "description": "v0.1 section 5.5: last-hop SNR measured by the Gateway (range from the v0.1 base)."
+        }
+      }
+    },
+    "node_info": {
+      "allOf": [
+        {
+          "$ref": "mqtt-v0.1.schema.json#/$defs/base"
+        }
+      ],
+      "required": [
+        "mesh_pubkey"
+      ],
+      "properties": {
+        "type": {
+          "const": "node_info"
+        },
+        "mesh_pubkey": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "The device's MeshCore public key (Ed25519, 32 bytes), lowercase hex. Public, not a secret."
+        },
+        "role": {
+          "enum": [
+            "node",
+            "relay",
+            "edge",
+            "gateway"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        }
+      }
+    }
+  }
+}
