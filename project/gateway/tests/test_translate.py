@@ -242,6 +242,7 @@ def test_meshcore_fallback_clock_of_2024_is_not_taken_as_the_node_s_time():
     msg = translate(frame_bytes("sensor_data_two_records", timestamp=1735689600), RX).messages[0]
     assert msg.payload["timestamp_source"] == "node"
 
+
 def test_a_failed_sensor_read_is_null_not_a_number():
     assert _readings("sensor_data_read_failure")[3]["value"] is None
 
@@ -275,7 +276,6 @@ def test_tag_accuracy_bands_hold_the_measured_distances():
     for metres, rssi in measured:
         assert tag_accuracy_m(rssi) >= metres, (metres, rssi, tag_accuracy_m(rssi))
     assert tag_accuracy_m(-62) <= 5          # close by: a small circle, not 30 m
-
 
 if __name__ == "__main__":
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_") and callable(f)]
